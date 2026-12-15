@@ -1,0 +1,243 @@
+.attendance {
+  --att-space: clamp(14px, 2vw, 24px);
+}
+.att-options,
+.att-actions,
+.att-overview,
+.att-changes,
+.att-row,
+.att-tabs,
+.att-totals,
+.att-history button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.att-options {
+  padding: 20px var(--att-space);
+}
+.att-tabs {
+  flex: none;
+  margin-right: auto;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 11px;
+  background: #eff3f2;
+}
+.att-tabs button {
+  height: 35px;
+  gap: 7px;
+  padding: 0 12px;
+  color: var(--sub);
+  font-weight: 600;
+  border-radius: 8px;
+}
+.att-tabs button[aria-pressed='true'] {
+  background: white;
+  color: var(--green);
+  box-shadow: 0 1px 4px #093d2f18;
+}
+.att-options select {
+  width: clamp(140px, 15vw, 230px);
+  text-overflow: ellipsis;
+}
+.att-options input {
+  width: 160px;
+  padding-inline: 10px;
+}
+.attendance > .error {
+  margin: 0 var(--att-space) var(--att-space);
+}
+.att-overview {
+  justify-content: space-between;
+  padding: 14px var(--att-space);
+  background: var(--faint);
+  color: var(--sub);
+}
+.att-overview > span:first-child b {
+  color: var(--text);
+}
+.att-totals {
+  gap: 8px;
+}
+.att-totals > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 540;
+  border-radius: 8px;
+}
+.att-totals b {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.att-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 16px var(--att-space);
+  background: white;
+  border-bottom: 1px solid var(--line);
+}
+.att-actions .filter-search {
+  width: min(35%, 350px);
+  margin-right: auto;
+}
+.att-changes {
+  margin-top: 10px;
+  justify-content: flex-end;
+  font-size: 13px;
+  color: var(--sub);
+}
+.att-toolbar .error {
+  margin-top: 12px;
+}
+.att-row,
+.att-history button {
+  width: 100%;
+  justify-content: space-between;
+  padding: 14px var(--att-space);
+  text-align: left;
+  overflow-wrap: anywhere;
+  scroll-margin-top: 120px;
+}
+.att-row + .att-row,
+.att-history button {
+  border-top: 1px solid var(--line);
+}
+.att-history button:hover {
+  background: var(--faint);
+}
+.att-history .att-totals {
+  margin-left: auto;
+}
+.att-history svg {
+  color: var(--sub);
+}
+.att-row .identity {
+  min-width: 0;
+  padding: 0;
+}
+.att-marks {
+  display: grid;
+  flex: none;
+  grid-template-columns: 94px 89px 75px 96px 34px;
+  gap: 6px;
+}
+.att-marks button[aria-pressed] {
+  min-height: 36px;
+  gap: 4px;
+  font-size: 13px;
+  border: 1px solid var(--line);
+  color: var(--sub);
+  border-radius: 9px;
+  font-weight: 570;
+}
+.att-marks button[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--tint);
+  border-color: var(--tint);
+  font-weight: 720;
+}
+.att-marks button[aria-pressed]:hover {
+  color: var(--ink);
+  border-color: var(--ink);
+}
+.att-marks button:focus-visible {
+  scroll-margin-top: 130px;
+}
+@media (max-width: 740px), (min-width: 901px) and (max-width: 970px) {
+  .att-options,
+  .att-actions,
+  .att-overview,
+  .att-row,
+  .att-history button {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .att-options {
+    padding-block: 14px;
+  }
+  .att-tabs {
+    width: 100%;
+  }
+  .att-tabs button {
+    flex: 1;
+    padding: 0 2px;
+  }
+  .att-options select {
+    flex: 1;
+    width: 0;
+  }
+  .att-options input {
+    width: min(158px, 50%);
+    font-size: 13px;
+  }
+  .att-totals {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .att-totals > span {
+    flex-direction: column;
+    padding: 5px 1px;
+    gap: 2px;
+    font-size: 12px;
+  }
+  .att-history .att-totals {
+    order: 1;
+  }
+  .att-toolbar {
+    padding-block: 12px;
+  }
+  .att-actions .filter-search {
+    width: 100%;
+  }
+  .att-actions button {
+    flex: 1;
+    font-size: 13px;
+    gap: 5px;
+    padding-inline: 6px;
+  }
+  .att-row {
+    scroll-margin-top: 165px;
+  }
+  .att-marks {
+    width: 100%;
+    grid-template-columns: 1fr 1fr 0.7fr 1fr 30px;
+    gap: 4px;
+  }
+  .att-marks .icon-btn {
+    min-width: 0;
+  }
+  .att-marks button[aria-pressed] {
+    font-size: 12px;
+    min-height: 40px;
+    gap: 2px;
+    scroll-margin-top: 165px;
+  }
+}
+@media (max-width: 420px) {
+  .att-actions svg:not(.lucide-search),
+  .att-marks button[aria-pressed] svg {
+    display: none;
+  }
+  .att-marks button[aria-pressed='true'] {
+    border-color: var(--ink);
+  }
+}
+@media (max-width: 350px) {
+  .att-tabs button,
+  .att-actions button {
+    font-size: 12px;
+  }
+  .att-marks {
+    grid-template-columns: 1fr 1fr 32px;
+  }
+  .att-marks .icon-btn {
+    grid-area: 1 / 3 / 3;
+  }
+}

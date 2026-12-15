@@ -1,0 +1,12 @@
+.data
+*.sqlite*
+.env*
+node_modules
+dist
+tests
+server/*.test.mjs
+scratch
+shared
+library-files
+*.zip
+portfolio

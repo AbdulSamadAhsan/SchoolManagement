@@ -1,0 +1,394 @@
+.idc-layout {
+  display: grid;
+  grid-template-columns: minmax(315px, 0.9fr) minmax(0, 1.1fr);
+  gap: clamp(16px, 1.6vw, 25px);
+  align-items: start;
+}
+.idc-layout .panel {
+  min-width: 0;
+  overflow: hidden;
+}
+.idc-tools {
+  padding: 20px;
+}
+.idc-filters,
+.idc-summary,
+.idc-summary label,
+.idc-person,
+.idc-pager {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.idc-types {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 11px;
+  background: #eff3f2;
+}
+.idc-types button {
+  height: 36px;
+  gap: 8px;
+  color: var(--sub);
+  border-radius: 8px;
+  font-weight: 600;
+}
+.idc-types [aria-pressed='true'] {
+  background: #fff;
+  color: var(--green);
+  box-shadow: 0 1px 4px #093d2f18;
+}
+.idc-filters {
+  margin-top: 15px;
+}
+.idc-filters .filter-search {
+  flex: 1;
+}
+.idc-filters select {
+  width: 42%;
+  padding-inline: 10px 4px;
+  text-overflow: ellipsis;
+}
+.idc-picker input[type='checkbox'] {
+  flex: none;
+  appearance: auto;
+  padding: 0;
+  margin: 0;
+  width: 17px;
+  height: 17px;
+  accent-color: var(--green);
+  cursor: pointer;
+  box-shadow: none;
+  outline: revert;
+}
+.idc-summary {
+  justify-content: space-between;
+  background: var(--faint);
+  padding: 0 20px;
+  color: var(--sub);
+  font-size: 13px;
+  font-weight: 560;
+}
+.idc-summary label,
+.idc-person {
+  cursor: pointer;
+}
+.idc-summary label,
+.idc-summary button {
+  min-height: 44px;
+}
+.idc-list {
+  height: clamp(300px, calc(100dvh - 405px), 540px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #d0dfd9 transparent;
+}
+.idc-person {
+  min-height: 65px;
+  padding: 10px 20px;
+}
+.idc-person + .idc-person {
+  border-top: 1px solid var(--line);
+}
+.idc-person:hover {
+  background: var(--faint);
+}
+.idc-person:has(:checked) {
+  background: #eefaf5;
+}
+.idc-person b {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.idc-person small {
+  font-variant-numeric: tabular-nums;
+  margin-top: 2px;
+}
+.idc-detail {
+  color: var(--sub);
+  font-size: 13px;
+  margin-left: auto;
+  max-width: 34%;
+  text-align: right;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.idc-stage {
+  background: radial-gradient(#c8dbd476 1px, transparent 1.2px) center / 15px 15px #f2f8f6;
+  border-block: 1px solid var(--line);
+  padding: clamp(24px, 3vw, 58px) 8%;
+  display: grid;
+  justify-items: center;
+}
+.idc-pager {
+  min-height: 56px;
+  padding: 8px 22px;
+  gap: 8px;
+}
+.idc-pager span {
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: var(--sub);
+}
+.idc-pager .text-btn {
+  margin-left: auto;
+  min-height: 38px;
+}
+.idc-hint {
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.6;
+  border-top: 1px solid var(--line);
+  padding: 16px 24px 20px;
+}
+
+/* The same card scales to the preview area and to a physical card on paper. */
+.idc-card {
+  --card-ink: #0b584b;
+  --card-accent: #40b792;
+  --card-light: #dff5ed;
+  container-type: inline-size;
+  display: block;
+  position: relative;
+  aspect-ratio: 85.6/54;
+  width: min(100%, 470px);
+  background: #fff;
+  border-radius: 4.4% / 7%;
+  overflow: hidden;
+  box-shadow:
+    0 12px 25px -8px #12443534,
+    0 2px 5px #1742360c;
+  color: #17312e;
+  font-family: 'DM Sans Variable', sans-serif;
+  line-height: 1.18;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.idc-teacher {
+  --card-ink: #483c7a;
+  --card-accent: #a490eb;
+  --card-light: #f0ebfe;
+}
+.idc-band,
+.idc-information,
+.idc-number {
+  display: flex;
+  position: relative;
+  align-items: center;
+}
+.idc-band {
+  isolation: isolate;
+  height: 25%;
+  padding-left: 5%;
+  gap: 2.8%;
+  color: white;
+}
+.idc-band svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+}
+.idc-band img {
+  width: 9.8%;
+  padding: 1.2%;
+  background: #fff;
+  border-radius: 24%;
+}
+.idc-band > div {
+  width: 71%;
+}
+.idc-band b {
+  display: block;
+  font: 800 4.55cqw / 1.17 var(--display);
+  letter-spacing: -0.09cqw;
+}
+.idc-band span {
+  display: block;
+  margin-top: 0.75cqw;
+  font-size: 2.95cqw;
+  font-weight: 580;
+  letter-spacing: 0.08cqw;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.idc-information {
+  height: 52%;
+  padding-inline: 5%;
+  gap: 5%;
+}
+.idc-portrait {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26%;
+  height: 79%;
+  object-fit: cover;
+  color: var(--card-ink);
+  background: var(--card-light);
+  font: 790 8.3cqw var(--display);
+  letter-spacing: -0.5cqw;
+  border-radius: 2.3cqw;
+}
+.idc-info-text {
+  min-width: 0;
+  max-height: 97%;
+  overflow: hidden;
+}
+.idc-info-text span,
+.idc-number span {
+  display: block;
+  font-size: 2.55cqw;
+  text-transform: uppercase;
+  font-weight: 770;
+  letter-spacing: 0.29cqw;
+}
+.idc-info-text span {
+  color: var(--card-ink);
+  width: fit-content;
+  background: var(--card-light);
+  padding: 0.75cqw 1.8cqw;
+  border-radius: 5cqw;
+}
+.idc-info-text b {
+  display: block;
+  font-family: var(--display);
+  font-weight: 810;
+  letter-spacing: -0.12cqw;
+  margin-block: 1.3cqw 1cqw;
+}
+.idc-info-text p {
+  font-size: 3.35cqw;
+  color: #415953;
+  font-weight: 560;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.idc-number {
+  height: 23%;
+  margin-inline: 5%;
+  border-top: 1px solid #d9e3de;
+  justify-content: space-between;
+}
+.idc-number span {
+  color: #516b65;
+  letter-spacing: 0.18cqw;
+}
+.idc-number b {
+  display: block;
+  margin-top: 0.6cqw;
+  font-size: 4.25cqw;
+  font-weight: 780;
+  letter-spacing: 0.15cqw;
+}
+.idc-number svg {
+  width: 53%;
+  height: 52%;
+}
+.idc-sheet {
+  display: none;
+}
+@media screen and (max-width: 1110px) {
+  .idc-tools {
+    padding: 14px;
+  }
+  .idc-person,
+  .idc-summary,
+  .idc-pager,
+  .idc-hint {
+    padding-inline: 14px;
+  }
+  .idc-summary,
+  .idc-person,
+  .idc-filters {
+    gap: 8px;
+  }
+  .idc-stage {
+    padding-inline: 5%;
+  }
+}
+@media screen and (max-width: 740px) {
+  .idc-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .idc-list {
+    height: min(29dvh, 280px);
+    min-height: 160px;
+  }
+  .idc-person {
+    min-height: 58px;
+    padding-block: 8px;
+  }
+  .idc-types button,
+  .idc-filters select {
+    font-size: 13px;
+  }
+  .idc-hint {
+    padding-block: 12px 16px;
+  }
+  .idc-stage {
+    padding: 23px 5%;
+  }
+}
+@media screen and (max-width: 380px) {
+  .idc-summary,
+  .idc-summary .text-btn,
+  .idc-detail,
+  .idc-filters select {
+    font-size: 12px;
+  }
+  .idc-types button {
+    gap: 4px;
+  }
+  .idc-pager {
+    gap: 4px;
+  }
+}
+@page identity-cards {
+  size: auto;
+  margin: 12mm;
+}
+@media print {
+  html:has(.idc-page),
+  body:has(.idc-page) {
+    page: identity-cards;
+    margin: 0;
+    background: white;
+  }
+  body:has(.idc-page) :is(aside, .screen, .top, .toast, dialog),
+  .idc-page > :not(.idc-sheet) {
+    display: none !important;
+  }
+  body:has(.idc-page) :is(.workspace, .content) {
+    margin: 0;
+    padding: 0;
+    max-width: none;
+  }
+  .idc-sheet {
+    display: block;
+    text-align: center;
+    line-height: 0;
+    font-size: 0;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .idc-sheet .idc-card {
+    display: inline-block;
+    width: 85.6mm;
+    height: 54mm;
+    margin: 2mm;
+    border: 0.2mm solid #a5b9b2;
+    box-shadow: none;
+    vertical-align: top;
+    break-inside: avoid;
+  }
+}

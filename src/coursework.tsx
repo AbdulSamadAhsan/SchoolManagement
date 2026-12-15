@@ -1,0 +1,798 @@
+import { useRef, useState } from 'react'
+import {
+  BookOpen,
+  CalendarDays,
+  ClipboardList,
+  Download,
+  Ellipsis,
+  FileText,
+  Paperclip,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react'
+import { displayDate } from './billing'
+import { SubmitForm } from './forms'
+import { compare, serverTime, type Actions, type School, type Write } from './model'
+import { Modal, Popup } from './ui'
+import './coursework.css'
+
+export interface Coursework {
+  id: string
+  teacherId: string
+  teacherName: string
+  hasSubmissions?: boolean
+  type: 'homework' | 'assignment' | 'material'
+  sessionId: string
+  subjectId: string
+  classId: string
+  title: string
+  details: string
+  dueDate: string | null
+  createdAt: string
+  revision: number
+  file: { name: string; size: number } | null
+}
+
+export interface Submission {
+  id: string
+  courseworkId: string
+  studentId: string
+  studentName: string
+  details: string
+  submittedAt: string
+  late: boolean
+  revision: number
+  file: { name: string; size: number } | null
+}
+
+const kinds = {
+  homework: { label: 'Homework', icon: BookOpen, tone: 'mint' },
+  assignment: { label: 'Assignment', icon: ClipboardList, tone: 'lilac' },
+  material: { label: 'Study material', icon: FileText, tone: 'blue' },
+}
+type Kind = keyof typeof kinds
+type Dialog =
+  | { view: 'editor'; type: Kind; entry?: Coursework }
+  | { view: 'read' | 'delete' | 'submissions'; entry: Coursework }
+  | { view: 'submit'; entry: Coursework; response?: Submission }
+
+const accepted = '.pdf,.jpg,.jpeg,.png,.docx,.xlsx,.pptx,.txt,.csv'
+const sizeLabel = (size: number) =>
+  size < 1024 * 1024 ? Math.ceil(size / 1024) + ' KB' : (size / 1024 / 1024).toFixed(1) + ' MB'
+
+function encode(file: File) {
+  return new Promise<{ name: string; data: string }>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onerror = () => reject(new Error('Unable to read this file. Choose it again.'))
+    reader.onload = () => resolve({ name: file.name, data: String(reader.result).split(',')[1] })
+    reader.readAsDataURL(file)
+  })
+}
+
+function Attachment({ entry }: { entry: Coursework | Submission }) {
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
+  if (!entry.file) return null
+  async function download() {
+    setError('')
+    setLoading(true)
+    try {
+      const response = await fetch('/api/files/' + entry.id, { cache: 'no-store' })
+      if (response.status === 401) {
+        window.location.reload()
+        return
+      }
+      if (!response.ok) throw new Error('Attachment unavailable')
+      const { name, data } = await response.json()
+      const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }))
+      const link = document.createElement('a')
+      link.href = url
+      link.download = name
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(url), 10000)
+    } catch {
+      setError('Unable to download the file. Refresh the page and try again.')
+    } finally {
+      setLoading(false)
+    }
+  }
+  return (
+    <div>
+      <button
+        className="cw-file"
+        aria-label={'Download ' + entry.file.name}
+        disabled={loading}
+        onClick={download}
+      >
+        <Paperclip size={15} />
+        <span>{loading ? 'Downloading…' : entry.file.name}</span>
+        <small>{sizeLabel(entry.file.size)}</small>
+        <Download size={15} />
+      </button>
+      {error && (
+        <small role="alert" className="danger">
+          {error}
+        </small>
+      )}
+    </div>
+  )
+}
+
+function useUpload(entry?: Coursework | Submission) {
+  // Undefined keeps an existing attachment. Null explicitly removes it.
+  const [upload, setUpload] = useState<File | null>()
+  const [fileError, setFileError] = useState('')
+  const input = useRef<HTMLInputElement>(null)
+  const attachment = upload === undefined ? entry?.file : upload
+  function choose(file?: File) {
+    if (!file) return
+    if (input.current) input.current.value = ''
+    let error = ''
+    if (!file.size || file.size > 3 * 1024 * 1024) error = 'Choose a non-empty file up to 3 MB.'
+    else if (file.name.length > 180) error = 'Use a file name of 180 characters or fewer.'
+    else if (!accepted.split(',').some((ext) => file.name.toLowerCase().endsWith(ext)))
+      error = 'Choose a supported file type.'
+    setFileError(error)
+    if (!error) setUpload(file)
+  }
+  return {
+    attachment,
+    fileError,
+    encodeFile: () => (upload ? encode(upload) : upload),
+    field: (
+      <div className="cw-attachment">
+        <input
+          type="file"
+          hidden
+          ref={input}
+          aria-label="Attachment"
+          accept={accepted}
+          onChange={(e) => choose(e.target.files?.[0])}
+        />
+        {attachment && (
+          <div className="cw-current">
+            <Paperclip size={16} />
+            <span>{attachment.name}</span>
+            <small>{sizeLabel(attachment.size)}</small>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Remove attachment"
+              onClick={() => {
+                setUpload(null)
+                setFileError('')
+              }}
+            >
+              <X size={16} />
+            </button>
+          </div>
+        )}
+        <button type="button" className="secondary" onClick={() => input.current?.click()}>
+          <Upload />
+          {attachment ? 'Replace file' : 'Attach file'}
+        </button>
+        <small>PDF, JPG, PNG, DOCX, XLSX, PPTX, TXT or CSV up to 3 MB.</small>
+        {fileError && (
+          <div role="alert" className="error">
+            {fileError}
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Dismiss file error"
+              onClick={() => setFileError('')}
+            >
+              <X size={15} />
+            </button>
+          </div>
+        )}
+      </div>
+    ),
+  }
+}
+
+function Editor({
+  school,
+  write,
+  dialog,
+  initialSubject,
+  initialClass,
+  close,
+  done,
+}: {
+  school: School
+  write: Write
+  dialog: Extract<Dialog, { view: 'editor' }>
+  initialSubject: string
+  initialClass: string
+  close: () => void
+  done: () => void
+}) {
+  const { type, entry } = dialog
+  const { session, subjects, classes } = school.teaching!
+  const offered = subjects.filter((s) => s.classIds.length).sort(compare)
+  const [subjectId, setSubject] = useState(
+    entry?.subjectId ||
+      initialSubject ||
+      offered.find((s) => s.classIds.includes(initialClass))?.id ||
+      offered[0]?.id,
+  )
+  const subject = offered.find((s) => s.id === subjectId)
+  const linked = classes.filter((c) => subject?.classIds.includes(c.id)).sort(compare)
+  const [classId, setClass] = useState(
+    entry?.classId || (subject?.classIds.includes(initialClass) ? initialClass : ''),
+  )
+  const instructions = type !== 'material'
+  const { attachment, fileError, encodeFile, field } = useUpload(entry)
+  const locked = !!entry?.hasSubmissions
+  async function save(data: FormData) {
+    const details = String(data.get('details')).trim()
+    if (!details && !attachment) throw new Error('Add written details or attach a file.')
+    await write(
+      entry ? 'coursework/' + entry.id : 'coursework',
+      {
+        type,
+        sessionId: session.id,
+        subjectId,
+        classId,
+        title: data.get('title'),
+        details,
+        dueDate: data.get('dueDate'),
+        file: await encodeFile(),
+        revision: entry?.revision,
+      },
+      entry ? 'PATCH' : 'POST',
+      kinds[type].label + (entry ? ' updated' : ' published'),
+    )
+    done()
+  }
+  return (
+    <Modal title={(entry ? 'Edit ' : 'Add ') + type} close={close} wide>
+      <SubmitForm
+        submit={entry ? 'Save changes' : 'Publish'}
+        close={close}
+        onSave={save}
+        disabled={!!fileError}
+      >
+        <label>
+          Title
+          <input
+            data-focus
+            name="title"
+            required
+            maxLength={120}
+            defaultValue={entry?.title}
+            placeholder={instructions ? 'e.g. Fractions practice' : 'e.g. Chapter 3 revision notes'}
+          />
+        </label>
+        <div className="cw-pair">
+          <label>
+            Subject
+            <select
+              aria-label="Subject"
+              disabled={locked}
+              required
+              value={subjectId}
+              onChange={(e) => {
+                const next = e.target.value
+                setSubject(next)
+                if (!offered.find((s) => s.id === next)?.classIds.includes(classId)) setClass('')
+              }}
+            >
+              {offered.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Class
+            <select
+              aria-label="Class"
+              disabled={locked}
+              required
+              value={classId}
+              onChange={(e) => setClass(e.target.value)}
+            >
+              <option value="">Choose a class</option>
+              {linked.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        {locked && <small>Class and subject are locked because students have submitted work.</small>}
+        {instructions && (
+          <label>
+            Due date
+            <input
+              type="date"
+              name="dueDate"
+              required
+              min={session.startDate}
+              max={session.endDate}
+              defaultValue={entry?.dueDate || ''}
+            />
+          </label>
+        )}
+        <label>
+          {instructions ? 'Instructions' : 'Details'}
+          <textarea
+            aria-label={instructions ? 'Instructions' : 'Details'}
+            name="details"
+            className="cw-notes"
+            rows={3}
+            maxLength={5000}
+            defaultValue={entry?.details}
+            placeholder={
+              instructions ? 'What should students complete?' : 'Describe the material for students'
+            }
+          />
+        </label>
+        {field}
+        <small>
+          Add written details or a file for{' '}
+          {linked.find((c) => c.id === classId)?.name || 'the selected class'}.
+        </small>
+      </SubmitForm>
+    </Modal>
+  )
+}
+
+const currentDay = () => new Date(serverTime()).toISOString().slice(0, 10)
+
+function Due({ date }: { date: string }) {
+  const now = currentDay()
+  return (
+    <span className={'cw-due' + (date === now ? ' today' : date < now ? ' past' : '')}>
+      <CalendarDays size={14} />
+      {date === now ? 'Due today' : (date < now ? 'Due date passed · ' : 'Due ') + displayDate(date)}
+    </span>
+  )
+}
+
+function SubmissionTime({ response }: { response: Submission }) {
+  const when = new Date(response.submittedAt).toLocaleString('en-GB', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: 'UTC',
+  })
+  return (
+    <small className="cw-time">
+      <span className={'tone ' + (response.late ? 'peach' : 'mint')}>
+        {response.late ? 'Submitted late' : 'Submitted'}
+      </span>
+      <time dateTime={response.submittedAt}>{when} UTC</time>
+    </small>
+  )
+}
+
+function ResponseCard({ response, teacher = false }: { response: Submission; teacher?: boolean }) {
+  return (
+    <article className="cw-response">
+      <h3>{teacher ? response.studentName + ' · ' + response.studentId : 'Your submission'}</h3>
+      <SubmissionTime response={response} />
+      {response.details && <p>{response.details}</p>}
+      <Attachment entry={response} />
+    </article>
+  )
+}
+
+function Review({
+  entry,
+  submissions,
+  close,
+}: {
+  entry: Coursework
+  submissions: Submission[]
+  close: () => void
+}) {
+  const [query, setQuery] = useState('')
+  const results = submissions.filter((s) =>
+    (s.studentName + ' ' + s.studentId).toLowerCase().includes(query.trim().toLowerCase()),
+  )
+  return (
+    <Modal title="Submissions" close={close} wide>
+      <div className="form-body cw-read">
+        <h2>{entry.title}</h2>
+        {submissions.length > 0 && (
+          <label className="filter-search cw-search">
+            <Search size={17} />
+            <input
+              aria-label="Search submissions"
+              type="search"
+              value={query}
+              placeholder="Student name or ID"
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </label>
+        )}
+        {results.map((s) => (
+          <ResponseCard response={s} teacher key={s.id} />
+        ))}
+        {!results.length && (
+          <p className="muted">{submissions.length ? 'No matching students.' : 'No submissions yet.'}</p>
+        )}
+      </div>
+      <div className="modal-actions">
+        <button className="secondary" onClick={close}>
+          Done
+        </button>
+      </div>
+    </Modal>
+  )
+}
+
+function SubmitWork({
+  entry,
+  response,
+  write,
+  close,
+}: {
+  entry: Coursework
+  response?: Submission
+  write: Write
+  close: () => void
+}) {
+  const { attachment, fileError, encodeFile, field } = useUpload(response)
+  const late = entry.dueDate && currentDay() > entry.dueDate
+  async function submit(data: FormData) {
+    const details = String(data.get('details')).trim()
+    if (!details && !attachment) throw new Error('Write your answer or attach a file.')
+    const body = { details, file: await encodeFile() }
+    if (response) {
+      await write(
+        'submissions/' + response.id,
+        { ...body, revision: response.revision },
+        'PATCH',
+        'Submission updated',
+      )
+    } else {
+      await write(
+        'submissions',
+        { ...body, courseworkId: entry.id },
+        'POST',
+        kinds[entry.type].label + ' submitted',
+      )
+    }
+    close()
+  }
+  return (
+    <Modal title={response ? 'Edit submission' : 'Submit ' + entry.type} close={close} wide>
+      <SubmitForm
+        submit={response ? 'Update submission' : 'Submit work'}
+        onSave={submit}
+        close={close}
+        disabled={!!fileError}
+      >
+        <div className="cw-read">
+          <h2>{entry.title}</h2>
+          {entry.dueDate && (
+            <small>
+              Due {displayDate(entry.dueDate)} by 23:59 UTC · {entry.teacherName}
+            </small>
+          )}
+        </div>
+        {late && (
+          <p className="hint cw-warning">
+            The due date has passed. {response ? 'Updating' : 'Submitting'} now will mark this work as late.
+          </p>
+        )}
+        <label>
+          Your answer
+          <textarea
+            aria-label="Your answer"
+            data-focus
+            name="details"
+            className="cw-notes"
+            rows={5}
+            maxLength={5000}
+            defaultValue={response?.details}
+            placeholder="Write your answer or attach a file below."
+          />
+        </label>
+        {field}
+        {response && (
+          <small>Updating replaces your previous submission and changes its submission time.</small>
+        )}
+      </SubmitForm>
+    </Modal>
+  )
+}
+
+function Feed({ school, write, materials }: Actions & { materials: boolean }) {
+  const teacher = school.user.role === 'teacher'
+  const student = school.user.role === 'student'
+  const byEntry = new Map<string, Submission[]>()
+  for (const response of school.submissions || []) {
+    if (!teacher && response.studentId !== school.user.id) continue
+    const group = byEntry.get(response.courseworkId)
+    if (group) group.push(response)
+    else byEntry.set(response.courseworkId, [response])
+  }
+  const submissions = (entry: Coursework) => byEntry.get(entry.id) || []
+  const context = school.teaching || school
+  const [dialog, show] = useState<Dialog>()
+  const [subject, setSubject] = useState('')
+  const [group, setGroup] = useState('')
+  const [query, setQuery] = useState('')
+  const close = () => show(undefined)
+  function workAction(entry: Coursework) {
+    if (entry.type === 'material') return null
+    const responses = submissions(entry)
+    if (teacher && entry.teacherId === school.user.id) {
+      return (
+        <button className="secondary" onClick={() => show({ view: 'submissions', entry })}>
+          View submissions ({responses.length})
+        </button>
+      )
+    }
+    if (student) {
+      const response = responses[0]
+      return (
+        <button
+          className={response ? 'secondary' : 'primary'}
+          onClick={() => show({ view: 'submit', entry, response })}
+        >
+          {response ? 'Edit submission' : 'Submit ' + entry.type}
+        </button>
+      )
+    }
+    return null
+  }
+  const reset = () => {
+    setSubject('')
+    setGroup('')
+    setQuery('')
+  }
+  const subjects = context.subjects.filter((s) => s.classIds.length).sort(compare)
+  const classes = context.classes
+    .filter((c) => !subject || subjects.find((s) => s.id === subject)?.classIds.includes(c.id))
+    .sort(compare)
+  const describe = (item: Coursework) =>
+    [
+      context.subjects.find((s) => s.id === item.subjectId)?.name || item.subjectId,
+      context.classes.find((c) => c.id === item.classId)?.name || item.classId,
+    ].join(' · ')
+  const rows = (school.coursework || [])
+    .filter(
+      (e) =>
+        (e.type === 'material') === materials &&
+        (!subject || e.subjectId === subject) &&
+        (!group || e.classId === group) &&
+        [e.title, e.details, e.teacherName, e.file?.name, kinds[e.type].label, describe(e)]
+          .join(' ')
+          .toLowerCase()
+          .includes(query.trim().toLowerCase()),
+    )
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const canCreate = teacher && !!school.teaching && !!subjects.length && !!classes.length
+  const filtered = !!(subject || group || query)
+  const newTypes: Kind[] = materials ? ['material'] : ['homework', 'assignment']
+  const Icon = materials ? FileText : BookOpen
+  const name = materials ? 'study materials' : 'homework or assignments'
+  return (
+    <section className="panel cw-panel">
+      <div className="cw-tools">
+        <label className="filter-search">
+          <Search size={17} />
+          <input
+            type="search"
+            aria-label={materials ? 'Search materials' : 'Search homework and assignments'}
+            value={query}
+            placeholder={materials ? 'Search materials…' : 'Search homework…'}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
+        <select
+          aria-label="Filter by subject"
+          value={subject}
+          onChange={(e) => {
+            setSubject(e.target.value)
+            setGroup('')
+          }}
+        >
+          <option value="">All subjects</option>
+          {subjects.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name}
+            </option>
+          ))}
+        </select>
+        {teacher && (
+          <select aria-label="Filter by class" value={group} onChange={(e) => setGroup(e.target.value)}>
+            <option value="">All classes</option>
+            {classes.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        )}
+        {teacher && (
+          <div className="cw-actions">
+            {newTypes.map((type, i) => (
+              <button
+                key={type}
+                className={i ? 'secondary' : 'primary'}
+                disabled={!canCreate}
+                onClick={() => show({ view: 'editor', type })}
+              >
+                <Plus />
+                Add {type}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      {!rows.length && (
+        <div className="empty">
+          <span className="entry-icon mint tone">
+            <Icon size={19} />
+          </span>
+          <b>
+            {filtered
+              ? 'No matching posts'
+              : teacher && !canCreate
+                ? 'No linked classes'
+                : 'No ' + name + ' yet'}
+          </b>
+          {filtered ? (
+            <button className="text-btn" onClick={reset}>
+              Clear filters
+            </button>
+          ) : (
+            <span>
+              {!teacher
+                ? 'Posts from your teachers will appear here.'
+                : !canCreate
+                  ? 'Ask an administrator to link one of your assigned subjects to a class.'
+                  : materials
+                    ? 'Share files or notes with a class.'
+                    : 'Add homework or an assignment for a class.'}
+            </span>
+          )}
+        </div>
+      )}
+      {rows.map((entry) => {
+        const { label, tone, icon: Badge } = kinds[entry.type]
+        const editable = teacher && entry.teacherId === school.user.id
+        const read = () => show({ view: 'read', entry })
+        return (
+          <article className="cw-row" key={entry.id}>
+            <span className={'entry-icon tone ' + tone}>
+              <Badge size={19} />
+            </span>
+            <div className="cw-content">
+              <div className="cw-tags">
+                <span className={'tone ' + tone}>{label}</span>
+                {describe(entry)}
+              </div>
+              <button className="cw-title" onClick={read}>
+                {entry.title}
+              </button>
+              <small>
+                {!teacher && entry.teacherName + ' · '}Published{' '}
+                {new Date(entry.createdAt).toLocaleDateString('en-GB', {
+                  day: 'numeric',
+                  month: 'short',
+                  year: 'numeric',
+                })}
+              </small>
+              {entry.dueDate && <Due date={entry.dueDate} />}
+              {entry.details && <p>{entry.details}</p>}
+              {entry.file && <Attachment entry={entry} />}
+              {student && submissions(entry)[0] && <SubmissionTime response={submissions(entry)[0]} />}
+              <div className="cw-footer">
+                <button className="text-btn" onClick={read}>
+                  View details
+                </button>
+                {workAction(entry)}
+              </div>
+            </div>
+            {editable && (
+              <Popup label={'Actions for ' + entry.title} trigger={<Ellipsis size={18} />}>
+                <button onClick={() => show({ view: 'editor', type: entry.type, entry })}>
+                  <Pencil />
+                  Edit {entry.type}
+                </button>
+                <button
+                  disabled={!!entry.hasSubmissions}
+                  className="danger"
+                  onClick={() => show({ view: 'delete', entry })}
+                >
+                  <Trash2 />
+                  Delete {entry.type}
+                </button>
+                {!!entry.hasSubmissions && <small className="cw-protected">This post has submissions.</small>}
+              </Popup>
+            )}
+          </article>
+        )
+      })}
+      {dialog?.view === 'editor' && teacher && (
+        <Editor
+          dialog={dialog}
+          school={school}
+          write={write}
+          initialClass={group}
+          initialSubject={subject}
+          close={close}
+          done={() => {
+            close()
+            reset()
+          }}
+        />
+      )}
+      {dialog?.view === 'submit' && student && (
+        <SubmitWork entry={dialog.entry} response={dialog.response} write={write} close={close} />
+      )}
+      {dialog?.view === 'submissions' && teacher && (
+        <Review entry={dialog.entry} submissions={submissions(dialog.entry)} close={close} />
+      )}
+      {dialog?.view === 'read' && (
+        <Modal title={kinds[dialog.entry.type].label} close={close}>
+          <div className="form-body cw-read">
+            <div>
+              <h2>{dialog.entry.title}</h2>
+              <small>
+                {describe(dialog.entry)} · {dialog.entry.teacherName}
+              </small>
+            </div>
+            {dialog.entry.dueDate && <Due date={dialog.entry.dueDate} />}
+            {dialog.entry.details && <p>{dialog.entry.details}</p>}
+            <Attachment entry={dialog.entry} />
+            {student &&
+              submissions(dialog.entry).map((response) => (
+                <ResponseCard key={response.id} response={response} />
+              ))}
+          </div>
+          <div className="modal-actions">
+            {workAction(dialog.entry)}
+            <button className="secondary" onClick={close}>
+              Done
+            </button>
+          </div>
+        </Modal>
+      )}
+      {dialog?.view === 'delete' && teacher && (
+        <Modal title={'Delete ' + dialog.entry.type + '?'} close={close}>
+          <SubmitForm
+            danger
+            close={close}
+            submit={'Delete ' + dialog.entry.type}
+            onSave={async () => {
+              await write(
+                'coursework/' + dialog.entry.id,
+                { revision: dialog.entry.revision },
+                'DELETE',
+                kinds[dialog.entry.type].label + ' deleted',
+              )
+              close()
+            }}
+          >
+            <p>
+              Delete <strong>{dialog.entry.title}</strong> and remove its contents from{' '}
+              {describe(dialog.entry)}?
+            </p>
+          </SubmitForm>
+        </Modal>
+      )}
+    </section>
+  )
+}
+
+export function Homework(props: Actions) {
+  return <Feed {...props} materials={false} />
+}
+
+export function Materials(props: Actions) {
+  return <Feed {...props} materials />
+}

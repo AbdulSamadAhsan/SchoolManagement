@@ -1,0 +1,293 @@
+import { nextId, transaction } from './database.mjs'
+import { RequestError, accountFields, checkCredentials, field } from './validation.mjs'
+import { editTransport } from './transport.mjs'
+import { edit as editSession } from './academics.mjs'
+import { edit as editAttendance } from './attendance.mjs'
+import { edit as editFee } from './fees.mjs'
+import { edit as editTransaction } from './transactions.mjs'
+import { edit as editTimetable } from './timetable.mjs'
+import { edit as editExam } from './exams.mjs'
+import { edit as editGrading } from './grading.mjs'
+import { edit as editCalendar } from './calendar.mjs'
+import { edit as editResource } from './resources.mjs'
+import { edit as editStaff } from './staff.mjs'
+
+const collections = {
+  classes: 'class',
+  subjects: 'subject',
+  teachers: 'teacher',
+  students: 'student',
+  parents: 'parent',
+  vehicles: 'transport',
+  routes: 'transport',
+  riders: 'transport',
+  academics: 'session',
+  attendance: 'attendance',
+  fees: 'fee',
+  payments: 'fee',
+  adjustments: 'fee',
+  transactions: 'transaction',
+  periods: 'timetable',
+  exams: 'exam',
+  grading: 'grading',
+  events: 'event',
+  books: 'library',
+  loans: 'library',
+  inventory: 'inventory',
+  stock: 'inventory',
+  staffattendance: 'staffattendance',
+  payroll: 'payroll',
+}
+
+const editors = {
+  transport: editTransport,
+  session: editSession,
+  attendance: editAttendance,
+  fee: editFee,
+  transaction: editTransaction,
+  timetable: editTimetable,
+  exam: editExam,
+  grading: editGrading,
+  event: editCalendar,
+  library: editResource,
+  inventory: editResource,
+  staffattendance: editStaff,
+  payroll: editStaff,
+}
+
+// The source kind and target kind supply the two ID columns in each join table.
+const links = {
+  class: { subject: 'subject_classes' },
+  subject: { class: 'subject_classes', teacher: 'teacher_subjects' },
+  teacher: { subject: 'teacher_subjects' },
+  parent: { student: 'parent_students' },
+}
+
+function findRecord(db, kind, id) {
+  if (typeof id !== 'string') throw new RequestError('Invalid record ID.')
+  let item
+  if (kind === 'class') item = db.prepare('SELECT * FROM classes WHERE id=?').get(id)
+  else if (kind === 'subject') item = db.prepare('SELECT * FROM subjects WHERE id=?').get(id)
+  else item = db.prepare('SELECT * FROM users WHERE role=? AND id=?').get(kind, id)
+  if (!item) throw new RequestError(`The selected ${kind} could not be found.`, 404)
+  return item
+}
+
+const protectedRecords = {
+  teacher: [
+    ['leave_requests', 'leave requests'],
+    ['coursework', 'published coursework'],
+    ['teacher_attendance', 'attendance records'],
+    ['payroll', 'payslips'],
+  ],
+  student: [
+    ['student_leave_requests', 'leave requests'],
+    ['submissions', 'submitted coursework'],
+    ['attendance', 'attendance records'],
+    ['fees', 'fees'],
+    ['exam_results', 'exam results'],
+  ],
+  class: [
+    ['coursework', 'published coursework'],
+    ['attendance', 'attendance records'],
+    ['periods', 'timetable entries'],
+    ['exams', 'exams'],
+  ],
+  subject: [
+    ['coursework', 'published coursework'],
+    ['periods', 'timetable entries'],
+    ['exams', 'exams'],
+  ],
+}
+
+function checkDeletion(db, kind, id) {
+  if (
+    ['student', 'teacher'].includes(kind) &&
+    db.prepare('SELECT 1 FROM loans WHERE borrowerId=? LIMIT 1').get(id)
+  ) {
+    throw new RequestError(`This ${kind} has library loan history and cannot be deleted.`, 409)
+  }
+  for (const [table, label] of protectedRecords[kind] ?? []) {
+    if (db.prepare(`SELECT 1 FROM ${table} WHERE ${kind}Id=? LIMIT 1`).get(id)) {
+      throw new RequestError(`This ${kind} has ${label} and cannot be deleted.`, 409)
+    }
+  }
+}
+
+function checkSubjectLink(db, classId, subjectId) {
+  for (const [table, label] of protectedRecords.subject) {
+    if (
+      db.prepare(`SELECT 1 FROM ${table} WHERE classId=? AND subjectId=? LIMIT 1`).get(classId, subjectId)
+    ) {
+      throw new RequestError(
+        `This class has ${label} for this subject. Update those records before unlinking it.`,
+        409,
+      )
+    }
+  }
+}
+
+function updateLinks(db, kind, id, target, ids) {
+  if (!Array.isArray(ids)) throw new RequestError('Select a list of assignments.')
+  const table = links[kind][target]
+  const key = kind + 'Id'
+  const targetKey = target + 'Id'
+  const existing = new Set(
+    db
+      .prepare(`SELECT ${targetKey} AS id FROM ${table} WHERE ${key}=?`)
+      .all(id)
+      .map((row) => row.id),
+  )
+  const insert = db.prepare(`INSERT INTO ${table} (${key},${targetKey}) VALUES (?,?)`)
+  const remove = db.prepare(`DELETE FROM ${table} WHERE ${key}=? AND ${targetKey}=?`)
+  const assigned = []
+  for (const targetId of new Set(ids)) {
+    if (existing.delete(targetId)) continue
+    const record = findRecord(db, target, targetId)
+    insert.run(id, targetId)
+    assigned.push(record.name)
+  }
+  for (const oldId of existing) {
+    if (table === 'subject_classes') {
+      if (kind === 'class') checkSubjectLink(db, id, oldId)
+      else checkSubjectLink(db, oldId, id)
+    }
+    remove.run(id, oldId)
+  }
+  return assigned
+}
+
+function savePerson(db, kind, id, input, previous) {
+  const { name, email, password } = accountFields(input, previous)
+  let classId = previous?.classId || null
+  if (kind === 'student' && input.classId !== undefined) {
+    classId = input.classId === '' ? null : input.classId
+    if (classId !== null) findRecord(db, 'class', classId)
+  }
+  if (previous) {
+    db.prepare('UPDATE users SET name=?,email=?,password=?,classId=? WHERE id=?').run(
+      name,
+      email,
+      password,
+      classId,
+      id,
+    )
+    if (password !== previous.password || email !== previous.email) {
+      db.prepare('DELETE FROM sessions WHERE userId=?').run(id)
+      db.prepare('DELETE FROM login_failures WHERE userId=?').run(id)
+    }
+  } else {
+    db.prepare('INSERT INTO users (id,role,name,email,password,classId) VALUES (?,?,?,?,?,?)').run(
+      id,
+      kind,
+      name,
+      email,
+      password,
+      classId,
+    )
+  }
+  return { name, classId }
+}
+
+function saveAcademicRecord(db, kind, id, input, previous) {
+  const values = { ...previous, ...input }
+  const name = field(values.name, 'Name', true)
+  if (kind === 'class') {
+    const room = field(values.room, 'Room')
+    if (previous) db.prepare('UPDATE classes SET name=?,room=? WHERE id=?').run(name, room, id)
+    else db.prepare('INSERT INTO classes (name,room,id) VALUES (?,?,?)').run(name, room, id)
+  } else {
+    const code = field(values.code, 'Subject code') || null
+    if (previous) db.prepare('UPDATE subjects SET name=?,code=? WHERE id=?').run(name, code, id)
+    else db.prepare('INSERT INTO subjects (name,code,id) VALUES (?,?,?)').run(name, code, id)
+  }
+  return { name }
+}
+
+function describeChange(db, kind, previous, current, assigned) {
+  if (kind === 'student' && current.classId !== previous?.classId && current.classId) {
+    return 'was enrolled in ' + findRecord(db, 'class', current.classId).name
+  }
+  if (kind === 'subject' && previous && assigned.class?.length) {
+    return (
+      'was assigned to ' +
+      (assigned.class.length === 1 ? assigned.class[0] : assigned.class.length + ' classes')
+    )
+  }
+  if (kind === 'teacher' && previous && assigned.subject?.length) {
+    return (
+      'was assigned ' +
+      (assigned.subject.length === 1 ? assigned.subject[0] : assigned.subject.length + ' subjects')
+    )
+  }
+  if (previous) return 'was updated'
+  if (kind === 'class') return 'was created'
+  return 'was added as a new ' + kind
+}
+
+export function editRecord(db, method, collection, id, input = {}) {
+  if (!Object.hasOwn(collections, collection)) throw new RequestError('Unknown collection.', 404)
+  const kind = collections[collection]
+  if (
+    (kind === 'class' && ('teacherIds' in input || 'teacherId' in input)) ||
+    (kind === 'teacher' && ('classIds' in input || 'classId' in input))
+  ) {
+    throw new RequestError('Teachers can only be assigned to subjects.')
+  }
+  transaction(db, () => {
+    const edit = editors[kind]
+    const previous = id && !edit ? findRecord(db, kind, id) : undefined
+    let name, action
+    if (edit) {
+      const change = edit(db, method, collection, id, input)
+      name = change.name
+      action = change.action
+    } else if (method === 'DELETE') {
+      checkDeletion(db, kind, id)
+      const table = kind === 'class' || kind === 'subject' ? collection : 'users'
+      db.prepare(`DELETE FROM ${table} WHERE id=?`).run(id)
+      name = previous.name
+      action = 'was removed'
+    } else {
+      id ||= nextId(db, kind)
+      const save = kind === 'class' || kind === 'subject' ? saveAcademicRecord : savePerson
+      const current = save(db, kind, id, input, previous)
+      const assigned = {}
+      for (const target of Object.keys(links[kind] ?? {})) {
+        const ids = input[target + 'Ids']
+        if (ids !== undefined) assigned[target] = updateLinks(db, kind, id, target, ids)
+      }
+      name = current.name
+      action = describeChange(db, kind, previous, current, assigned)
+    }
+    db.prepare('INSERT INTO activity (kind,name,action,time) VALUES (?,?,?,?)').run(
+      kind,
+      name,
+      action,
+      new Date().toISOString(),
+    )
+  })
+}
+
+export function editOwnAccount(db, userId, tokenHash, input) {
+  const updated = transaction(db, () => {
+    const current = db.prepare('SELECT * FROM users WHERE id=?').get(userId)
+    if (input.role !== undefined && input.role !== current.role) {
+      throw new RequestError('You cannot change your account role.', 403)
+    }
+    const newEmail =
+      input.email !== undefined && field(input.email, 'Email', true, 254).toLowerCase() !== current.email
+    const newPassword = input.password != null && input.password !== ''
+    if ((newEmail || newPassword) && !checkCredentials(db, current, input.currentPassword)) {
+      // Commit the failed attempt before returning an authentication error.
+      return false
+    }
+    const { name, email, password } = accountFields(input, current)
+    db.prepare('UPDATE users SET name=?,email=?,password=? WHERE id=?').run(name, email, password, userId)
+    if (newEmail || newPassword) {
+      db.prepare('DELETE FROM sessions WHERE userId=? AND tokenHash<>?').run(userId, tokenHash)
+    }
+    return true
+  })
+  if (!updated) throw new RequestError('Enter your current password to make this change.', 403)
+}

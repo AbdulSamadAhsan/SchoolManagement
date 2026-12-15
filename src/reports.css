@@ -1,0 +1,303 @@
+.report-tools {
+  display: flex;
+  gap: 12px;
+  align-items: end;
+  flex-wrap: wrap;
+  padding: 20px 22px;
+}
+.report-tools label {
+  display: grid;
+  flex: 1 1 145px;
+  min-width: 0;
+  gap: 7px;
+  font-weight: 600;
+  font-size: 14px;
+}
+.report-tools label:nth-child(2) {
+  flex: 1.45 1 210px;
+}
+.report-tools select {
+  text-overflow: ellipsis;
+}
+.report-tools button {
+  padding-inline: 13px;
+}
+.student-report-tools,
+.student-report-tools label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.student-report-tools {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.student-report-tools label {
+  min-width: 0;
+  font-weight: 600;
+}
+.student-report-tools select {
+  width: auto;
+  max-width: 260px;
+  text-overflow: ellipsis;
+}
+.report-initial,
+.report-card {
+  margin-top: 20px;
+  overflow-wrap: anywhere;
+}
+.report-initial {
+  line-height: 1.5;
+  padding: 70px 20px;
+}
+.report-initial .entry-icon {
+  width: 54px;
+  height: 54px;
+  border-radius: 16px;
+  margin-bottom: 4px;
+}
+.report-bands {
+  display: grid;
+  gap: 9px;
+}
+.report-band {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 42px;
+  align-items: center;
+  gap: 10px;
+}
+.report-band-actions,
+.report-school,
+.report-heading,
+.report-legend,
+.report-attendance {
+  display: flex;
+  align-items: center;
+  gap: 10px 16px;
+}
+.report-band-actions,
+.report-heading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.report-card {
+  padding: clamp(18px, 2.7vw, 34px);
+  font-variant-numeric: tabular-nums;
+  border-top: 4px solid var(--green);
+}
+.report-school {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 20px;
+}
+.report-school b {
+  font: 800 18px var(--display);
+  letter-spacing: -0.5px;
+}
+.report-school small {
+  font-size: 13px;
+  margin-top: 3px;
+}
+.report-grade {
+  margin-left: auto;
+  flex: none;
+  text-align: right;
+  max-width: 38%;
+}
+.report-grade strong {
+  font: 800 25px var(--display);
+  color: var(--green);
+}
+.report-heading {
+  margin-block: 22px;
+}
+.report-heading h2 {
+  font-size: 24px;
+  margin-bottom: 5px;
+}
+.report-heading > div:last-child {
+  font-size: 13px;
+  color: var(--sub);
+}
+.report-note {
+  color: #815511;
+  background: #fff7df;
+  padding: 12px 14px;
+  border-radius: 10px;
+  margin-bottom: 18px;
+  line-height: 1.5;
+}
+.report-table th:first-child {
+  width: 44%;
+}
+.report-table td,
+.report-table th {
+  height: auto;
+  padding: 13px 14px;
+}
+.report-table td:not(:first-child),
+.report-table th:not(:first-child) {
+  text-align: right;
+}
+.report-table tr {
+  cursor: default;
+}
+.report-table small {
+  margin-top: 4px;
+  line-height: 1.4;
+}
+.report-table tfoot {
+  background: #edf7f3;
+  color: var(--green);
+  font-weight: 730;
+}
+.report-legend,
+.report-attendance {
+  flex-wrap: wrap;
+  color: var(--sub);
+  font-size: 13px;
+  margin-top: 20px;
+}
+.report-legend b,
+.report-attendance b {
+  color: var(--text);
+}
+.report-attendance span {
+  text-transform: capitalize;
+}
+@media screen and (max-width: 1110px) {
+  .report-tools {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media screen and (max-width: 650px) {
+  .report-tools {
+    padding: 15px;
+  }
+  .report-tools label {
+    grid-column: 1 / -1;
+  }
+  .report-tools button {
+    padding-inline: 7px;
+    font-size: 13px;
+  }
+  .report-card {
+    padding: 16px 13px;
+  }
+  .report-school {
+    padding-bottom: 14px;
+    gap: 10px;
+  }
+  .report-school img {
+    display: none;
+  }
+  .report-school b {
+    font-size: 16px;
+  }
+  .report-school small {
+    font-size: 12px;
+  }
+  .report-heading {
+    margin-block: 16px;
+    gap: 5px;
+  }
+  .report-heading h2 {
+    font-size: 20px;
+  }
+  .report-grade strong {
+    font-size: 19px;
+  }
+  .report-table {
+    font-size: 12px;
+  }
+  .report-table th:first-child {
+    width: 37%;
+  }
+  .report-table th:nth-child(2) {
+    width: 25%;
+  }
+  .report-table th:nth-child(3) {
+    width: 21%;
+  }
+  .report-table td,
+  .report-table th {
+    padding: 11px 4px;
+    font-size: 12px;
+  }
+  .report-table small {
+    font-size: 11px;
+  }
+}
+@media screen and (max-width: 450px) {
+  .student-report-tools {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .student-report-tools select {
+    flex: 1;
+    max-width: none;
+  }
+  .report-tools button {
+    grid-column: 1 / -1;
+  }
+  .report-band {
+    gap: 6px;
+  }
+  .report-band b {
+    font-size: 12px;
+  }
+}
+@page school-report {
+  size: A4 portrait;
+  margin: 15mm;
+}
+@media print {
+  body:has(.report-card) {
+    page: school-report;
+    background: white;
+    overflow: visible;
+  }
+  body:has(.report-card)
+    :is(aside, .top, .toast, .screen, .page-head, .report-tools, .student-report-tools, dialog) {
+    display: none !important;
+  }
+  body:has(.report-card) :is(.workspace, .content) {
+    padding: 0;
+    margin: 0;
+    width: 100%;
+    max-width: none;
+  }
+  .report-card {
+    page: school-report;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    margin: 0;
+    padding: 0;
+  }
+  .report-card + .report-card {
+    break-before: page;
+  }
+  .report-card :is(.report-school, .report-heading, .report-legend, .report-attendance, tr) {
+    break-inside: avoid;
+  }
+  .report-school {
+    border-bottom: 2px solid var(--green);
+  }
+  .report-table td,
+  .report-table th {
+    padding: 9px 10px;
+    border-bottom: 1px solid #ddd;
+  }
+  .report-table tfoot {
+    display: table-row-group;
+  }
+  .report-table tfoot td {
+    border-block: 1px solid var(--green);
+  }
+  .report-card small,
+  .report-note {
+    color: #354c47;
+  }
+}

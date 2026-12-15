@@ -1,0 +1,178 @@
+import { useState } from 'react'
+import { FinancialRecords } from './management'
+import { MyAttendance, MySchedule, MyTransport } from './learning'
+import { StudentResults } from './reports'
+import { CalendarDays, CalendarRange, ChevronRight } from 'lucide-react'
+import { accessible, portalPages, schoolYear, type PortalPage, type Actions, type State } from './model'
+import { Homework, Materials } from './coursework'
+import { Leave } from './leave'
+import { Messages } from './messages'
+import { Register, Marks, Schedule, type TeachingProps } from './teaching'
+import './portal.css'
+
+const views = {
+  register: Register,
+  marks: Marks,
+  schedule: Schedule,
+  homework: Homework,
+  materials: Materials,
+  leave: Leave,
+  messages: Messages,
+}
+
+const studentViews = {
+  myattendance: MyAttendance,
+  schedule: MySchedule,
+  results: StudentResults,
+  mytransport: MyTransport,
+}
+
+export function Portal({
+  page,
+  feeSessionId,
+  onLoaded,
+  ...props
+}: TeachingProps & {
+  page: PortalPage
+  refresh: () => Promise<void>
+  feeSessionId?: string
+  onLoaded: (next: State) => void
+}) {
+  const { school } = props
+  const [year, setYear] = useState('')
+  if (!accessible(school.user, page)) return null
+  const heading = portalPages[page].title
+  if (
+    page === 'myattendance' ||
+    page === 'myfees' ||
+    page === 'results' ||
+    page === 'mytransport' ||
+    (page === 'schedule' && school.user.role === 'student')
+  ) {
+    const sessions = school.learning?.sessions ?? []
+    const session =
+      page === 'myfees' && feeSessionId !== undefined
+        ? sessions.find((s) => s.id === feeSessionId)
+        : sessions.find((s) => s.id === year) || sessions.find((s) => s.active)
+    if (!session)
+      return (
+        <div className="panel empty">
+          <b>This academic session is unavailable.</b>
+          <button className="primary" onClick={() => props.navigate('dashboard')}>
+            Dashboard
+          </button>
+        </div>
+      )
+    const choose = page !== 'schedule' && page !== 'mytransport'
+    const View = page === 'myfees' ? null : studentViews[page]
+    return (
+      <>
+        <div className="page-head management-heading portal-heading">
+          <div>
+            <h1>{heading}</h1>
+            {choose && (
+              <p className="fee-year">
+                <strong>{session.name}</strong>
+              </p>
+            )}
+            {page === 'schedule' && (
+              <p className="date">
+                <CalendarDays size={16} />
+                {session.name}
+              </p>
+            )}
+          </div>
+          {choose && (
+            <label className="year-picker">
+              <CalendarRange size={17} />
+              <select
+                aria-label="Academic session"
+                value={session.id}
+                onChange={(e) => {
+                  if (page === 'myfees') window.location.hash = 'myfees/' + e.target.value
+                  else setYear(e.target.value)
+                }}
+              >
+                {sessions.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                    {s.active ? ' · Active' : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+        {View ? (
+          <View key={session.id} session={session} {...props} />
+        ) : (
+          <FinancialRecords key={session.id} page="myfees" session={session} onLoaded={onLoaded} {...props} />
+        )}
+      </>
+    )
+  }
+  const View = views[page]
+  const scoped = page !== 'messages' && page !== 'leave'
+  return (
+    <>
+      <div className="page-head portal-heading">
+        <div>
+          <h1>{heading}</h1>
+          {scoped && (
+            <p className="date">
+              <CalendarDays size={16} />
+              {schoolYear(school)}
+            </p>
+          )}
+        </div>
+      </div>
+      <View {...props} />
+    </>
+  )
+}
+
+export function PortalTools({ school, navigate }: Actions) {
+  const teaching = school.teaching
+  const student = school.user.role === 'student'
+  if (!teaching && !student) return null
+  const unread = school.conversations?.reduce((n, c) => n + c.unread, 0) || 0
+  const details: Record<PortalPage, string> = {
+    myattendance: 'Review your daily record',
+    results: 'View marks and print reports',
+    myfees: 'Check payments and balances',
+    mytransport: 'View your route and stop',
+    register: 'Mark and review daily attendance',
+    homework: student ? 'View and submit work' : 'Set work and due dates',
+    materials: student ? 'Download files and notes' : 'Share files and notes',
+    marks: 'Enter and update results',
+    schedule: 'View weekly periods',
+    messages: unread ? unread + ' unread ' + (unread === 1 ? 'message' : 'messages') : 'Talk with parents',
+    leave: 'Apply or check a decision',
+  }
+  return (
+    <section className="panel teaching-tools">
+      <div className="panel-head">
+        <h2>{student ? 'My school' : 'Teaching tools'}</h2>
+      </div>
+      <div className="tool-grid">
+        {(Object.keys(portalPages) as PortalPage[])
+          .filter((page) => accessible(school.user, page))
+          .map((page) => {
+            const { icon: Icon, title, tone } = portalPages[page]
+            return (
+              <button key={page} onClick={() => navigate(page)}>
+                <span className={'entry-icon tone ' + tone}>
+                  <Icon size={20} />
+                </span>
+                <span>
+                  <b>{title}</b>
+                  <small>{details[page]}</small>
+                </span>
+                <ChevronRight size={17} />
+              </button>
+            )
+          })}
+      </div>
+    </section>
+  )
+}

@@ -1,0 +1,146 @@
+.my-fee-totals .panel > div {
+  min-width: 0;
+}
+.my-fees {
+  --inset: clamp(15px, 1.75vw, 24px);
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+.my-fee-tabs {
+  display: flex;
+  align-items: center;
+  gap: clamp(15px, 2.4vw, 34px);
+  padding: 0 var(--inset);
+}
+.my-fee-tabs button {
+  gap: 7px;
+  padding: 18px 1px 15px;
+  border-bottom: 3px solid transparent;
+  font-weight: 640;
+  color: var(--sub);
+}
+.my-fee-tabs button span {
+  padding: 1px 7px;
+  background: #f0f3f4;
+  border-radius: 7px;
+  font-size: 12px;
+}
+.my-fee-tabs [aria-pressed='true'] {
+  border-color: var(--green);
+  color: var(--green);
+}
+.my-fee-tabs [aria-pressed='true'] span {
+  background: #dcf4e9;
+}
+.my-fee-columns,
+.my-receipt {
+  display: grid;
+  width: 100%;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) 96px 20% 20% 18px;
+  gap: 14px;
+  padding: 17px var(--inset);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.my-fees button:focus-visible {
+  outline-offset: -3px;
+}
+div.my-fee-columns,
+.my-receipt-hint {
+  background: var(--faint);
+  font-size: 13px;
+  font-weight: 520;
+  color: var(--sub);
+  padding-block: 12px;
+}
+.my-receipt-hint {
+  padding-inline: var(--inset);
+  line-height: 1.6;
+}
+.my-fee-columns .fee-status {
+  justify-self: start;
+}
+.my-fee-columns > span:nth-child(3),
+.my-fee-columns > span:nth-child(4) {
+  text-align: right;
+}
+.my-fee-columns > span:nth-child(4) small {
+  display: none;
+}
+.my-fees .fee-overdue {
+  color: #b13444;
+  font-weight: 600;
+}
+.my-fees small {
+  margin-top: 2px;
+}
+.my-fees button:hover {
+  background: #fafcfb;
+}
+button.my-fee-columns + button,
+.my-receipt + button,
+.my-fees .empty {
+  border-top: 1px solid var(--line);
+}
+.my-fee-columns > svg {
+  color: var(--sub);
+}
+.my-receipt {
+  grid-template-columns: auto minmax(0, 1fr) 24% auto;
+}
+.my-receipt strong {
+  text-align: right;
+}
+.my-receipt > span:last-child {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--green);
+  font-weight: 620;
+  margin-left: 18px;
+}
+@media (max-width: 650px) {
+  .my-fees .my-fee-columns {
+    grid-template-columns: minmax(0, 1fr) 30% 16px;
+    gap: 4px 8px;
+    padding-block: 14px;
+  }
+  div.my-fee-columns,
+  .my-fee-columns > span:nth-child(3),
+  .my-receipt .entry-icon {
+    display: none;
+  }
+  .my-fee-columns .fee-status {
+    font-size: 12px;
+    padding: 4px 8px;
+  }
+  .my-fee-columns > span:nth-child(4),
+  .my-fee-columns > svg {
+    grid-row: 1 / span 2;
+    grid-column: 2;
+  }
+  .my-fee-columns > svg {
+    grid-column: 3;
+  }
+  .my-fee-columns > span:nth-child(4) small {
+    display: block;
+  }
+  .my-receipt {
+    grid-template-columns: minmax(0, 1fr) 38%;
+    gap: 6px;
+  }
+  .my-receipt > span:nth-child(2) {
+    grid-row: 1 / span 2;
+  }
+  .my-receipt > span:last-child {
+    margin-left: 0;
+    font-size: 12px;
+    justify-self: end;
+  }
+}
+@media (max-width: 380px) {
+  .my-fee-tabs button {
+    font-size: 13px;
+  }
+}

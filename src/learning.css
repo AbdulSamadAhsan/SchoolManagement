@@ -1,0 +1,163 @@
+.student-register {
+  --att-space: clamp(14px, 2vw, 24px);
+}
+.student-register .att-options {
+  flex-wrap: wrap;
+  align-items: end;
+}
+.student-register .att-options label {
+  font-weight: 600;
+  font-size: 13px;
+  min-width: 0;
+}
+.student-register .att-options :is(select, input) {
+  margin-top: 6px;
+  width: 160px;
+}
+.student-register .att-options button {
+  min-height: 42px;
+  margin-left: auto;
+}
+.student-register .error {
+  margin: 0 var(--att-space) var(--att-space);
+}
+.student-register tr {
+  cursor: default;
+}
+.student-register td {
+  padding-block: 10px;
+}
+.student-register :is(td, th):last-child {
+  text-align: right;
+  padding-right: var(--att-space);
+  width: 128px;
+}
+.student-register td .tone {
+  display: inline-block;
+  border-radius: 8px;
+  padding: 5px 11px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.student-schedule .tt-bar > div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.student-schedule .tt-bar svg {
+  color: var(--green);
+}
+.student-schedule .tt-bar select {
+  text-overflow: ellipsis;
+}
+.student-transport {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 18px;
+  overflow-wrap: anywhere;
+}
+.student-transport .panel {
+  display: flex;
+  flex-direction: column;
+}
+.student-transport .trip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 1;
+  gap: 12px;
+  padding: 24px;
+  background: #effaf5;
+  border-radius: 18px 18px 0 0;
+}
+.trip-head img {
+  width: min(47%, 240px);
+  height: auto;
+}
+.trip-head small,
+.student-transport dt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 540;
+  color: var(--sub);
+}
+.trip-head small {
+  color: var(--green);
+  margin-bottom: 4px;
+}
+.trip-head h2 {
+  margin-bottom: 18px;
+  font-size: 22px;
+}
+.trip-head b {
+  font-size: 16px;
+}
+.student-transport dl {
+  margin: 0;
+}
+.student-transport dl > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 64px;
+  padding: 15px 24px;
+  border-top: 1px solid var(--line);
+}
+.student-transport dt {
+  flex: none;
+}
+.student-transport dd {
+  margin: 0;
+  font-weight: 650;
+  text-align: right;
+}
+@media (max-width: 740px), (min-width: 901px) and (max-width: 1030px) {
+  .student-transport {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 620px) {
+  .student-register .att-options label {
+    flex: 1 1 45%;
+  }
+  .student-register .att-options :is(select, input) {
+    width: 100%;
+    padding-inline: 5px;
+    font-size: 13px;
+  }
+  .student-register .att-options button {
+    flex: 1;
+    white-space: nowrap;
+  }
+  .student-register tr > :is(td, th) {
+    padding-inline: 4px;
+  }
+  .student-register tr > :first-child {
+    width: 37%;
+    padding-left: var(--att-space);
+  }
+  .student-register :is(td, th):last-child {
+    width: 90px;
+  }
+  .student-register td .tone {
+    padding-inline: 7px;
+    font-size: 12px;
+  }
+  .student-schedule .tt-bar label {
+    flex: none;
+    width: 48%;
+  }
+  .student-schedule .tt-bar select {
+    font-size: 13px;
+    padding-inline: 8px;
+  }
+  .student-transport dl > div,
+  .student-transport .trip-head {
+    padding: 16px;
+  }
+}

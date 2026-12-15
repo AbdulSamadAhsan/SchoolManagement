@@ -1,0 +1,427 @@
+.fee-session {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  color: var(--green);
+  background: #eef9f5;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.fee-list .empty span {
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.fee-totals {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 20px;
+}
+.fee-totals .panel {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 19px 22px;
+}
+.fee-totals .entry-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+}
+.fee-totals small {
+  font-size: 14px;
+  font-weight: 520;
+}
+.fee-totals strong {
+  display: block;
+  margin-top: 3px;
+  font: 800 clamp(20px, 1.8vw, 28px) var(--display);
+  letter-spacing: -0.65px;
+  overflow-wrap: anywhere;
+}
+.fee-detail,
+.fee-totals,
+.fee-num,
+.fee-receipt {
+  font-variant-numeric: tabular-nums;
+}
+.fee-num {
+  text-align: right;
+}
+.fee-list th:first-child {
+  width: 28%;
+}
+.fee-list th:nth-child(2) {
+  width: 22%;
+}
+.fee-list th:nth-child(5) {
+  width: 118px;
+}
+.fee-list .item-link,
+.fee-list td {
+  padding-block: 7px;
+}
+.fee-list td .item-link > span:last-child {
+  white-space: normal;
+}
+.fee-list small {
+  margin-top: 2px;
+}
+.fee-mobile {
+  display: none;
+}
+.fee-status {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  white-space: nowrap;
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.fee-status.Paid {
+  color: #11634b;
+  background: #dcf4e9;
+}
+.fee-status.Partial {
+  color: #704b0b;
+  background: #fff2cc;
+}
+.fee-status.Unpaid {
+  color: #4f5d68;
+  background: #f0f3f4;
+}
+.fee-list .fee-overdue,
+.fee-detail .fee-overdue {
+  color: #b13444;
+  font-weight: 600;
+}
+button.fee-status:hover,
+button.fee-status:focus-visible {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.fee-status-summary {
+  background: var(--faint);
+  padding: 11px 15px;
+  border-radius: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.fee-status-summary > div + div {
+  font-size: 13px;
+  margin-top: 4px;
+  color: var(--sub);
+}
+.fee-status-summary .fee-between strong {
+  color: var(--green);
+  font-size: 14px;
+}
+.fee-status-summary .fee-between > :last-child {
+  flex-shrink: 0;
+}
+.fee-payment-note {
+  color: var(--green);
+  font-size: 13.5px;
+}
+.fee-correction {
+  border: 1px solid #efd4b2;
+  background: #fff9f0;
+  padding: 12px 14px;
+  border-radius: 11px;
+  font-size: 13px;
+  color: #7a4712;
+}
+.fee-correction p {
+  margin-top: 8px;
+}
+.form-body .fee-correction label {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin-top: 10px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.form-body .fee-correction input {
+  width: 17px;
+  height: 17px;
+  margin: 1px 0 0;
+  flex: none;
+  accent-color: var(--green);
+  cursor: pointer;
+  outline: revert;
+}
+.fee-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.fee-between > .text-btn {
+  flex: none;
+}
+.fee-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.fee-detail {
+  border: 1px solid var(--line);
+  padding: 15px;
+  border-radius: 12px;
+}
+.fee-detail .fee-between + .fee-between {
+  margin-top: 4px;
+}
+.fee-detail .fee-between:last-child {
+  border-top: 1px solid var(--line);
+  padding-top: 9px;
+  margin-top: 9px;
+}
+.fee-detail small {
+  margin: 2px 0 14px;
+}
+.fee-receipt {
+  padding-block: 12px;
+}
+.fee-receipt + .fee-receipt {
+  border-top: 1px solid var(--line);
+}
+.fee-receipt .tag {
+  flex: none;
+}
+@media (max-width: 1130px) {
+  .fee-totals .panel {
+    padding: 15px;
+    gap: 10px;
+  }
+  .fee-totals .entry-icon {
+    width: 35px;
+    height: 35px;
+  }
+  .fee-list :is(th, td):nth-child(3) {
+    display: none;
+  }
+  .fee-list th:nth-child(2),
+  .fee-list th:first-child {
+    width: 26%;
+  }
+}
+@media (max-width: 740px) {
+  .fee-totals {
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+  .fee-totals .panel {
+    padding: 12px 10px;
+    flex-direction: column;
+    align-items: flex-start;
+    border-radius: 14px;
+  }
+  .fee-totals .entry-icon {
+    width: 31px;
+    height: 31px;
+    border-radius: 9px;
+  }
+  .fee-totals .entry-icon svg {
+    width: 17px;
+  }
+  .fee-totals small {
+    font-size: 12px;
+  }
+  .fee-totals strong {
+    font-size: clamp(16px, 3vw, 20px);
+  }
+  .fee-totals .panel > div {
+    max-width: 100%;
+  }
+  .fee-list :is(th, td):nth-child(2),
+  .fee-list :is(th, td):nth-child(5) {
+    display: none;
+  }
+  .fee-mobile {
+    display: block;
+  }
+  .fee-mobile .fee-status {
+    font-size: 12px;
+    padding: 5px 7px;
+    margin-top: 4px;
+    gap: 3px;
+  }
+  .fee-list th:first-child {
+    width: 50%;
+  }
+  .fee-list .actions-cell {
+    width: 50px;
+    padding-inline: 2px 6px;
+  }
+  .fee-list tr > :first-child {
+    padding-left: 14px;
+  }
+  .fee-list .avatar {
+    display: none;
+  }
+  .fee-list .item-link {
+    padding-block: 0;
+  }
+  .fee-list td:nth-child(1) small.fee-mobile {
+    margin-top: 3px;
+  }
+}
+@media (max-width: 450px) {
+  .fee-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fee-list th:first-child {
+    width: 45%;
+  }
+  .fee-list .toolbar input {
+    font-size: 14px;
+  }
+}
+@media (max-width: 360px) {
+  .fee-totals .panel {
+    padding: 10px 6px;
+  }
+  .fee-totals small {
+    font-size: 11px;
+  }
+  .fee-list .item-link small {
+    display: none;
+  }
+  .fee-receipt {
+    flex-wrap: wrap;
+  }
+}
+
+.receipt-actions {
+  display: grid;
+  gap: 8px;
+  flex: none;
+}
+.receipt-actions button {
+  justify-content: flex-start;
+  min-height: 28px;
+}
+.receipt-actions button + button {
+  color: var(--sub);
+}
+.receipt-preview {
+  max-width: 680px;
+  margin: 0 auto;
+}
+.receipt-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+.receipt-sheet {
+  padding: clamp(20px, 4vw, 48px);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.receipt-sheet header {
+  padding-bottom: 18px;
+  border-bottom: 2px solid var(--green);
+  color: var(--green);
+  flex-wrap: wrap;
+  font-weight: 650;
+}
+.receipt-school {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font: 750 18px var(--display);
+}
+.receipt-sheet h2 {
+  margin: 26px 0;
+  font-size: 26px;
+}
+.receipt-sheet dl {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+}
+.receipt-sheet dt {
+  color: var(--sub);
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+.receipt-sheet dd {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 620;
+}
+.receipt-reference {
+  grid-column: 1 / -1;
+}
+.receipt-total {
+  color: var(--green);
+  padding: 16px;
+  margin: 25px 0 14px;
+  border-radius: 10px;
+  border: 1px solid #bee2d5;
+  background: #eef9f5;
+  flex-wrap: wrap;
+}
+.receipt-total b {
+  font: 800 24px var(--display);
+}
+.receipt-sheet p,
+.receipt-sheet footer {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--sub);
+}
+.receipt-sheet footer {
+  margin: 68px 0 0 auto;
+  width: 165px;
+  border-top: 1px solid var(--sub);
+  padding-top: 6px;
+  text-align: center;
+}
+@media screen and (max-width: 540px) {
+  .receipt-controls .primary {
+    font-size: 13px;
+    padding: 0 10px;
+  }
+  .receipt-sheet dl {
+    gap: 18px 10px;
+  }
+  .receipt-sheet dd {
+    font-size: 14px;
+  }
+}
+@page school-receipt {
+  size: A4;
+  margin: 16mm;
+}
+@media print {
+  body:has(.receipt-sheet) {
+    page: school-receipt;
+    background: white;
+    print-color-adjust: exact;
+  }
+  body:has(.receipt-sheet) #root > :not(.workspace),
+  body:has(.receipt-sheet) .workspace > header,
+  body:has(.receipt-sheet) .content > :not(.receipt-preview),
+  .receipt-controls {
+    display: none !important;
+  }
+  body:has(.receipt-sheet) :is(.workspace, .content, .receipt-preview) {
+    margin: 0;
+    padding: 0;
+    max-width: none;
+  }
+  .receipt-sheet {
+    break-inside: avoid;
+    box-shadow: none;
+    padding: 10mm;
+  }
+}

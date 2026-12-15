@@ -1,0 +1,1069 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import test from 'node:test'
+import { gunzipSync, gzipSync } from 'node:zlib'
+import { accountFields } from './validation.mjs'
+import { handler } from '../api/school.js'
+import { BlobPreconditionFailedError } from '@vercel/blob'
+
+const roles = ['admin', 'teacher', 'student', 'parent']
+const accounts = Object.fromEntries(
+  roles.map((role, i) => [
+    role,
+    {
+      email: role + '@classwell.example',
+      password: 'TestX' + i,
+    },
+  ]),
+)
+const bootstrap = Object.fromEntries(
+  roles.map((role) => [role, accountFields({ name: role, ...accounts[role] }).password]),
+)
+
+function snapshotStore() {
+  const files = new Map()
+  const storage = {
+    demo: true,
+    bootstrap,
+    conflict: false,
+    writes: 0,
+    async load(key, opts) {
+      assert.equal(opts.access, 'private')
+      assert.equal(opts.useCache, false)
+      const saved = files.get(key)
+      return saved ? { stream: saved.data, blob: { etag: saved.etag } } : null
+    },
+    async remove(key) {
+      assert.match(key, /^school\/seeded\/attachments\/[a-f0-9-]+$/)
+      files.delete(key)
+    },
+    async save(key, data, opts) {
+      assert.equal(opts.access, 'private')
+      assert.equal(opts.ifMatch, files.get(key)?.etag)
+      if (storage.conflict) throw new BlobPreconditionFailedError()
+      files.set(key, { data, etag: String(++storage.writes) })
+    },
+  }
+  function visitor() {
+    const cookies = new Map()
+    return async (path = 'state', body, expected = 200, method = body ? 'POST' : 'GET') => {
+      const req = {
+        url: '/api/school?route=' + path,
+        method,
+        body,
+        headers: {
+          'content-type': 'application/json',
+          'x-forwarded-proto': 'https',
+          cookie: Array.from(cookies)
+            .map(([key, value]) => key + '=' + value)
+            .join('; '),
+        },
+      }
+      const headers = new Map()
+      const res = {
+        setHeader: (k, v) => headers.set(k, v),
+        getHeader: (k) => headers.get(k),
+        removeHeader: (k) => headers.delete(k),
+        writeHead: (status) => {
+          res.status = status
+        },
+        end: (value) => {
+          res.data = JSON.parse(value)
+        },
+      }
+      await handler(storage)(req, res)
+      assert.equal(res.status, expected)
+      if (expected !== 200) assert.ok(!headers.has('Set-Cookie'))
+      if (path === 'login' && expected === 200) {
+        assert.match(headers.get('Set-Cookie'), /HttpOnly.*SameSite=Lax.*Secure/)
+      }
+      for (const cookie of [headers.get('Set-Cookie')].flat().filter(Boolean)) {
+        const [k, v] = cookie.split(';')[0].split('=')
+        cookies.set(k, v)
+      }
+      return res.data
+    }
+  }
+  return { files, storage, visitor }
+}
+
+test('private coursework uploads follow enrollment and ownership and survive snapshot conflicts', async () => {
+  const { visitor, files, storage } = snapshotStore()
+  const admin = visitor()
+  const student = visitor()
+  const teacher = visitor()
+  const colleague = visitor()
+  const parent = visitor()
+  await admin('login', accounts.admin)
+  await parent('login', accounts.parent)
+  const school = await student('login', accounts.student)
+  const { teaching, user } = await teacher('login', accounts.teacher)
+  const classId = school.students[0].classId
+  const subjectId = teaching.subjects.find((s) => s.classIds.includes(classId)).id
+  const other = { name: 'Another teacher', email: 'colleague@example.test', password: 'TestYz' }
+  await admin('teachers', { ...other, subjectIds: [subjectId] })
+  await colleague('login', other)
+  const file = { name: 'Lesson.txt', data: Buffer.alloc(3 * 1024 * 1024, 65).toString('base64') }
+  const input = {
+    type: 'homework',
+    title: 'Reading',
+    classId,
+    subjectId,
+    sessionId: teaching.session.id,
+    details: 'Read the attachment.',
+    dueDate: teaching.session.endDate,
+    file,
+  }
+  for (const caller of [admin, student, parent]) await caller('coursework', input, 403)
+  await teacher('coursework', { ...input, teacherId: user.id }, 400)
+  await teacher('coursework', { ...input, subjectId: 'SUB-999' }, 403)
+  await teacher('coursework', { ...input, dueDate: '2012-01-01' }, 400)
+  for (const bad of [
+    { name: 'Sample.txt', data: '' },
+    { name: 'Bad.txt', data: '!notvalid!' },
+    { name: 'Lesson.pdf', data: 'QUJD' },
+    { name: 'Page.html', data: 'QUJD' },
+    { name: '../Lesson.txt', data: 'QUJD' },
+    { name: 'Large.txt', data: file.data + 'QUJD' },
+  ])
+    await teacher('coursework', { ...input, file: bad }, 400)
+  assert.equal(files.size, 1)
+  const [post] = (await teacher('coursework', input)).coursework
+  assert.equal(files.size, 2)
+  assert.deepEqual(post.file, { name: file.name, size: 3 * 1024 * 1024 })
+  assert.ok(!('fileKey' in post))
+  assert.deepEqual((await student()).coursework, [post])
+  assert.deepEqual((await colleague()).coursework, [])
+  const path = 'coursework/' + post.id
+  const fetch = 'files/' + post.id
+  const revision = post.revision
+  assert.deepEqual(await student(fetch), file)
+  await visitor()(fetch, undefined, 401)
+  for (const caller of [admin, parent]) await caller(fetch, undefined, 403)
+  await colleague(fetch, undefined, 404)
+  await colleague(path, { revision }, 404, 'DELETE')
+  await student(path, { revision }, 403, 'DELETE')
+  const updated = { revision, file: { name: 'New.txt', data: 'QUJD' } }
+  const save = storage.save
+  storage.save = async (key, ...args) => {
+    if (key.endsWith('.sqlite.gz')) throw new BlobPreconditionFailedError()
+    return save(key, ...args)
+  }
+  await teacher(path, updated, 409, 'PATCH')
+  assert.equal(files.size, 2)
+  assert.deepEqual(await teacher(fetch), file)
+  storage.save = save
+  const edited = (await teacher(path, updated, 200, 'PATCH')).coursework[0]
+  assert.equal(files.size, 2)
+  assert.deepEqual(await student(fetch), updated.file)
+  await teacher(path, updated, 409, 'PATCH')
+  await admin('students/' + school.user.id, { classId: null }, 200, 'PATCH')
+  await student(fetch, undefined, 404)
+  assert.deepEqual((await student()).coursework, [])
+  await admin('teachers/' + user.id, { subjectIds: [] }, 200, 'PATCH')
+  await teacher(fetch, undefined, 404)
+  await teacher(path, { revision: edited.revision }, 404, 'DELETE')
+  await admin('teachers/' + user.id, { subjectIds: [subjectId] }, 200, 'PATCH')
+  await teacher(path, { revision: edited.revision }, 200, 'DELETE')
+  assert.equal(files.size, 1)
+  await teacher(fetch, undefined, 404)
+})
+
+test('Vercel sessions share one protected school, enforce roles and handle write conflicts', async () => {
+  const { files, storage, visitor } = snapshotStore()
+  const first = visitor()
+  const second = visitor()
+  assert.equal((await first()).user, null)
+  await first('classes', { name: 'Grade 10' }, 401)
+  await first('demo', { role: 'admin' }, 404)
+  assert.equal(storage.writes, 0)
+  const original = await first('login', accounts.admin)
+  assert.equal(original.user.role, 'admin')
+  await first('classes', { name: 'Grade 10' })
+  assert.equal((await first()).classes.at(-1).name, 'Grade 10')
+  assert.equal(storage.writes, 2)
+  assert.equal((await second()).classes.length, 0)
+  const other = await second('login', accounts.teacher)
+  assert.equal(other.classes.at(-1).name, 'Grade 10')
+  assert.equal(other.students.length, 0)
+  assert.equal(files.size, 1)
+  await second('classes', { name: 'Grade 11' }, 403)
+  storage.conflict = true
+  await first('logout', {}, 409)
+  assert.equal((await first()).user.role, 'admin')
+  storage.conflict = false
+  await first('logout', {})
+  assert.equal((await first()).user, null)
+  assert.equal((await second()).user.role, 'teacher')
+})
+
+test('the failed sign-in limit persists through separate function calls and browser sessions', async () => {
+  const { visitor } = snapshotStore()
+  for (let i = 0; i < 5; i++) {
+    await visitor()('login', { ...accounts.student, password: 'Reject' }, 401)
+  }
+  await visitor()('login', accounts.student, 429)
+  const other = await visitor()('login', accounts.parent)
+  assert.equal(other.user.role, 'parent')
+  assert.equal(other.students.length, 1)
+})
+
+test('new school credentials stay valid on other devices and are not reset on cold starts', async () => {
+  const { visitor } = snapshotStore()
+  const admin = visitor()
+  await admin('login', accounts.admin)
+  const created = { email: 'test@example.test', name: 'Test Person', password: 'School' }
+  await admin('teachers', created)
+  const device = visitor()
+  assert.equal((await device('login', created)).user.role, 'teacher')
+  await device('account', { currentPassword: created.password, password: 'School2' }, 400)
+  await device('account', { currentPassword: created.password, password: 'Learns' })
+  await visitor()('login', created, 401)
+  const other = await visitor()('login', { ...created, password: 'Learns' })
+  assert.equal(other.user.email, created.email)
+})
+
+async function stageLegacySnapshot(t, snapshot, sql) {
+  const folder = await mkdtemp(join(tmpdir(), 'classwell-legacy-'))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const path = join(folder, 'school.sqlite')
+  await writeFile(path, gunzipSync(snapshot.data))
+  const legacy = new DatabaseSync(path)
+  try {
+    legacy.exec(sql)
+  } finally {
+    legacy.close()
+  }
+  snapshot.data = gzipSync(await readFile(path))
+  return path
+}
+
+test('an authenticated GET migrates a legacy snapshot exactly once', async (t) => {
+  const { files, storage, visitor } = snapshotStore()
+  const visit = visitor()
+  await visit('login', accounts.admin)
+  const before = await visit('classes', { name: 'Grade 10' })
+  const [key] = files.keys()
+  const path = await stageLegacySnapshot(
+    t,
+    files.get(key),
+    `
+    CREATE TABLE teacher_classes (teacherId TEXT, classId TEXT, PRIMARY KEY (teacherId, classId));
+    INSERT INTO teacher_classes VALUES ('TCH-001', 'CLS-001');
+    INSERT INTO activity (kind, name, action, time)
+      VALUES ('teacher', 'Sarah Johnson', 'was assigned to Grade 1A', datetime('now'));
+  `,
+  )
+  const writes = storage.writes
+  assert.deepEqual(await visit(), before)
+  assert.equal(storage.writes, writes + 1)
+
+  await writeFile(path, gunzipSync(files.get(key).data))
+  const migrated = new DatabaseSync(path)
+  try {
+    const table = migrated.prepare("SELECT 1 FROM sqlite_schema WHERE name='teacher_classes'")
+    const activity = migrated.prepare(
+      "SELECT 1 FROM activity WHERE kind='teacher' AND action='was assigned to Grade 1A'",
+    )
+    assert.equal(table.get(), undefined)
+    assert.equal(activity.get(), undefined)
+  } finally {
+    migrated.close()
+  }
+  assert.deepEqual(await visit(), before)
+  assert.equal(storage.writes, writes + 1)
+  await visit('classes', { name: 'Grade 11' })
+  assert.equal(storage.writes, writes + 2)
+})
+
+test('GET adds missing teacher subject links once without requiring a legacy class table', async (t) => {
+  const { files, storage, visitor } = snapshotStore()
+  const visit = visitor()
+  await visit('login', accounts.admin)
+  const before = await visit('teachers', { name: 'Existing Teacher' })
+  const [snapshot] = files.values()
+  await stageLegacySnapshot(t, snapshot, 'DROP TABLE teacher_subjects')
+  const expected = {
+    ...before,
+    teachers: before.teachers.map((teacher) => ({ ...teacher, subjectIds: [] })),
+  }
+  const writes = storage.writes
+  assert.deepEqual(await visit(), expected)
+  assert.equal(storage.writes, writes + 1)
+  assert.deepEqual(await visit(), expected)
+  assert.equal(storage.writes, writes + 1)
+
+  const teacher = { name: 'New Teacher', subjectIds: [before.subjects[0].id] }
+  await visit('teachers', teacher)
+  const restored = await visit()
+  assert.deepEqual(restored.teachers.find((p) => p.name === teacher.name)?.subjectIds, teacher.subjectIds)
+  assert.equal(storage.writes, writes + 2)
+})
+
+test('an existing snapshot gains empty transport tables once without losing school records', async (t) => {
+  const { files, storage, visitor } = snapshotStore()
+  const admin = visitor()
+  await admin('login', accounts.admin)
+  const before = await admin('classes', { name: 'Grade 10' })
+  assert.deepEqual([before.vehicles, before.routes, before.riders], [[], [], []])
+  const [snapshot] = files.values()
+  await stageLegacySnapshot(
+    t,
+    snapshot,
+    'DROP TABLE riders; DROP TABLE stops; DROP TABLE routes; DROP TABLE vehicles;',
+  )
+  const writes = storage.writes
+  assert.deepEqual(await admin(), before)
+  assert.equal(storage.writes, writes + 1)
+  assert.deepEqual(await admin(), before)
+  assert.equal(storage.writes, writes + 1)
+})
+
+test('transport changes persist across Vercel calls and remain private to administrators', async () => {
+  const { storage, visitor } = snapshotStore()
+  const admin = visitor()
+  const { students } = await admin('login', accounts.admin)
+  const vehicle = { name: 'School Bus', plate: 'BUS-101', capacity: 1 }
+  const [bus] = (await admin('vehicles', vehicle)).vehicles
+  const routeInput = {
+    name: 'North',
+    vehicleId: bus.id,
+    stops: [{ name: 'Library', pickup: '08:25', dropoff: '15:30' }],
+  }
+  const [route] = (await admin('routes', routeInput)).routes
+  const rider = { studentId: students[0].id, routeId: route.id, stopId: route.stops[0].id }
+  const assigned = await admin('riders', rider)
+  assert.equal(assigned.riders[0].studentId, rider.studentId)
+  assert.equal(assigned.riders[0].stopId, rider.stopId)
+  assert.deepEqual(await admin(), assigned)
+
+  const other = visitor()
+  for (const state of [await other(), await other('login', accounts.teacher)]) {
+    for (const key of ['vehicles', 'routes', 'riders']) assert.ok(!Object.hasOwn(state, key))
+  }
+  const writes = storage.writes
+  await admin('riders', { ...rider, studentId: students[1].id }, 409)
+  await admin('routes/' + route.id, { stops: [] }, 409, 'PATCH')
+  await other('vehicles/' + bus.id, { capacity: 30 }, 403, 'PATCH')
+  await other('riders/' + rider.studentId, {}, 403, 'DELETE')
+  assert.equal(storage.writes, writes)
+  assert.deepEqual(await admin(), assigned)
+
+  await admin('vehicles/' + bus.id, { capacity: 30 }, 200, 'PATCH')
+  assert.equal((await admin()).vehicles[0].capacity, 30)
+  const edited = await admin(
+    'routes/' + route.id,
+    { stops: [...route.stops, { name: 'Park' }] },
+    200,
+    'PATCH',
+  )
+  const stopId = edited.routes[0].stops[1].id
+  await admin('riders/' + rider.studentId, { stopId }, 200, 'PATCH')
+  assert.deepEqual((await admin()).riders, [{ ...rider, stopId }])
+  await admin('riders/' + rider.studentId, {}, 200, 'DELETE')
+  await admin('routes/' + route.id, {}, 200, 'DELETE')
+  await admin('vehicles/' + bus.id, {}, 200, 'DELETE')
+  const empty = await admin()
+  assert.deepEqual([empty.vehicles, empty.routes, empty.riders], [[], [], []])
+})
+
+test('an authenticated GET adds the current academic session to older snapshots once', async (t) => {
+  const { files, storage, visitor } = snapshotStore()
+  const admin = visitor()
+  const before = await admin('login', accounts.admin)
+  const [snapshot] = files.values()
+  await stageLegacySnapshot(
+    t,
+    snapshot,
+    "DROP TABLE academic_sessions; DELETE FROM sequences WHERE kind='session';",
+  )
+  const writes = storage.writes
+  const migrated = await admin()
+  assert.equal(storage.writes, writes + 1)
+  const now = new Date()
+  const year = now.getUTCFullYear() - Number(now.getUTCMonth() < 7)
+  assert.equal(migrated.academicSessions.length, 1)
+  const [current] = migrated.academicSessions
+  assert.equal(current.id, 'ACY-001')
+  assert.equal(current.active, true)
+  assert.equal(current.startDate, `${year}-08-01`)
+  assert.equal(current.endDate, `${year + 1}-07-31`)
+  assert.deepEqual(migrated, before)
+  assert.deepEqual(await admin(), migrated)
+  assert.equal(storage.writes, writes + 1)
+})
+
+test('academic session changes persist and nonadmins see only the active session name', async () => {
+  const { storage, visitor } = snapshotStore()
+  const admin = visitor()
+  const [current] = (await admin('login', accounts.admin)).academicSessions
+  const year = Number(current.endDate.slice(0, 4))
+  const next = { name: 'Next year', startDate: `${year}-08-01`, endDate: `${year + 1}-07-31` }
+  const created = await admin('academics', next)
+  const added = created.academicSessions.find((s) => s.name === next.name)
+  assert.equal(added.active, false)
+  assert.deepEqual(await admin(), created)
+  const path = 'academics/' + added.id
+  const updated = await admin(path, { active: true }, 200, 'PATCH')
+  assert.deepEqual(
+    updated.academicSessions.filter((s) => s.active),
+    [{ ...added, active: true }],
+  )
+  assert.deepEqual(await admin(), updated)
+  await admin(path, {}, 409, 'DELETE')
+
+  for (const role of ['teacher', 'student', 'parent']) {
+    const other = visitor()
+    const state = await other('login', accounts[role])
+    assert.equal(state.activeSessionName, next.name)
+    for (const field of ['academicSessions', 'attendance', 'fees', 'feeSessionId', 'periods', 'exams']) {
+      assert.ok(!Object.hasOwn(state, field))
+    }
+    const writes = storage.writes
+    await other('fees/' + current.id, undefined, 403)
+    await other(path, { name: 'Changed' }, 403, 'PATCH')
+    assert.equal(storage.writes, writes)
+  }
+  assert.deepEqual(await admin(), updated)
+  await admin('academics/' + current.id, {}, 200, 'DELETE')
+  assert.deepEqual((await admin()).academicSessions, [{ ...added, active: true }])
+})
+
+test('all academic modules share the school snapshot and keep their records private', async () => {
+  const { visitor } = snapshotStore()
+  const admin = visitor()
+  const school = await admin('login', accounts.admin)
+  const [session] = school.academicSessions
+  const sessionId = session.id
+  const student = school.students.find((s) => s.classId)
+  const classId = student.classId
+  const studentId = student.id
+  const subjectId = school.subjects.find((s) => s.classIds.includes(classId)).id
+  const date = session.startDate
+  const register = { sessionId, classId, date, records: [{ studentId, status: 'present' }] }
+  const charge = { sessionId, studentId, dueDate: date, name: 'Materials', amountMinor: 2300 }
+  const period = { sessionId, classId, subjectId, day: 2, startTime: '08:00', endTime: '09:00' }
+  const exam = {
+    sessionId,
+    classId,
+    subjectId,
+    name: 'Quiz',
+    date,
+    time: '08:30',
+    totalMarks: 10,
+    results: [{ studentId, marks: 7 }],
+  }
+  await admin('attendance', register)
+  await admin('periods', period)
+  await admin('exams', exam)
+  const [fee] = (await admin('fees', charge)).fees
+  const payment = { sessionId, feeId: fee.id, date, amountMinor: 1000 }
+  const saved = await admin('payments', payment)
+  assert.equal(saved.attendance[0].status, 'present')
+  assert.equal(saved.periods[0].classId, classId)
+  assert.equal(saved.exams[0].results[0].marks, 7)
+  assert.equal(saved.fees[0].payments[0].amountMinor, 1000)
+
+  const other = visitor()
+  const state = await other('login', accounts.teacher)
+  for (const [key, payload] of Object.entries({
+    attendance: register,
+    fees: charge,
+    payments: payment,
+    periods: period,
+    exams: exam,
+  })) {
+    assert.ok(!Object.hasOwn(state, key))
+    await other(key, payload, 403)
+  }
+  await admin('students/' + studentId, {}, 409, 'DELETE')
+  await admin('classes/' + classId, { subjectIds: [] }, 409, 'PATCH')
+  assert.deepEqual(await admin(), saved)
+})
+
+test('fee snapshots isolate charges and receipts without changing the active year', async () => {
+  const { storage, visitor } = snapshotStore()
+  const admin = visitor()
+  const guest = await admin()
+  assert.ok(!Object.hasOwn(guest, 'fees'))
+  assert.ok(!Object.hasOwn(guest, 'feeSessionId'))
+  const school = await admin('login', accounts.admin)
+  const [active] = school.academicSessions
+  const year = Number(active.startDate.slice(0, 4))
+  const created = await admin('academics', {
+    name: 'Previous year',
+    startDate: `${year - 1}-08-01`,
+    endDate: `${year}-07-31`,
+  })
+  const previous = created.academicSessions.find((s) => !s.active)
+  const sessionId = previous.id
+  const ledger = 'fees/' + sessionId
+  const charge = { studentId: school.students[0].id, name: 'Materials', amountMinor: 2500 }
+  const current = await admin('fees', { ...charge, sessionId: active.id, dueDate: active.startDate })
+  assert.equal(current.feeSessionId, active.id)
+  assert.equal(current.fees.length, 1)
+  assert.equal(current.fees[0].sessionId, active.id)
+  assert.deepEqual((await admin(ledger)).fees, [])
+  const prior = await admin('fees', { ...charge, sessionId, dueDate: previous.endDate })
+  assert.equal(prior.feeSessionId, sessionId)
+  assert.equal(prior.fees.length, 1)
+  assert.equal(prior.fees[0].sessionId, sessionId)
+  const feeId = prior.fees[0].id
+  const payment = { feeId, date: active.startDate, amountMinor: 1000 }
+  const writes = storage.writes
+  await admin('fees/ACY-999', undefined, 404)
+  await admin('fees', { ...charge, dueDate: active.startDate }, 400)
+  await admin('payments', { ...payment, sessionId: 'ACY-999' }, 404)
+  for (const scope of [{}, { sessionId: active.id }]) {
+    await admin('fees/' + feeId, { ...scope, amountMinor: 3000 }, 400, 'PATCH')
+    await admin('fees/' + feeId, scope, 400, 'DELETE')
+    await admin('payments', { ...scope, ...payment }, 400)
+  }
+  assert.equal(storage.writes, writes)
+  assert.deepEqual(await admin(ledger), prior)
+
+  const paid = await admin('payments', { ...payment, sessionId })
+  assert.equal(paid.feeSessionId, sessionId)
+  assert.equal(paid.fees.length, 1)
+  assert.equal(paid.fees[0].id, feeId)
+  const [receipt] = paid.fees[0].payments
+  assert.equal(receipt.date, active.startDate)
+  assert.deepEqual(await admin(ledger), paid)
+  const ordinary = await admin('classes', { name: 'Grade 10' })
+  assert.equal(ordinary.feeSessionId, active.id)
+  assert.deepEqual(ordinary.fees, current.fees)
+  assert.deepEqual(ordinary.academicSessions, created.academicSessions)
+  const path = 'payments/' + receipt.id
+  await admin(path, { voided: true }, 400, 'PATCH')
+  await admin(path, { voided: true, sessionId: active.id }, 400, 'PATCH')
+  assert.deepEqual((await admin(ledger)).fees, paid.fees)
+  const voided = await admin(path, { sessionId, voided: true }, 200, 'PATCH')
+  assert.equal(voided.fees[0].payments[0].voided, true)
+  const cleared = await admin('fees/' + feeId, { sessionId }, 200, 'DELETE')
+  assert.equal(cleared.feeSessionId, sessionId)
+  assert.deepEqual(cleared.fees, [])
+  assert.deepEqual(await admin(ledger), cleared)
+  const restored = await admin()
+  assert.equal(restored.feeSessionId, active.id)
+  assert.deepEqual(restored.fees, current.fees)
+  assert.deepEqual(restored.academicSessions, created.academicSessions)
+})
+
+test('fee status corrections persist receipts and reject stale or unauthorized edits', async () => {
+  const { storage, visitor } = snapshotStore()
+  const admin = visitor()
+  const school = await admin('login', accounts.admin)
+  const { id: sessionId, startDate: date, endDate } = school.academicSessions[0]
+  const year = Number(endDate.slice(0, 4))
+  const next = await admin('academics', {
+    name: 'Next year',
+    startDate: `${year}-08-01`,
+    endDate: `${year + 1}-07-31`,
+  })
+  const otherId = next.academicSessions.find((s) => !s.active).id
+  const studentId = school.students[0].id
+  const charge = { sessionId, studentId, name: 'Supplies', dueDate: date, amountMinor: 2500 }
+  const [fee] = (await admin('fees', charge)).fees
+  const path = 'fees/' + fee.id
+  const base = { sessionId, date, expectedAmountMinor: 2500, voidPaymentIds: [] }
+  const partial = { ...base, status: 'Partial', expectedPaidMinor: 0, paidMinor: 800 }
+  await admin(path, partial, 200, 'PATCH')
+  const settle = { ...base, status: 'Paid', expectedPaidMinor: 800, paidMinor: 2500 }
+  const paid = await admin(path, settle, 200, 'PATCH')
+  const receipts = paid.fees[0].payments
+  assert.deepEqual(
+    receipts.map((p) => p.amountMinor),
+    [1700, 800],
+  )
+  assert.equal(receipts[0].reference, 'Fee status · Paid')
+  assert.deepEqual(await admin(), paid)
+
+  const correction = {
+    ...base,
+    status: 'Unpaid',
+    expectedPaidMinor: 2500,
+    paidMinor: 0,
+    voidPaymentIds: receipts.map((p) => p.id),
+  }
+  for (const role of ['student', 'teacher']) {
+    const other = visitor()
+    await other('login', accounts[role])
+    await other(path, correction, 403, 'PATCH')
+  }
+  const writes = storage.writes
+  await admin(path, settle, 409, 'PATCH')
+  await admin(path, { ...correction, expectedPaidMinor: 800 }, 409, 'PATCH')
+  await admin(path, { ...correction, sessionId: otherId }, 400, 'PATCH')
+  assert.equal(storage.writes, writes)
+  assert.deepEqual(await admin(), paid)
+
+  const corrected = await admin(path, correction, 200, 'PATCH')
+  assert.deepEqual(
+    corrected.fees[0].payments,
+    receipts.map((p) => ({ ...p, voided: true })),
+  )
+  assert.deepEqual(await admin(), corrected)
+  assert.deepEqual((await admin('fees/' + otherId)).fees, [])
+  assert.equal(storage.writes, writes + 1)
+})
+
+test('existing fee snapshots acquire adjustment support once without changing charges or receipts', async (t) => {
+  const { files, storage, visitor } = snapshotStore()
+  const admin = visitor()
+  const school = await admin('login', accounts.admin)
+  const { id: sessionId, startDate: date } = school.academicSessions[0]
+  const studentId = school.students[0].id
+  const charge = { sessionId, studentId, name: 'Lab fees', dueDate: date, amountMinor: 975 }
+  const [fee] = (await admin('fees', charge)).fees
+  const before = await admin('payments', { sessionId, feeId: fee.id, date, amountMinor: 375 })
+  const [snapshot] = files.values()
+  await stageLegacySnapshot(t, snapshot, 'DROP TABLE fee_adjustments')
+  const writes = storage.writes
+  assert.deepEqual(await admin(), before)
+  assert.deepEqual(await admin(), before)
+  assert.equal(storage.writes, writes + 1)
+  const saved = await admin('adjustments', {
+    sessionId,
+    feeId: fee.id,
+    date,
+    amountMinor: 600,
+    type: 'discount',
+    reason: 'Sibling discount',
+  })
+  assert.equal(saved.fees[0].amountMinor, 375)
+  assert.equal(saved.fees[0].baseMinor, 975)
+  assert.deepEqual(saved.fees[0].payments, before.fees[0].payments)
+  assert.equal(saved.fees[0].adjustments[0].id, 'ADJ-001')
+  assert.deepEqual(await admin(), saved)
+  assert.equal(storage.writes, writes + 2)
+})
+
+test('fee adjustments stay private, follow the charge session and preserve void history on reload', async () => {
+  const { storage, visitor } = snapshotStore()
+  const admin = visitor()
+  const school = await admin('login', accounts.admin)
+  const [active] = school.academicSessions
+  const year = Number(active.startDate.slice(0, 4))
+  const created = await admin('academics', {
+    name: 'Previous school year',
+    startDate: `${year - 1}-08-01`,
+    endDate: `${year}-07-31`,
+  })
+  const previous = created.academicSessions.find((s) => !s.active)
+  const sessionId = previous.id
+  const ledger = 'fees/' + sessionId
+  const charge = { studentId: school.students[0].id, amountMinor: 2000, name: 'School fees' }
+  const current = await admin('fees', { ...charge, sessionId: active.id, dueDate: active.startDate })
+  const [prior] = (await admin('fees', { ...charge, sessionId, dueDate: previous.endDate })).fees
+  const adjustment = {
+    sessionId,
+    feeId: prior.id,
+    date: active.startDate,
+    type: 'scholarship',
+    amountMinor: 500,
+    reason: 'Academic award',
+  }
+  const awarded = await admin('adjustments', adjustment)
+  assert.equal(awarded.feeSessionId, sessionId)
+  assert.equal(awarded.fees.length, 1)
+  assert.equal(awarded.fees[0].id, prior.id)
+  assert.equal(awarded.fees[0].amountMinor, 1500)
+  assert.equal(awarded.fees[0].baseMinor, 2000)
+  assert.ok(awarded.activity[0].action.includes(previous.name))
+  assert.deepEqual(await admin(ledger), awarded)
+  assert.deepEqual((await admin()).fees, current.fees)
+  const [award] = awarded.fees[0].adjustments
+  const path = 'adjustments/' + award.id
+  const cancel = { sessionId, voided: true }
+  await visitor()('adjustments', adjustment, 401)
+  for (const role of ['student', 'parent', 'teacher']) {
+    const other = visitor()
+    const personal = await other('login', accounts[role])
+    assert.ok(!Object.hasOwn(personal, 'fees'))
+    assert.ok(!Object.hasOwn(personal, 'adjustments'))
+    await other('adjustments', adjustment, 403)
+    await other(path, cancel, 403, 'PATCH')
+  }
+  const writes = storage.writes
+  for (const wrong of [undefined, active.id]) {
+    await admin('adjustments', { ...adjustment, sessionId: wrong }, 400)
+    await admin(path, { ...cancel, sessionId: wrong }, 400, 'PATCH')
+  }
+  await admin('adjustments', { ...adjustment, feeId: current.fees[0].id }, 400)
+  await admin(path, cancel, 400, 'DELETE')
+  await admin('fees/' + prior.id, { sessionId }, 409, 'DELETE')
+  assert.equal(storage.writes, writes)
+  assert.deepEqual(await admin(ledger), awarded)
+  const voided = await admin(path, cancel, 200, 'PATCH')
+  assert.equal(voided.feeSessionId, sessionId)
+  assert.deepEqual(voided.fees, [{ ...prior, baseMinor: 2000, adjustments: [{ ...award, voided: true }] }])
+  assert.ok(voided.activity[0].action.includes(previous.name))
+  await admin(path, cancel, 409, 'PATCH')
+  await admin('fees/' + prior.id, { sessionId }, 409, 'DELETE')
+  assert.deepEqual(await admin(ledger), voided)
+  assert.deepEqual((await admin()).fees, current.fees)
+  assert.equal(storage.writes, writes + 1)
+})
+
+test('staff, grading, calendar, library and stock persist in the administrator snapshot only', async () => {
+  const { visitor, storage } = snapshotStore()
+  const admin = visitor()
+  const school = await admin('login', accounts.admin)
+  const { id: sessionId, startDate: date } = school.academicSessions[0]
+  const teacherId = school.teachers[0].id
+  const borrowerId = school.students[0].id
+  const bands = [
+    { grade: 'Pass', min: 60 },
+    { grade: 'Fail', min: 0 },
+  ]
+  const posts = {
+    staffattendance: { sessionId, date, records: [{ teacherId, status: 'present' }] },
+    payroll: { sessionId, teacherId, month: date.slice(0, 7), baseMinor: 250000, deductionsMinor: 10000 },
+    grading: { sessionId, bands },
+    events: { sessionId, name: 'Open day', type: 'event', startDate: date },
+    books: { name: 'Poetry collection', copies: 2 },
+    inventory: { name: 'Exercise books', minimum: 5 },
+  }
+  for (const [path, body] of Object.entries(posts)) await admin(path, body)
+  const { books, inventory } = await admin()
+  posts.loans = { bookId: books[0].id, borrowerId, issuedDate: date, dueDate: date }
+  posts.stock = { itemId: inventory[0].id, direction: 'in', quantity: 20, date }
+  await admin('loans', posts.loans)
+  const saved = await admin('stock', posts.stock)
+  assert.deepEqual(saved.teacherAttendance, [{ sessionId, date, teacherId, status: 'present' }])
+  assert.equal(saved.payroll[0].netMinor, 240000)
+  assert.deepEqual(saved.gradingScales, [{ sessionId, bands }])
+  assert.equal(saved.events[0].name, posts.events.name)
+  assert.equal(saved.books[0].name, posts.books.name)
+  assert.equal(saved.loans[0].bookId, saved.books[0].id)
+  assert.equal(saved.loans[0].borrowerId, borrowerId)
+  assert.equal(saved.inventory[0].quantity, 20)
+  assert.equal(saved.inventory[0].movements[0].direction, 'in')
+
+  const privateKeys = ['teacherAttendance', 'gradingScales', ...Object.keys(posts)]
+  for (const role of [null, 'teacher', 'student', 'parent']) {
+    const other = visitor()
+    const personal = role ? await other('login', accounts[role]) : await other()
+    for (const key of privateKeys) assert.ok(!Object.hasOwn(personal, key))
+    const writes = storage.writes
+    for (const [path, body] of Object.entries(posts)) await other(path, body, role ? 403 : 401)
+    assert.equal(storage.writes, writes)
+  }
+  assert.deepEqual(await admin(), saved)
+})
+
+test('existing snapshots gain an empty manual ledger once without changing fee payments', async (t) => {
+  const { files, storage, visitor } = snapshotStore()
+  const admin = visitor()
+  const school = await admin('login', accounts.admin)
+  const { id: sessionId, startDate: date } = school.academicSessions[0]
+  const charge = {
+    sessionId,
+    studentId: school.students[0].id,
+    name: 'Tuition',
+    dueDate: date,
+    amountMinor: 5000,
+  }
+  const [fee] = (await admin('fees', charge)).fees
+  const before = await admin('payments', { sessionId, feeId: fee.id, date, amountMinor: 3000 })
+  assert.deepEqual(before.transactions, [])
+  const [snapshot] = files.values()
+  await stageLegacySnapshot(t, snapshot, 'DROP TABLE ledger_transactions')
+  const writes = storage.writes
+  assert.deepEqual(await admin(), before)
+  assert.deepEqual(await admin(), before)
+  assert.equal(storage.writes, writes + 1)
+})
+
+test('income and expenses persist per session and reject stale or unauthorized snapshot changes', async () => {
+  const { storage, visitor } = snapshotStore()
+  const admin = visitor()
+  const [active] = (await admin('login', accounts.admin)).academicSessions
+  const year = Number(active.startDate.slice(0, 4))
+  const created = await admin('academics', {
+    name: 'Earlier year',
+    startDate: `${year - 1}-08-01`,
+    endDate: `${year}-07-31`,
+  })
+  const previous = created.academicSessions.find((s) => !s.active)
+  const sessionId = previous.id
+  const ledger = 'fees/' + sessionId
+  const income = {
+    sessionId: active.id,
+    type: 'income',
+    name: 'Library grant',
+    category: 'Grants',
+    date: active.startDate,
+    amountMinor: 12500,
+  }
+  const expense = {
+    sessionId,
+    type: 'expense',
+    name: 'Atlas',
+    category: 'Books',
+    date: previous.endDate,
+    amountMinor: 3500,
+    reference: 'INV-15',
+  }
+  const current = await admin('transactions', income)
+  assert.deepEqual(current.transactions, [
+    { ...income, id: 'TXN-001', reference: '', revision: 1, voided: false },
+  ])
+  assert.deepEqual((await admin(ledger)).transactions, [])
+  const prior = await admin('transactions', expense)
+  assert.equal(prior.feeSessionId, sessionId)
+  assert.deepEqual(prior.transactions, [{ ...expense, id: 'TXN-002', revision: 1, voided: false }])
+  assert.deepEqual(await admin(ledger), prior)
+  assert.deepEqual((await admin()).transactions, current.transactions)
+
+  const path = 'transactions/' + prior.transactions[0].id
+  const correction = { sessionId, revision: 1, amountMinor: 3550 }
+  for (const role of [null, 'teacher', 'parent', 'student']) {
+    const other = visitor()
+    const profile = role ? await other('login', accounts[role]) : await other()
+    const status = role ? 403 : 401
+    assert.ok(!Object.hasOwn(profile, 'transactions'))
+    assert.deepEqual(profile.activity, [])
+    const writes = storage.writes
+    await other(ledger, undefined, status)
+    await other('transactions', income, status)
+    await other(path, correction, status, 'PATCH')
+    assert.equal(storage.writes, writes)
+  }
+
+  const writes = storage.writes
+  storage.conflict = true
+  await admin(path, correction, 409, 'PATCH')
+  storage.conflict = false
+  assert.deepEqual(await admin(ledger), prior)
+  const edited = await admin(path, correction, 200, 'PATCH')
+  assert.deepEqual(edited.transactions, [{ ...prior.transactions[0], amountMinor: 3550, revision: 2 }])
+  await admin(path, { sessionId, revision: 1, voided: true }, 409, 'PATCH')
+  assert.deepEqual(await admin(ledger), edited)
+  const voided = await admin(path, { sessionId, revision: 2, voided: true }, 200, 'PATCH')
+  assert.deepEqual(voided.transactions, [{ ...edited.transactions[0], revision: 3, voided: true }])
+  assert.deepEqual(await admin(ledger), voided)
+  assert.deepEqual((await admin()).transactions, current.transactions)
+  assert.equal(storage.writes, writes + 2)
+})
+
+test('teacher registers and marks reach the admin, while subject changes revoke access immediately', async () => {
+  const { visitor, storage } = snapshotStore()
+  const admin = visitor()
+  const teacher = visitor()
+  const school = await admin('login', accounts.admin)
+  const { teaching, user } = await teacher('login', accounts.teacher)
+  const { id: sessionId, startDate: date } = teaching.session
+  const { id: studentId, classId } = teaching.students[0]
+  const subjectId = teaching.subjects.find((s) => s.classIds.includes(classId)).id
+  const outside = school.subjects.find(
+    (s) => s.classIds.includes(classId) && !teaching.subjects.some((own) => own.id === s.id),
+  )
+  const period = { sessionId, classId, subjectId, day: 1, startTime: '09:00', endTime: '10:00' }
+  const exam = { sessionId, classId, subjectId, name: 'Quiz', totalMarks: 20, date, time: '09:00' }
+  const [scheduled] = (await admin('periods', period)).periods
+  await admin('periods', { ...period, day: 2, subjectId: outside.id })
+  const [quiz] = (await admin('exams', exam)).exams
+  const other = await admin('exams', { ...exam, subjectId: outside.id, time: '11:00' })
+  const hidden = other.exams.find((item) => item.subjectId === outside.id)
+  const scoped = (await teacher()).teaching
+  assert.deepEqual(scoped.periods, [scheduled])
+  assert.deepEqual(scoped.exams, [quiz])
+  assert.ok(scoped.students.every((s) => !Object.hasOwn(s, 'email')))
+
+  const register = { sessionId, classId, date, records: [{ studentId, status: 'late', previous: null }] }
+  const marks = { results: [{ studentId, marks: 0, previous: null }] }
+  const path = 'marks/' + quiz.id
+  await teacher('register', register)
+  await teacher(path, marks, 200, 'PATCH')
+  const updated = await admin()
+  assert.equal(updated.attendance[0].status, 'late')
+  assert.deepEqual(updated.exams.find((item) => item.id === quiz.id).results, [{ studentId, marks: 0 }])
+  const student = visitor()
+  assert.ok(!Object.hasOwn(await student('login', accounts.student), 'teaching'))
+  const writes = storage.writes
+  await student('register', register, 403)
+  await student(path, marks, 403, 'PATCH')
+  await teacher('periods/' + scheduled.id, { day: 3 }, 403, 'PATCH')
+  await teacher('marks/' + hidden.id, marks, 403, 'PATCH')
+  await teacher(path, marks, 409, 'PATCH')
+  assert.equal(storage.writes, writes)
+
+  await admin('teachers/' + user.id, { subjectIds: [] }, 200, 'PATCH')
+  const revoked = (await teacher()).teaching
+  for (const key of ['classes', 'students', 'attendance', 'periods', 'exams']) {
+    assert.deepEqual(revoked[key], [])
+  }
+  await teacher('register', register, 403)
+  await teacher(path, marks, 403, 'PATCH')
+  assert.deepEqual((await admin()).exams, updated.exams)
+})
+
+test('private messages survive cold starts and require a current family link', async () => {
+  const { visitor } = snapshotStore()
+  const admin = visitor()
+  const teacher = visitor()
+  const parent = visitor()
+  const student = visitor()
+  await admin('login', accounts.admin)
+  await student('login', accounts.student)
+  const family = await parent('login', accounts.parent)
+  const { user } = await teacher('login', accounts.teacher)
+  const studentId = family.students[0].id
+  const note = { studentId, contactId: family.user.id, body: 'Please bring a notebook.' }
+  await teacher('messages', note)
+  const conversation = (state, contactId) =>
+    state.conversations.find((c) => c.studentId === studentId && c.contactId === contactId)
+  const contact = conversation(await parent(), user.id)
+  const path = 'messages/' + contact.latest.id
+  assert.equal(contact.unread, 1)
+  await parent(path, { read: true }, 200, 'PATCH')
+  assert.equal(conversation(await parent(), user.id).unread, 0)
+  const reply = { studentId, contactId: user.id, body: 'We have one ready.' }
+  await parent('messages', reply)
+  const latest = conversation(await teacher(), family.user.id).latest
+  const thread = await teacher('messages/' + latest.id)
+  assert.deepEqual(
+    thread.messages.map(({ body }) => body),
+    [note.body, reply.body],
+  )
+  for (const other of [student, admin]) {
+    assert.equal((await other()).conversations, undefined)
+    await other(path, undefined, 403)
+    await other('messages', note, 403)
+  }
+  await admin('parents/' + family.user.id, { studentIds: [] }, 200, 'PATCH')
+  assert.deepEqual((await parent()).conversations, [])
+  await parent(path, undefined, 404)
+  await teacher(path, undefined, 404)
+  await teacher('messages', note, 403)
+})
+
+test('teacher leave decisions survive restarts, remain private and respect conflicting writes', async () => {
+  const { visitor, storage } = snapshotStore()
+  const admin = visitor()
+  const teacher = visitor()
+  const { academicSessions } = await admin('login', accounts.admin)
+  const { user } = await teacher('login', accounts.teacher)
+  const date = academicSessions[0].endDate
+  const form = { type: 'personal', startDate: date, endDate: date, reason: 'Family appointment' }
+  const [request] = (await teacher('leave', form)).leaveRequests
+  const path = 'leave/' + request.id
+  assert.equal(request.teacherId, user.id)
+  assert.deepEqual((await admin()).leaveRequests, [request])
+  const decision = { status: 'approved', response: 'Cover arranged' }
+  await teacher(path, decision, 403, 'PATCH')
+  const parent = visitor()
+  assert.equal((await parent('login', accounts.parent)).leaveRequests, undefined)
+  await parent('leave', form, 403)
+  const other = visitor()
+  const colleague = { name: 'Other Teacher', email: 'other@example.test', password: 'School' }
+  await admin('teachers', colleague)
+  assert.deepEqual((await other('login', colleague)).leaveRequests, [])
+  await other(path, { status: 'cancelled' }, 404, 'PATCH')
+  storage.conflict = true
+  await admin(path, decision, 409, 'PATCH')
+  storage.conflict = false
+  assert.deepEqual((await teacher()).leaveRequests, [request])
+  const approved = await admin(path, decision, 200, 'PATCH')
+  const [resolved] = (await teacher()).leaveRequests
+  assert.equal(resolved.status, decision.status)
+  assert.equal(resolved.response, decision.response)
+  assert.deepEqual(approved.leaveRequests, [resolved])
+  assert.deepEqual(approved.teacherAttendance, [])
+  assert.deepEqual(approved.payroll, [])
+  await teacher(path, { status: 'cancelled' }, 409, 'PATCH')
+})
+
+test('students can submit and retrieve only their own work and billing records across restarts', async () => {
+  const { visitor, files } = snapshotStore()
+  const admin = visitor(),
+    one = visitor(),
+    two = visitor(),
+    teacher = visitor(),
+    other = visitor()
+  const school = await admin('login', accounts.admin)
+  const pupil = await one('login', accounts.student)
+  const studentId = pupil.user.id,
+    classId = pupil.students[0].classId
+  const { teaching } = await teacher('login', accounts.teacher)
+  const subjectId = teaching.subjects.find((s) => s.classIds.includes(classId)).id
+  const second = { name: 'Classmate', email: 'classmate@example.test', password: 'TestXw' }
+  await admin('students', { ...second, classId })
+  await two('login', second)
+  const colleague = { name: 'Colleague', email: 'colleague@example.test', password: 'TestXx' }
+  await admin('teachers', { ...colleague, subjectIds: [subjectId] })
+  await other('login', colleague)
+  const input = {
+    sessionId: teaching.session.id,
+    subjectId,
+    classId,
+    type: 'assignment',
+    title: 'An essay',
+    details: 'Please submit a draft.',
+    dueDate: teaching.session.startDate,
+  }
+  const [post] = (await teacher('coursework', input)).coursework
+  const file = { name: 'Essay.txt', data: Buffer.from('Answer by first student.').toString('base64') }
+  const work = { courseworkId: post.id, details: 'Draft', file }
+  const [answer] = (await one('submissions', work)).submissions
+  const path = 'submissions/' + answer.id
+  const download = 'files/' + answer.id
+  assert.equal(files.size, 2)
+  assert.deepEqual(await teacher(download), file)
+  assert.deepEqual(await one(download), file)
+  assert.deepEqual((await teacher()).submissions, [answer])
+  assert.deepEqual((await two()).submissions, [])
+  await other(download, undefined, 404)
+  await two(download, undefined, 404)
+  await two(path, { revision: 1, details: 'Another answer' }, 404, 'PATCH')
+  await one('submissions', work, 409)
+  await one('submissions', { ...work, studentId: second.name }, 400)
+  await one(path, {}, 405, 'DELETE')
+  await teacher('coursework/' + post.id, { revision: post.revision }, 409, 'DELETE')
+  await teacher('coursework/' + post.id, { revision: post.revision, type: 'material' }, 409, 'PATCH')
+  const updated = await one(path, { revision: 1, details: 'Final', file: null }, 200, 'PATCH')
+  assert.equal(updated.submissions[0].revision, 2)
+  assert.equal(files.size, 1)
+  await teacher(download, undefined, 404)
+  await one(path, { revision: 1, details: 'Old' }, 409, 'PATCH')
+  const materials = await teacher('coursework', {
+    ...input,
+    type: 'material',
+    title: 'Slides',
+    dueDate: null,
+  })
+  const material = materials.coursework.find((i) => i.type === 'material')
+  await one('submissions', { ...work, courseworkId: material.id }, 400)
+  const previous = (
+    await admin('academics', { name: 'Past year', startDate: '2019-01-01', endDate: '2019-12-31' })
+  ).academicSessions.find((s) => !s.active)
+  const charge = {
+    name: 'Tuition',
+    studentId,
+    sessionId: previous.id,
+    dueDate: previous.startDate,
+    amountMinor: 12500,
+  }
+  const fees = await admin('fees', charge)
+  await admin('payments', {
+    sessionId: previous.id,
+    feeId: fees.fees[0].id,
+    date: previous.endDate,
+    amountMinor: 10000,
+    reference: 'Received',
+  })
+  assert.deepEqual((await one()).learning.fees, [])
+  const ledger = 'myfees/' + previous.id
+  const original = await one(ledger)
+  assert.equal(original.learning.fees[0].payments[0].reference, 'Received')
+  assert.equal(original.fees, undefined)
+  assert.deepEqual((await two(ledger)).learning.fees, [])
+  await teacher(ledger, undefined, 403)
+  await one('fees/' + previous.id, undefined, 403)
+  await one('payments', { feeId: fees.fees[0].id }, 403)
+  assert.equal((await one()).learning.feeSessionId, school.feeSessionId)
+})

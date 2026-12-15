@@ -1,0 +1,261 @@
+.cw-panel {
+  --cw-pad: clamp(16px, 1.8vw, 24px);
+}
+.cw-tools,
+.cw-actions,
+.cw-row,
+.cw-tags,
+.cw-due,
+.cw-current {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.cw-tools {
+  padding: 19px var(--cw-pad);
+  flex-wrap: wrap;
+}
+.cw-tools .filter-search {
+  flex: 1 0 190px;
+}
+.cw-tools select {
+  flex: 0 1 150px;
+  text-overflow: ellipsis;
+  padding-inline: 10px;
+}
+.cw-actions {
+  margin-left: auto;
+}
+.cw-actions button {
+  padding-inline: 13px;
+}
+.cw-panel > .empty,
+.cw-row {
+  border-top: 1px solid var(--line);
+}
+.cw-row {
+  align-items: flex-start;
+  padding: var(--cw-pad);
+  gap: 14px;
+}
+.cw-row .entry-icon {
+  height: 42px;
+  width: 42px;
+  border-radius: 12px;
+}
+.cw-content {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cw-title {
+  text-align: left;
+  font: 730 18px/1.4 var(--display);
+  letter-spacing: -0.4px;
+  margin-block: 7px 3px;
+}
+.cw-title:hover {
+  color: var(--green);
+}
+.cw-tags {
+  flex-wrap: wrap;
+  color: var(--sub);
+  font-size: 13px;
+  font-weight: 520;
+  row-gap: 5px;
+}
+.cw-tags span {
+  border-radius: 7px;
+  padding: 4px 9px;
+  font-weight: 650;
+  font-size: 12px;
+}
+.cw-content p,
+.cw-read p {
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+.cw-content p {
+  color: #44535b;
+  margin-top: 10px;
+  max-width: 75ch;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.cw-footer,
+.cw-content .cw-file,
+.cw-content .cw-due {
+  margin-top: 12px;
+}
+.cw-footer,
+.cw-time {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+}
+.cw-footer :is(.secondary, .primary) {
+  min-height: 36px;
+  font-size: 13px;
+  padding-inline: 13px;
+}
+.cw-time {
+  margin-top: 10px;
+  gap: 5px 8px;
+}
+.cw-time .tone {
+  border-radius: 7px;
+  padding: 3px 8px;
+  font-weight: 650;
+}
+.cw-response {
+  padding: 15px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+}
+.cw-response p,
+.cw-response .cw-file {
+  margin-top: 12px;
+}
+.cw-read .filter-search.cw-search {
+  display: flex;
+}
+.cw-read .filter-search.cw-search input {
+  margin: 0;
+}
+.cw-protected {
+  padding: 5px 10px 8px;
+}
+.cw-warning.hint {
+  color: #863c23;
+  background: #fff2e8;
+}
+.cw-due {
+  font-size: 13px;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--green);
+}
+.cw-due.today {
+  color: #884813;
+}
+.cw-due.past {
+  font-weight: 500;
+  color: var(--sub);
+}
+.cw-file,
+.cw-current {
+  color: var(--green);
+  background: #f0f8f5;
+  border-radius: 10px;
+  font-size: 13px;
+  padding: 10px 13px;
+  text-align: left;
+  max-width: 100%;
+  font-weight: 570;
+}
+.cw-file:hover {
+  background: #e1f0ea;
+}
+.cw-read,
+.cw-file span,
+.cw-current span {
+  overflow-wrap: anywhere;
+}
+.cw-file small,
+.cw-current small {
+  flex: none;
+  margin-left: auto;
+}
+.cw-pair {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.cw-pair select {
+  text-overflow: ellipsis;
+}
+.cw-notes {
+  display: block;
+  width: 100%;
+  min-height: 72px;
+  resize: vertical;
+  border: 1px solid #dae1e1;
+  border-radius: 9px;
+  color: var(--text);
+  font:
+    430 14px/1.5 'DM Sans Variable',
+    sans-serif;
+  padding: 10px 13px;
+  margin-top: 7px;
+}
+.cw-attachment input[hidden] {
+  display: none;
+}
+.cw-attachment small {
+  margin-top: 7px;
+}
+.cw-current {
+  margin-bottom: 10px;
+  padding-block: 5px;
+}
+.cw-current small {
+  margin-top: 0;
+}
+@media (max-width: 1260px) {
+  .cw-tools select {
+    flex: 1 1 140px;
+  }
+  .cw-tools .filter-search {
+    flex-grow: 3;
+  }
+}
+@media (max-width: 710px) {
+  .cw-tools {
+    padding-block: 14px;
+  }
+  .cw-tools .filter-search {
+    flex: 1 1 100%;
+  }
+  .cw-actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+  .cw-actions button {
+    flex: 1;
+    padding-inline: 7px;
+    font-size: 13px;
+    gap: 5px;
+  }
+  .cw-row > .entry-icon {
+    display: none;
+  }
+  .cw-row {
+    gap: 6px;
+  }
+  .cw-file {
+    gap: 7px;
+    padding-inline: 10px;
+  }
+  .cw-notes {
+    font-size: 16px;
+  }
+}
+@media (max-width: 410px) {
+  .cw-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cw-tools select {
+    flex-basis: 115px;
+    font-size: 13px;
+  }
+  .cw-actions button {
+    padding-inline: 4px;
+  }
+  .cw-actions button svg,
+  .cw-file > .lucide-paperclip {
+    display: none;
+  }
+}

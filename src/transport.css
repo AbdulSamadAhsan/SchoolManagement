@@ -1,0 +1,323 @@
+.transport-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(10px, 1.35vw, 22px);
+  margin-bottom: 22px;
+}
+.transport-tabs button {
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  padding: 16px clamp(16px, 1.5vw, 26px);
+  background: white;
+  text-align: left;
+  justify-content: flex-start;
+  gap: 15px;
+  color: var(--sub);
+  font-weight: 550;
+}
+.transport-tabs button:hover {
+  border-color: #a6c4bb;
+}
+.transport-tabs button[aria-pressed='true'] {
+  border-color: var(--green);
+  background: #f2fbf7;
+  color: var(--green);
+  box-shadow: inset 0 0 0 1px var(--green);
+}
+.transport-tabs .entry-icon {
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+}
+.transport-tabs button > svg {
+  margin-left: auto;
+}
+.transport-tabs strong {
+  display: block;
+  font: 800 26px/1.15 var(--display);
+  color: var(--text);
+  margin-top: 3px;
+}
+.transport-empty {
+  display: grid;
+  justify-items: center;
+  padding: clamp(40px, 7vh, 86px) 22px;
+  text-align: center;
+}
+.transport-empty h2 {
+  margin: 20px 0 8px;
+  font-size: 22px;
+}
+.transport-empty img {
+  width: min(245px, 90%);
+  height: auto;
+}
+.transport-empty p {
+  color: var(--sub);
+  max-width: 360px;
+  line-height: 1.6;
+}
+.transport-empty button {
+  margin-top: 22px;
+  color: var(--green);
+}
+.transport-list .toolbar select {
+  width: auto;
+  max-width: 48%;
+}
+.fleet-total {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--sub);
+}
+.transport-table th:first-child {
+  width: 31%;
+}
+.transport-table td {
+  height: 74px;
+  padding-block: 10px;
+}
+.transport-table .item-link > span:last-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.transport-table small,
+.tr-time small {
+  margin-top: 3px;
+  line-height: 1.35;
+}
+.transport-table .item-link small {
+  font-weight: 460;
+}
+.route-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 630;
+  padding: 5px 10px;
+  border-radius: 20px;
+  background: var(--tint);
+  color: var(--ink);
+}
+.route-status::before {
+  content: '';
+  background: currentColor;
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+}
+.seat-count {
+  font-size: 13px;
+  font-weight: 560;
+}
+.seat-count progress {
+  display: block;
+  border: 0;
+  width: min(108px, 100%);
+  margin-top: 5px;
+  height: 6px;
+  accent-color: var(--green);
+  background: var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.seat-count progress::-webkit-progress-bar {
+  background: var(--line);
+}
+.seat-count progress::-webkit-progress-value {
+  background: #369d81;
+  border-radius: 10px;
+}
+.tr-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.tr-pair label {
+  min-width: 0;
+}
+.tr-pair input[type='time'] {
+  padding-inline: 8px;
+  min-height: 42px;
+  appearance: none;
+}
+.tr-stops,
+.tr-stop {
+  min-width: 0;
+}
+.tr-between,
+.tr-tools,
+.tr-time {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.tr-between {
+  justify-content: space-between;
+  min-height: 30px;
+}
+.tr-tools {
+  gap: 2px;
+}
+.tr-tools .icon-btn {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+}
+.tr-stop,
+.tr-box,
+.tr-link {
+  background: var(--faint);
+  border-radius: 12px;
+}
+.tr-box {
+  padding: 14px 17px;
+  overflow-wrap: anywhere;
+}
+.tr-box span {
+  color: var(--green);
+  font-size: 13px;
+  display: block;
+  margin-top: 7px;
+}
+.tr-stop {
+  margin-top: 12px;
+  padding: 8px 14px 15px;
+}
+.tr-stop > input,
+.tr-stop .tr-pair,
+.tr-stop small,
+.tr-next {
+  margin-top: 10px;
+}
+.tr-stop label {
+  font-size: 13px;
+}
+.tr-change {
+  margin-left: auto;
+}
+.tr-students {
+  margin-top: 7px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.tr-students input {
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 12px 12px 0 0;
+}
+.tr-choice-list {
+  max-height: 175px;
+  overflow-y: auto;
+  padding: 5px;
+  scrollbar-width: thin;
+}
+.tr-choice-list .class-link {
+  padding: 7px 10px;
+  gap: 8px;
+}
+.tr-choice-list .class-link:hover,
+.tr-link:hover {
+  background: #edf7f3;
+}
+.tr-time {
+  padding: 8px 0;
+  gap: 12px;
+}
+.tr-time .round-icon {
+  width: 29px;
+  height: 29px;
+  font-weight: 660;
+  font-size: 13px;
+}
+@media (max-width: 1050px) {
+  .transport-table th:first-child {
+    width: 28%;
+  }
+  .transport-table td,
+  .transport-table th {
+    padding-inline: 7px;
+  }
+  .transport-table tr > *:first-child {
+    padding-left: 18px;
+  }
+  .transport-table .actions-cell {
+    width: 53px;
+    padding-inline: 0 10px;
+  }
+}
+@media (max-width: 740px) {
+  .transport-list .toolbar select {
+    max-width: 100%;
+  }
+  .transport-table .tr-extra,
+  .transport-tabs button > svg,
+  .transport-list .fleet-total {
+    display: none;
+  }
+  .transport-table th:first-child {
+    width: 48%;
+  }
+  .transport-table td {
+    height: 67px;
+    font-size: 13px;
+  }
+  .transport-table tr > *:first-child {
+    padding-left: 14px;
+  }
+  .transport-tabs {
+    gap: 8px;
+    margin-bottom: 15px;
+  }
+  .transport-tabs button {
+    flex-direction: column;
+    gap: 6px;
+    padding: 12px 6px;
+    text-align: center;
+    font-size: 13px;
+  }
+  .transport-tabs strong {
+    font-size: 22px;
+    margin-top: 2px;
+  }
+  .transport-tabs .entry-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+  }
+  .transport-tabs .entry-icon svg {
+    width: 19px;
+    height: 19px;
+  }
+  .route-status {
+    padding: 5px 8px;
+    font-size: 12px;
+  }
+  .tr-pair {
+    gap: 8px;
+  }
+}
+@media (max-width: 480px) {
+  .transport-table .item-link > span:first-child,
+  .route-status::before {
+    display: none;
+  }
+  .transport-heading .primary {
+    min-width: 0;
+  }
+  .transport-table .actions-cell {
+    width: 44px;
+    padding-inline: 0 4px;
+  }
+}
+@media (max-width: 375px) {
+  .tr-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .transport-table th:first-child {
+    width: 43%;
+  }
+}

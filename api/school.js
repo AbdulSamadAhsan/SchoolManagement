@@ -1,0 +1,144 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { gzipSync, gunzipSync } from 'node:zlib'
+import { get, put, del, BlobPreconditionFailedError } from '@vercel/blob'
+import { createApi } from '../server/api.mjs'
+import { openDatabase } from '../server/database.mjs'
+import { readState } from '../server/state.mjs'
+import { sendError, sendJson } from '../server/responses.mjs'
+import { RequestError } from '../server/validation.mjs'
+
+const failures = new Map()
+
+// Keep attachment contents out of the school snapshot. Stage at most one
+// change per request and retire the old object only after the metadata commits.
+function attachments(demo, load, save, remove) {
+  const path = (key) => 'school/' + (demo ? 'seeded' : 'live') + '/attachments/' + key
+  let previous, next
+  async function cleanup(key) {
+    if (!key) return
+    try {
+      await remove(path(key))
+    } catch {
+      console.warn('Unable to retire an unreferenced private attachment.')
+    }
+  }
+  return {
+    async read(key) {
+      const item = await load(path(key), { access: 'private', useCache: false })
+      return item && Buffer.from(await new Response(item.stream).arrayBuffer())
+    },
+    replace(oldKey, upload) {
+      previous = oldKey
+      next = upload
+    },
+    async commit(persist) {
+      if (next)
+        await save(path(next.fileKey), next.bytes, {
+          access: 'private',
+          addRandomSuffix: false,
+          allowOverwrite: false,
+          contentType: 'application/octet-stream',
+        })
+      try {
+        await persist()
+      } catch (error) {
+        // A rejected conditional write definitely did not publish the new key.
+        if (error instanceof BlobPreconditionFailedError) await cleanup(next?.fileKey)
+        throw error
+      }
+      await cleanup(previous)
+    },
+  }
+}
+
+// All authenticated sessions in the same school share one snapshot. The
+// legacy per-browser demo snapshots and their sessions are never imported.
+export function handler({
+  load = get,
+  save = put,
+  remove = del,
+  demo = process.env.DEMO_MODE !== 'false',
+  bootstrap,
+} = {}) {
+  return async (req, res) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    const url = new URL(req.url, 'https://app.local')
+    const path = url.pathname === '/api/school' ? '/api/' + url.searchParams.get('route') : url.pathname
+    let folder
+    try {
+      if (
+        !/^\/api\/(state|login|logout|account|(?:students|teachers|parents|classes|subjects|vehicles|routes|riders|academics|attendance|fees|payments|periods|exams|adjustments|transactions|staffattendance|payroll|grading|events|books|loans|inventory|stock|register|marks|coursework|files|messages|leave|myfees|submissions)(?:\/[A-Z]+-\d+)?)$/.test(
+          path,
+        )
+      ) {
+        throw new RequestError('Unknown endpoint.', 404)
+      }
+      if (!/(?:^|;\s*)classwell_auth=[a-f0-9]{64}(?:;|$)/.test(req.headers.cookie || '')) {
+        if (req.method === 'GET' && path === '/api/state')
+          return sendJson(res, 200, readState(null, demo, null))
+        if (path !== '/api/login' && path !== '/api/logout')
+          throw new RequestError('Please sign in to continue.', 401)
+      }
+      const key = demo ? 'school/seeded.sqlite.gz' : 'school/live.sqlite.gz'
+      const file = await load(key, { access: 'private', useCache: false })
+      folder = await mkdtemp(join(tmpdir(), 'classwell-'))
+      const dbPath = join(folder, 'data.sqlite')
+      if (file) {
+        const body = await new Response(file.stream).arrayBuffer()
+        await writeFile(dbPath, gunzipSync(new Uint8Array(body)))
+      }
+      let migrated = false
+      const db = openDatabase({
+        demo,
+        dbPath,
+        bootstrap,
+        onMigrate: () => {
+          migrated = true
+        },
+        admin: {
+          name: process.env.ADMIN_NAME,
+          email: process.env.ADMIN_EMAIL,
+          password: process.env.ADMIN_PASSWORD,
+        },
+      })
+      const files = attachments(demo, load, save, remove)
+      let state, changed, rejection
+      try {
+        const changes = db.prepare('SELECT total_changes() as n')
+        const before = changes.get().n
+        try {
+          state = await createApi(db, demo, failures, files)(req, res, path)
+        } catch (error) {
+          // Failed password checks also update the school's sign-in limiter.
+          if (!(error instanceof RequestError) || !['/api/login', '/api/account'].includes(path)) throw error
+          rejection = error
+        }
+        changed = changes.get().n !== before
+      } finally {
+        db.close()
+      }
+      if (changed || migrated || (!file && !rejection)) {
+        await files.commit(async () =>
+          save(key, gzipSync(await readFile(dbPath)), {
+            access: 'private',
+            addRandomSuffix: false,
+            ...(file ? { ifMatch: file.blob.etag } : { allowOverwrite: false }),
+          }),
+        )
+      }
+      if (rejection) throw rejection
+      sendJson(res, 200, state)
+    } catch (err) {
+      res.removeHeader('Set-Cookie')
+      if (err instanceof BlobPreconditionFailedError) {
+        return sendJson(res, 409, { error: 'A record changed while you were saving. Reload and try again.' })
+      }
+      sendError(res, err)
+    } finally {
+      if (folder) await rm(folder, { recursive: true, force: true })
+    }
+  }
+}
+export default handler()

@@ -1,0 +1,244 @@
+.staff-register .att-options .filter-search {
+  width: clamp(175px, 22vw, 300px);
+}
+.staff-register .att-options .filter-search input {
+  width: 100%;
+  padding: 0;
+}
+.staff-register .att-options > input {
+  width: 170px;
+}
+.staff-month,
+.staff-month label,
+.staff-filters,
+.staff-line,
+.staff-total {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.staff-month {
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+.staff-month label {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.staff-month input {
+  width: 200px;
+}
+.staff-month span {
+  color: var(--sub);
+  font-size: 13px;
+}
+.staff-month .primary,
+.staff-filters .filter-search {
+  margin-left: auto;
+}
+.staff-payroll {
+  --pay-space: clamp(14px, 2vw, 24px);
+}
+.staff-filters {
+  padding: 18px var(--pay-space);
+}
+.staff-filters .filter-search {
+  width: min(35%, 320px);
+}
+.staff-filters select {
+  width: 145px;
+}
+.staff-pay-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(135px, 1.2fr) minmax(110px, 1fr) 85px 34px;
+  padding: 15px var(--pay-space);
+  align-items: center;
+  border-top: 1px solid var(--line);
+  gap: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.staff-columns {
+  color: var(--sub);
+  background: var(--faint);
+  font-size: 13px;
+  font-weight: 590;
+  padding-block: 12px;
+}
+.staff-link {
+  text-align: left;
+  justify-content: flex-start;
+}
+.staff-link:hover {
+  color: var(--green);
+}
+.staff-link .identity {
+  min-width: 0;
+}
+.staff-pay-value {
+  overflow-wrap: anywhere;
+}
+.staff-badge {
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-weight: 610;
+  font-size: 13px;
+  justify-self: start;
+}
+.staff-period,
+.staff-total,
+.staff-confirm {
+  background: var(--faint);
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-weight: 560;
+  overflow-wrap: anywhere;
+}
+.staff-confirm {
+  font-size: 13px;
+  font-weight: 480;
+  color: #78530b;
+  background: #fff6db;
+}
+.staff-line,
+.staff-total {
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+.staff-total {
+  font-size: 16px;
+  font-weight: 680;
+  color: var(--green);
+  background: #eef9f5;
+}
+.staff-total + small {
+  margin-top: 7px;
+}
+.staff-counts .att-totals {
+  margin-top: 6px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.staff-counts .att-totals > span {
+  padding-inline: 4px;
+  justify-content: center;
+  gap: 5px;
+}
+.staff-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.staff-slip {
+  overflow-wrap: anywhere;
+}
+.staff-slip dl,
+.staff-slip dd {
+  margin: 0;
+}
+.staff-slip dl > div + div {
+  margin-top: 10px;
+}
+.staff-slip h2 {
+  font-size: 22px;
+  margin: 4px 0;
+}
+@media (max-width: 740px), (min-width: 901px) and (max-width: 970px) {
+  .staff-register .att-options .filter-search {
+    width: 53%;
+  }
+  .staff-register .att-options > input {
+    width: 100%;
+  }
+  .staff-month {
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .staff-month label,
+  .staff-filters h2 {
+    width: 100%;
+  }
+  .staff-month input,
+  .staff-filters select {
+    flex: 1;
+    width: 0;
+  }
+  .staff-month span {
+    flex: 1;
+  }
+  .staff-filters {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .staff-filters .filter-search {
+    width: 53%;
+  }
+  .staff-filters select {
+    font-size: 13px;
+    padding-inline: 8px;
+  }
+  .staff-pay-row {
+    grid-template-columns: minmax(0, 1.6fr) minmax(85px, 1fr) 32px;
+    gap: 7px;
+    grid-template-areas: 'teacher amount actions' 'days status actions';
+  }
+  .staff-columns {
+    display: none;
+  }
+  .staff-link {
+    grid-area: teacher;
+  }
+  .staff-link .avatar {
+    display: none;
+  }
+  .staff-days {
+    grid-area: days;
+    font-size: 12px;
+  }
+  .staff-days small {
+    font-size: inherit;
+  }
+  .staff-pay-value {
+    grid-area: amount;
+  }
+  .staff-pay-row .staff-badge {
+    grid-area: status;
+  }
+  .staff-pay-row .popup {
+    grid-area: actions;
+  }
+}
+@media print {
+  html:has(.staff-slip),
+  body:has(.staff-slip),
+  body:has(.staff-slip) *:has(.staff-slip) {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    max-width: none !important;
+    height: auto !important;
+    max-height: none !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: white !important;
+    box-shadow: none !important;
+  }
+  body:has(.staff-slip) *:not(:has(.staff-slip), .staff-slip, .staff-slip *) {
+    display: none !important;
+  }
+  body:has(.staff-slip) dialog::backdrop {
+    background: transparent;
+    backdrop-filter: none;
+  }
+  body:has(.staff-slip) .staff-slip {
+    display: block;
+    overflow: visible;
+    padding: 24px;
+    font-size: 12pt;
+  }
+  body:has(.staff-slip) .staff-slip > * + * {
+    margin-top: 20px;
+  }
+}

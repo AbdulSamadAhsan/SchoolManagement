@@ -1,0 +1,259 @@
+import { DatabaseSync } from 'node:sqlite'
+import { mkdirSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { seedSchool } from './seed.mjs'
+import { accountFields } from './validation.mjs'
+import * as academics from './academics.mjs'
+import * as attendance from './attendance.mjs'
+import * as fees from './fees.mjs'
+import * as transactions from './transactions.mjs'
+import * as timetable from './timetable.mjs'
+import * as exams from './exams.mjs'
+import * as grading from './grading.mjs'
+import * as calendar from './calendar.mjs'
+import * as resources from './resources.mjs'
+import * as staff from './staff.mjs'
+import * as coursework from './coursework.mjs'
+import * as leave from './leave.mjs'
+import * as messages from './messages.mjs'
+
+const schema = `
+  CREATE TABLE IF NOT EXISTS school (
+    mode TEXT PRIMARY KEY
+  );
+  CREATE TABLE IF NOT EXISTS sequences (
+    kind TEXT PRIMARY KEY,
+    number INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS classes (
+    id TEXT PRIMARY KEY,
+    name TEXT COLLATE NOCASE UNIQUE NOT NULL,
+    room TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS subjects (
+    id TEXT PRIMARY KEY,
+    name TEXT COLLATE NOCASE UNIQUE NOT NULL,
+    code TEXT COLLATE NOCASE UNIQUE
+  );
+  CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    role TEXT NOT NULL CHECK (role IN ('admin','teacher','student','parent')),
+    name TEXT NOT NULL,
+    email TEXT COLLATE NOCASE UNIQUE,
+    password TEXT,
+    avatar TEXT,
+    classId TEXT REFERENCES classes(id) ON DELETE SET NULL,
+    CHECK (role = 'student' OR classId IS NULL)
+  );
+  CREATE TABLE IF NOT EXISTS subject_classes (
+    subjectId TEXT NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+    classId TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+    PRIMARY KEY (subjectId, classId)
+  );
+  CREATE TABLE IF NOT EXISTS teacher_subjects (
+    teacherId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    subjectId TEXT NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+    PRIMARY KEY (teacherId, subjectId)
+  );
+  CREATE INDEX IF NOT EXISTS teachers_by_subject ON teacher_subjects(subjectId);
+  CREATE TABLE IF NOT EXISTS parent_students (
+    parentId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    studentId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    PRIMARY KEY (parentId, studentId)
+  );
+  CREATE TABLE IF NOT EXISTS vehicles (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    plate TEXT COLLATE NOCASE UNIQUE NOT NULL,
+    capacity INTEGER NOT NULL CHECK (capacity BETWEEN 1 AND 200),
+    driver TEXT NOT NULL,
+    phone TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS routes (
+    id TEXT PRIMARY KEY,
+    name TEXT COLLATE NOCASE UNIQUE NOT NULL,
+    vehicleId TEXT UNIQUE REFERENCES vehicles(id)
+  );
+  CREATE TABLE IF NOT EXISTS stops (
+    id TEXT PRIMARY KEY,
+    routeId TEXT NOT NULL REFERENCES routes(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    name TEXT COLLATE NOCASE NOT NULL,
+    pickup TEXT NOT NULL,
+    dropoff TEXT NOT NULL,
+    UNIQUE (routeId, name),
+    UNIQUE (routeId, position)
+  );
+  CREATE TABLE IF NOT EXISTS riders (
+    studentId TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    stopId TEXT NOT NULL REFERENCES stops(id) DEFERRABLE INITIALLY DEFERRED
+  );
+  CREATE INDEX IF NOT EXISTS riders_by_stop ON riders(stopId);
+  CREATE TABLE IF NOT EXISTS activity (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    action TEXT NOT NULL,
+    time TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS login_failures (
+    userId TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    count INTEGER NOT NULL,
+    until INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS sessions (
+    tokenHash TEXT PRIMARY KEY,
+    userId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires INTEGER NOT NULL
+  );
+`
+
+export function transaction(db, callback) {
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const result = callback()
+    db.exec('COMMIT')
+    return result
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
+  }
+}
+
+const prefixes = {
+  admin: 'ADM',
+  class: 'CLS',
+  subject: 'SUB',
+  student: 'STU',
+  teacher: 'TCH',
+  parent: 'PAR',
+  vehicle: 'VEH',
+  route: 'RTE',
+  stop: 'STP',
+  session: 'ACY',
+  attendance: 'ATT',
+  fee: 'FEE',
+  payment: 'PAY',
+  adjustment: 'ADJ',
+  transaction: 'TXN',
+  payroll: 'SAL',
+  event: 'EVT',
+  book: 'BOK',
+  loan: 'LON',
+  item: 'ITM',
+  stock: 'STK',
+  period: 'PRD',
+  exam: 'EXM',
+  coursework: 'CWK',
+  submission: 'ANS',
+  leave: 'LEV',
+  message: 'MSG',
+}
+
+export function nextId(db, kind) {
+  const { number } = db
+    .prepare(
+      `
+    INSERT INTO sequences (kind,number) VALUES (?,1)
+    ON CONFLICT (kind) DO UPDATE SET number = number + 1
+    RETURNING number
+  `,
+    )
+    .get(kind)
+  return `${prefixes[kind]}-${String(number).padStart(3, '0')}`
+}
+
+function initializeAccounts(db, bootstrap) {
+  if (typeof bootstrap === 'function') bootstrap = bootstrap()
+  if (!bootstrap && process.env.CLASSWELL_BOOTSTRAP) {
+    bootstrap = JSON.parse(process.env.CLASSWELL_BOOTSTRAP)
+  }
+  const setLogin = db.prepare('UPDATE users SET email=?, password=? WHERE role=? AND id=?')
+  for (const [role, id] of Object.entries({
+    admin: 'ADM-001',
+    teacher: 'TCH-001',
+    student: 'STU-001',
+    parent: 'PAR-001',
+  })) {
+    const hash = bootstrap?.[role]
+    if (typeof hash !== 'string' || !/^[a-f0-9]{32}:[a-f0-9]{128}$/.test(hash)) {
+      throw new Error(
+        'Set CLASSWELL_BOOTSTRAP with four valid password hashes to initialize sample accounts.',
+      )
+    }
+    // Only provision original sample records. Never turn a later record into a starter account.
+    setLogin.run(role + '@classwell.example', hash, role, id)
+  }
+}
+
+export function openDatabase({ dbPath, demo, admin, onMigrate, bootstrap }) {
+  if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true, mode: 0o700 })
+  const db = new DatabaseSync(dbPath, { timeout: 5000 })
+  try {
+    db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;')
+    const migrated = transaction(db, () => {
+      // DDL is invisible to total_changes(). Persist upgrades to existing snapshots
+      // even when the first request after a release only reads school records.
+      const version = db.prepare('PRAGMA schema_version')
+      const before = version.get().schema_version
+      const authUpgrade = !db
+        .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='login_failures'")
+        .get()
+      db.exec(schema)
+      for (const module of [
+        academics,
+        attendance,
+        fees,
+        transactions,
+        timetable,
+        exams,
+        grading,
+        calendar,
+        resources,
+        staff,
+        coursework,
+        leave,
+        messages,
+      ])
+        db.exec(module.schema)
+      academics.initialize(db)
+      const school = db.prepare('SELECT mode FROM school').get()
+      const mode = demo ? 'demo' : 'live'
+      if (school) {
+        if (school.mode !== mode) throw new Error('Use separate DB_PATH files for demo and live data.')
+        if (authUpgrade) {
+          db.exec('DELETE FROM sessions')
+          if (demo) initializeAccounts(db, bootstrap)
+        }
+        if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='teacher_classes'").get()) {
+          db.exec(`
+            DROP TABLE teacher_classes;
+            DELETE FROM activity WHERE kind='teacher' AND action LIKE 'was assigned to %';
+          `)
+        }
+        return version.get().schema_version !== before
+      }
+      db.prepare('INSERT INTO school VALUES (?)').run(mode)
+      if (demo) {
+        seedSchool(db, (kind) => nextId(db, kind))
+        initializeAccounts(db, bootstrap)
+      } else {
+        if (!admin?.email || !admin.password) {
+          throw new Error('Set ADMIN_EMAIL and ADMIN_PASSWORD to create the first administrator.')
+        }
+        const { name, email, password } = accountFields({ ...admin, name: admin.name || 'Administrator' })
+        db.prepare("INSERT INTO users (id,role,name,email,password) VALUES (?,'admin',?,?,?)").run(
+          nextId(db, 'admin'),
+          name,
+          email,
+          password,
+        )
+      }
+    })
+    if (migrated) onMigrate?.()
+    return db
+  } catch (error) {
+    db.close()
+    throw error
+  }
+}

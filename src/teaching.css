@@ -1,0 +1,26 @@
+.tt-bar.teaching-filters {
+  justify-content: flex-start;
+  column-gap: 24px;
+}
+.tt-bar.teaching-filters select {
+  text-overflow: ellipsis;
+}
+@media (max-width: 620px) {
+  .tt-bar.teaching-filters {
+    column-gap: 10px;
+  }
+  .teaching-filters label {
+    flex: 1;
+  }
+  .tt-bar.teaching-filters select {
+    width: 100%;
+    padding-inline: 8px;
+    font-size: 13px;
+  }
+}
+@media (max-width: 360px) {
+  .tt-bar.teaching-filters {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

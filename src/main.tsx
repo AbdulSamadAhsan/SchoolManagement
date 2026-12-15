@@ -1,0 +1,533 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  Bell,
+  ChevronDown,
+  ChevronRight,
+  CircleCheck,
+  CircleHelp,
+  Command,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  School as SchoolIcon,
+  Search,
+  Settings,
+  X,
+} from 'lucide-react'
+import {
+  managementPages,
+  portalPages,
+  isPortalPage,
+  isManagementPage,
+  schoolYear,
+  accessible,
+  collections,
+  labelFor,
+  request,
+  roles,
+  schoolName,
+  serverTime,
+  types,
+  type Actions,
+  type Collection,
+  type Overlay,
+  type Page,
+  type School,
+  type State,
+  type Write,
+} from './model'
+import { Avatar, Brand, Popup } from './ui'
+import { ActivityList, Dashboard } from './dashboard'
+import { ActivityPage, Directory } from './directory'
+import { Dialogs } from './dialogs'
+import { Login } from './forms'
+import { Portal } from './portal'
+import { Management } from './management'
+import '@fontsource-variable/dm-sans'
+import '@fontsource-variable/manrope'
+import './styles.css'
+import './transport.css'
+import './management.css'
+
+function currentRoute(): { page: Page; feeSessionId?: string } {
+  const hash = window.location.hash.slice(1)
+  const financial = hash.match(/^(fees|finance|myfees)\/(.*)$/)
+  if (financial) return { page: financial[1] as 'fees' | 'finance' | 'myfees', feeSessionId: financial[2] }
+  if (
+    isPortalPage(hash) ||
+    isManagementPage(hash) ||
+    hash === 'activity' ||
+    collections.includes(hash as Collection)
+  )
+    return { page: hash as Page }
+  return { page: 'dashboard' }
+}
+function Sidebar({
+  page,
+  expanded,
+  hide,
+  school,
+  navigate,
+  open,
+}: Actions & { page: Page; expanded: boolean; hide: () => void }) {
+  const navRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const nav = navRef.current
+    const selected = nav?.querySelector<HTMLElement>('[aria-current="page"]')
+    if (!nav || !selected) return
+    const offset = selected.getBoundingClientRect().top - nav.getBoundingClientRect().top
+    if (offset < 0 || offset + selected.offsetHeight > nav.clientHeight) {
+      nav.scrollTop += offset - (nav.clientHeight - selected.offsetHeight) / 2
+    }
+  }, [page, expanded, school.user.role])
+  function link(kind: Exclude<Page, 'activity'>) {
+    if (!accessible(school.user, kind)) return null
+    const marked =
+      kind === 'messages'
+        ? school.conversations?.some((c) => c.unread > 0)
+        : kind === 'leave' &&
+          school.user.role === 'admin' &&
+          school.leaveRequests?.some((r) => r.status === 'pending')
+    const Icon =
+      kind === 'dashboard'
+        ? LayoutDashboard
+        : isPortalPage(kind)
+          ? portalPages[kind].icon
+          : isManagementPage(kind)
+            ? managementPages[kind].icon
+            : types[kind].icon
+    const label =
+      kind === 'dashboard'
+        ? 'Dashboard'
+        : isPortalPage(kind)
+          ? portalPages[kind].title
+          : isManagementPage(kind)
+            ? managementPages[kind].title
+            : labelFor(school.user, kind)
+    return (
+      <button
+        key={kind}
+        className={kind === 'homework' || kind === 'results' ? 'nav-btn course-link' : 'nav-btn'}
+        aria-current={kind === page ? 'page' : undefined}
+        onClick={() => navigate(kind)}
+      >
+        <Icon size={20} />
+        {label}
+        {marked && <i className="nav-mark" aria-hidden="true" />}
+      </button>
+    )
+  }
+  return (
+    <>
+      {expanded && <button className="screen" onClick={hide} aria-label="Close navigation" />}
+      <aside
+        className={
+          (expanded ? 'expanded ' : '') +
+          (['admin', 'teacher', 'student'].includes(school.user.role) ? 'admin-menu' : '')
+        }
+      >
+        <div className="brand-row">
+          <Brand />
+          <button className="mobile icon-btn" aria-label="Close menu" onClick={hide}>
+            <X />
+          </button>
+        </div>
+        <button className="school" onClick={() => open({ type: 'school' })}>
+          <span className="entry-icon tone mint">
+            <SchoolIcon size={19} />
+          </span>
+          <span>
+            <b>{schoolName}</b>
+            <small title={schoolYear(school)}>{schoolYear(school)}</small>
+          </span>
+          <ChevronRight size={15} />
+        </button>
+        <nav ref={navRef} aria-label="Main navigation">
+          {link('dashboard')}
+          <h3>Academics</h3>
+          {link('classes')}
+          {link('subjects')}
+          {link('attendance')}
+          {link('timetable')}
+          {link('exams')}
+          {link('reports')}
+          {link('calendar')}
+          {link('academics')}
+          {school.user.role === 'teacher' && <h3>Teaching</h3>}
+          {school.user.role === 'student' && <h3>Learning</h3>}
+          {link('register')}
+          {link('myattendance')}
+          {link('homework')}
+          {link('materials')}
+          {link('marks')}
+          {link('results')}
+          {link('schedule')}
+          {school.user.role === 'student' && <h3>School</h3>}
+          {link('myfees')}
+          {link('mytransport')}
+          {school.user.role === 'teacher' && <h3>School</h3>}
+          {link('messages')}
+          {accessible(school.user, 'students') && <h3>People</h3>}
+          {link('students')}
+          {link('teachers')}
+          {link('parents')}
+          {link('idcards')}
+          {accessible(school.user, 'payroll') && <h3>Staff</h3>}
+          {link('staffattendance')}
+          {link('payroll')}
+          {link('leave')}
+          {accessible(school.user, 'transport') && <h3>Management</h3>}
+          {link('fees')}
+          {link('finance')}
+          {link('transport')}
+          {link('library')}
+          {link('inventory')}
+        </nav>
+        <div className="side-bottom">
+          <img className="campus" src="/campus.svg" alt="" />
+          <div>
+            <button className="nav-btn" onClick={() => open({ type: 'account' })}>
+              <Settings size={20} />
+              Settings
+            </button>
+            <button className="nav-btn" onClick={() => open({ type: 'help' })}>
+              <CircleHelp size={20} />
+              Help center
+            </button>
+          </div>
+        </div>
+      </aside>
+    </>
+  )
+}
+function Header({
+  school,
+  open,
+  navigate,
+  expand,
+  logout,
+}: Actions & { expand: () => void; logout: () => void }) {
+  const { user } = school
+  const [seen, markSeen] = useState(() => localStorage.getItem('activitySeen'))
+  const latest = school.activity[0]?.time
+  return (
+    <header className="top">
+      <button className="icon-btn mobile" aria-label="Open menu" onClick={expand}>
+        <Menu />
+      </button>
+      <button className="search-trigger" aria-label="Search school" onClick={() => open({ type: 'search' })}>
+        <Search size={19} />
+        <span className="desktop-search">
+          {user.role === 'admin' ? 'Search students, teachers, classes...' : 'Search school...'}
+        </span>
+        <span className="mobile-search">Search school...</span>
+        <kbd>
+          <Command size={13} /> K
+        </kbd>
+      </button>
+      <div className="spacer" />
+      {user.role === 'admin' && (
+        <div
+          className="notifications"
+          onClick={() => {
+            if (latest) {
+              localStorage.setItem('activitySeen', latest)
+              markSeen(latest)
+            }
+          }}
+        >
+          <Popup
+            name="bell"
+            label="Notifications"
+            trigger={
+              <>
+                <Bell size={21} />
+                {latest && latest !== seen && <i />}
+              </>
+            }
+          >
+            <div className="panel-head">
+              <h2>Notifications</h2>
+              <button className="text-btn" onClick={() => navigate('activity')}>
+                View all
+              </button>
+            </div>
+            <ActivityList activity={school.activity.slice(0, 4)} />
+          </Popup>
+        </div>
+      )}
+      <Popup
+        label="Account menu"
+        name="account"
+        cls="profile"
+        trigger={
+          <>
+            <Avatar person={user} size={40} />
+            <span>
+              <b>{user.name}</b>
+              <small>{roles[user.role]}</small>
+            </span>
+            <ChevronDown size={16} />
+          </>
+        }
+      >
+        <button onClick={() => open({ type: 'account' })}>
+          <Settings />
+          Account settings
+        </button>
+        <hr />
+        <button onClick={logout}>
+          <LogOut />
+          Sign out
+        </button>
+      </Popup>
+    </header>
+  )
+}
+
+function App() {
+  const [state, setState] = useState<State>()
+  const [loadError, setLoadError] = useState('')
+  const [{ page, feeSessionId }, setRoute] = useState(currentRoute)
+  const pendingAttendance = useRef<Page | null>(null)
+  const trackPending = useCallback(
+    (pending: boolean) => {
+      pendingAttendance.current = pending ? page : null
+    },
+    [page],
+  )
+  const canLeave = useCallback(() => {
+    if (!pendingAttendance.current) return true
+    if (
+      !window.confirm(
+        pendingAttendance.current === 'marks'
+          ? 'Discard unsaved marks?'
+          : 'Discard unsaved attendance changes?',
+      )
+    )
+      return false
+    pendingAttendance.current = null
+    return true
+  }, [])
+  const [overlay, setOverlay] = useState<Overlay | null>(null)
+  const [sidebar, setSidebar] = useState(false)
+  const [notice, setNotice] = useState<{ message: string; error?: boolean; details?: Overlay }>()
+  useEffect(() => {
+    request('state')
+      .then(setState)
+      .catch((error) => setLoadError(error.message))
+    function handleHash() {
+      const route = currentRoute()
+      if (route.page !== pendingAttendance.current && !canLeave()) {
+        window.history.replaceState(null, '', '#' + pendingAttendance.current)
+        return
+      }
+      setRoute(route)
+      setOverlay(null)
+      setSidebar(false)
+      window.scrollTo(0, 0)
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') setSidebar(false)
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !document.querySelector('dialog')) {
+        e.preventDefault()
+        setSidebar(false)
+        setOverlay({ type: 'search' })
+      }
+    }
+    // Remove stale privileged views in every open tab when the account changes.
+    function authChanged(e: StorageEvent) {
+      if (e.key === 'classwell-auth-change') window.location.reload()
+    }
+    function pageRestored(e: PageTransitionEvent) {
+      if (e.persisted) window.location.reload()
+    }
+    window.addEventListener('storage', authChanged)
+    window.addEventListener('pageshow', pageRestored)
+    window.addEventListener('hashchange', handleHash)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('storage', authChanged)
+      window.removeEventListener('pageshow', pageRestored)
+      window.removeEventListener('hashchange', handleHash)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [])
+  useEffect(() => {
+    if (!state?.user || !state.sessionExpiresAt) return
+    const expires = state.sessionExpiresAt
+    const timer = window.setTimeout(
+      () => window.location.reload(),
+      Math.max(0, expires - serverTime() + 1000),
+    )
+    let active = true
+    function checkAccount() {
+      if (document.hidden) return
+      request('state')
+        .then((current) => {
+          if (active && current.sessionExpiresAt !== expires) window.location.reload()
+        })
+        .catch(() => {
+          if (active && serverTime() >= expires) window.location.reload()
+        })
+    }
+    document.addEventListener('visibilitychange', checkAccount)
+    return () => {
+      active = false
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', checkAccount)
+    }
+  }, [state?.sessionExpiresAt, state?.user?.id])
+  useEffect(() => {
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(undefined), 3400)
+    return () => window.clearTimeout(timer)
+  }, [notice])
+  function navigate(next: Page) {
+    if (next !== page && !canLeave()) return
+    setSidebar(false)
+    setOverlay(null)
+    setRoute({ page: next })
+    if (window.location.hash !== '#' + next) window.location.hash = next
+    window.scrollTo(0, 0)
+  }
+  const open = (next: Overlay | null) => {
+    setSidebar(false)
+    setOverlay(next)
+    setNotice(undefined)
+  }
+  // A slow background read must never replace a later write or a different login.
+  const refreshVersion = useRef(0)
+  const refresh = useCallback(async () => {
+    const version = ++refreshVersion.current
+    const next = await request('state')
+    if (version !== refreshVersion.current) return
+    if (next.sessionExpiresAt !== state?.sessionExpiresAt || next.user?.id !== state?.user?.id) {
+      window.location.reload()
+      return
+    }
+    setState(next)
+  }, [state?.sessionExpiresAt, state?.user?.id])
+  useEffect(() => {
+    if (!state?.user || !isPortalPage(page) || !accessible(state.user, page)) return
+    if (!['messages', 'leave', 'homework', 'materials'].includes(page)) return
+    const update = () => {
+      if (!document.hidden && !document.querySelector('dialog')) refresh().catch(() => {})
+    }
+    update()
+    const timer = page === 'messages' ? window.setInterval(update, 45000) : undefined
+    document.addEventListener('visibilitychange', update)
+    return () => {
+      refreshVersion.current++
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', update)
+    }
+  }, [page, refresh, state?.user?.id])
+  const write: Write = async (url, data = {}, method = 'POST', message) => {
+    if (url === 'logout' && !canLeave()) return
+    const updated = await request(url, data, method)
+    refreshVersion.current++
+    setState(updated)
+    if (url !== 'messages' && !url.startsWith('messages/')) open(null)
+    if (url === 'login' || url === 'logout') {
+      if (!(
+        url === 'login' &&
+        updated.user &&
+        (isManagementPage(page) || isPortalPage(page)) &&
+        accessible(updated.user, page)
+      ))
+        navigate('dashboard')
+      localStorage.setItem('classwell-auth-change', String(Date.now()))
+    }
+    if (message) {
+      const kind = collections.find((k) => k === url)
+      const created = kind && method === 'POST' ? updated[kind].at(-1) : null
+      setNotice({ message, details: kind && created ? { type: 'details', kind, item: created } : undefined })
+    }
+  }
+  const alert = (err: Error) => setNotice({ message: err.message, error: true })
+  if (!state)
+    return (
+      <div className="loading">
+        <Brand />
+        {loadError && (
+          <>
+            <p>{loadError}</p>
+            <button className="primary" onClick={() => window.location.reload()}>
+              Retry
+            </button>
+          </>
+        )}
+      </div>
+    )
+  const actions: Actions = { school: state as School, open, navigate, write }
+  const active = state.user && accessible(state.user, page) ? page : 'dashboard'
+  return (
+    <>
+      {!state.user ? (
+        <Login write={write} />
+      ) : (
+        <>
+          <Sidebar {...actions} page={active} expanded={sidebar} hide={() => setSidebar(false)} />
+          <div className="workspace">
+            <Header
+              {...actions}
+              expand={() => setSidebar(true)}
+              logout={() => write('logout').catch(alert)}
+            />
+            <main className="content">
+              {active === 'dashboard' ? (
+                <Dashboard {...actions} />
+              ) : active === 'activity' ? (
+                <ActivityPage {...actions} />
+              ) : isPortalPage(active) ? (
+                <Portal
+                  key={active}
+                  page={active}
+                  onPendingChange={trackPending}
+                  refresh={refresh}
+                  feeSessionId={feeSessionId}
+                  onLoaded={setState}
+                  {...actions}
+                />
+              ) : isManagementPage(active) ? (
+                <Management
+                  key={active}
+                  page={active}
+                  feeSessionId={feeSessionId}
+                  onFeesLoaded={setState}
+                  onPendingChange={trackPending}
+                  canLeave={canLeave}
+                  {...actions}
+                />
+              ) : (
+                <Directory key={active} kind={active} {...actions} />
+              )}
+            </main>
+          </div>
+          {overlay && (
+            <Dialogs
+              key={
+                overlay.type === 'transport'
+                  ? [overlay.kind, overlay.mode, overlay.id, overlay.studentId].join('/')
+                  : overlay.type + ('item' in overlay ? overlay.item?.id : '')
+              }
+              overlay={overlay}
+              {...actions}
+            />
+          )}
+        </>
+      )}
+      {notice && (
+        <div className={'toast' + (notice.error ? ' failed' : '')} role="status">
+          {!notice.error && <CircleCheck size={18} />}
+          {notice.message}
+          {notice.details && <button onClick={() => open(notice.details!)}>View</button>}
+        </div>
+      )}
+    </>
+  )
+}
+
+createRoot(document.getElementById('root')!).render(<App />)
