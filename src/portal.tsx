@@ -3,7 +3,17 @@ import { FinancialRecords } from './management'
 import { MyAttendance, MySchedule, MyTransport } from './learning'
 import { StudentResults } from './reports'
 import { CalendarDays, CalendarRange, ChevronRight } from 'lucide-react'
-import { accessible, portalPages, schoolYear, type PortalPage, type Actions, type State } from './model'
+import {
+  accessible,
+  portalPages,
+  schoolYear,
+  officePages,
+  officeLabel,
+  isPortalPage,
+  type PortalPage,
+  type Actions,
+  type State,
+} from './model'
 import { Homework, Materials } from './coursework'
 import { Leave } from './leave'
 import { Messages } from './messages'
@@ -136,6 +146,45 @@ export function PortalTools({ school, navigate }: Actions) {
   const student = school.user.role === 'student'
   if (!teaching && !student) return null
   const unread = school.conversations?.reduce((n, c) => n + c.unread, 0) || 0
+  const extra = {
+    quizzes: {
+      tone: 'yellow',
+      description: student ? 'Take quizzes and view scores' : 'Publish quizzes and release scores',
+    },
+    updates: {
+      tone: 'blue',
+      description: student ? 'Lessons, news and feedback' : 'Lessons, notices and remarks',
+    },
+    progress: { tone: 'peach', description: student ? 'Track subject scores' : 'Review student progress' },
+    chat: { tone: 'lilac', description: student ? 'Message your teachers' : 'Message your students' },
+    online: { tone: 'mint', description: 'Review outstanding fees' },
+    meetings: { tone: 'yellow', description: 'Set a time to meet' },
+    mystaff: { tone: 'mint', description: 'Review your staff records' },
+    notices: { tone: 'blue', description: 'Read school announcements' },
+    services: { tone: 'lilac', description: 'Calendar, library and ID cards' },
+  }
+  const order: (PortalPage | keyof typeof extra)[] = [
+    'register',
+    'homework',
+    'materials',
+    'quizzes',
+    'updates',
+    'marks',
+    'myattendance',
+    'results',
+    'progress',
+    'schedule',
+    'myfees',
+    'online',
+    'mytransport',
+    'messages',
+    'chat',
+    'meetings',
+    'mystaff',
+    'leave',
+    'notices',
+    'services',
+  ]
   const details: Record<PortalPage, string> = {
     myattendance: 'Review your daily record',
     results: 'View marks and print reports',
@@ -155,10 +204,17 @@ export function PortalTools({ school, navigate }: Actions) {
         <h2>{student ? 'My school' : 'Teaching tools'}</h2>
       </div>
       <div className="tool-grid">
-        {(Object.keys(portalPages) as PortalPage[])
+        {order
           .filter((page) => accessible(school.user, page))
           .map((page) => {
-            const { icon: Icon, title, tone } = portalPages[page]
+            const {
+              icon: Icon,
+              title,
+              tone,
+              description,
+            } = isPortalPage(page)
+              ? { ...portalPages[page], description: details[page] }
+              : { ...extra[page], icon: officePages[page].icon, title: officeLabel(page, school.user) }
             return (
               <button key={page} onClick={() => navigate(page)}>
                 <span className={'entry-icon tone ' + tone}>
@@ -166,7 +222,7 @@ export function PortalTools({ school, navigate }: Actions) {
                 </span>
                 <span>
                   <b>{title}</b>
-                  <small>{details[page]}</small>
+                  <small>{description}</small>
                 </span>
                 <ChevronRight size={17} />
               </button>

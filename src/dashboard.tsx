@@ -19,6 +19,7 @@ import {
   labelFor,
   managementPages,
   officePages,
+  portalPages,
   serverTime,
   stats,
   teacherSubjects,
@@ -257,8 +258,21 @@ export function Dashboard(actions: Actions) {
       <StatCards {...actions} items={admin ? stats : ['classes', 'subjects']} />
       {role === 'parent' && (
         <section className="panel family-links" aria-label="Family tools">
-          {(['family', 'diary', 'online', 'childleave', 'meetings', 'services'] as const).map((key) => {
-            const { title, icon: Icon } = officePages[key]
+          {(
+            [
+              'family',
+              'diary',
+              'quizzes',
+              'updates',
+              'online',
+              'childleave',
+              'meetings',
+              'messages',
+              'notices',
+              'services',
+            ] as const
+          ).map((key) => {
+            const { title, icon: Icon } = key === 'messages' ? portalPages.messages : officePages[key]
             return (
               <button key={key} onClick={() => navigate(key)}>
                 <Icon size={18} />

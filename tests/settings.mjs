@@ -124,11 +124,24 @@ try {
   ).coursework
   await go('student', 'dashboard')
   await main.getByText('Contact our school office').waitFor()
+  for (const tool of [
+    'Teacher chat',
+    'Online quizzes',
+    'Performance',
+    'School services',
+    'Online payments',
+  ]) {
+    await main.getByText(tool, { exact: true }).waitFor()
+  }
   await button('Notifications', page).click()
   await page.locator('.school-notifications').getByText('Moon phases').waitFor()
   await width()
   await post('submissions', { courseworkId: item.id, details: 'First quarter' })
-  await go('teacher', 'homework')
+  await go('teacher', 'dashboard')
+  for (const tool of ['Student chat', 'Class updates', 'Parent meetings', 'Attendance & payslips']) {
+    await main.getByText(tool, { exact: true }).waitFor()
+  }
+  await main.getByText('Homework & assignments', { exact: true }).click()
   await button('View submissions (1)').click()
   await button('Grade submission', dialog).click()
   await dialog.getByLabel('Score out of 100').fill('87')
