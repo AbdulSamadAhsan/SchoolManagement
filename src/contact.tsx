@@ -1,0 +1,288 @@
+import { useState } from 'react'
+import { CalendarPlus, Search } from 'lucide-react'
+import type { Actions } from './model'
+import { Messages, type Conversation } from './messages'
+import { Empty, Modal } from './ui'
+import { SubmitForm } from './forms'
+import './contact.css'
+
+interface Meeting {
+  id: string
+  requesterId: string
+  teacherId: string
+  parentId: string
+  studentId: string
+  startsAt: string
+  endsAt: string
+  topic: string
+  location: string
+  response: string
+  revision: number
+  status: 'Pending' | 'Scheduled' | 'Declined' | 'Cancelled' | 'Past' | 'Expired'
+}
+export interface ContactState {
+  chats?: Conversation[]
+  meetings?: Meeting[]
+}
+
+export function Contact(props: Actions & { refresh?: () => Promise<void> }) {
+  return (
+    <>
+      <div className="page-head">
+        <h1>{props.school.user.role === 'teacher' ? 'Student chat' : 'Teacher chat'}</h1>
+      </div>
+      <Messages {...props} studentChat refresh={props.refresh || (async () => window.location.reload())} />
+    </>
+  )
+}
+
+const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone
+const format = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+function lengthOf(row: Meeting) {
+  return (Date.parse(row.endsAt) - Date.parse(row.startsAt)) / 60000
+}
+function requestKey(c: Conversation) {
+  return c.contactId + '/' + c.studentId
+}
+
+function Slot({ row }: { row?: Meeting }) {
+  return (
+    <>
+      <label>
+        Meeting time
+        <input type="datetime-local" name="startsAt" required />
+        <small>Local time in {zone}</small>
+      </label>
+      <label>
+        Duration
+        <select name="minutes" defaultValue={row ? lengthOf(row) : 30}>
+          {[15, 20, 30, 45, 60].map((n) => (
+            <option key={n} value={n}>
+              {n} minutes
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Location or video link
+        <input
+          name="location"
+          defaultValue={row?.location}
+          maxLength={180}
+          required
+          placeholder="Room or meeting link"
+        />
+      </label>
+    </>
+  )
+}
+function slotFields(data: FormData) {
+  return {
+    startsAt: new Date(String(data.get('startsAt'))).toISOString(),
+    minutes: Number(data.get('minutes')),
+    location: data.get('location'),
+  }
+}
+
+function Appointment({
+  row,
+  write,
+  school,
+  close,
+}: Pick<Actions, 'school' | 'write'> & { row?: Meeting; close: () => void }) {
+  const contacts = school.conversations || []
+  const cancel = row && (row.requesterId === school.user.id || row.status === 'Scheduled')
+  const [action, setAction] = useState(cancel ? 'cancel' : '')
+  if (!row)
+    return (
+      <Modal title="Request a meeting" close={close}>
+        <SubmitForm
+          submit="Send request"
+          close={close}
+          onSave={async (data) => {
+            const [contactId, studentId] = String(data.get('contact')).split('/')
+            await write(
+              'meetings',
+              { contactId, studentId, topic: data.get('topic'), ...slotFields(data) },
+              'POST',
+              'Meeting requested',
+            )
+            close()
+          }}
+        >
+          <label>
+            {school.user.role === 'teacher' ? 'Parent' : 'Teacher'} and student
+            <select name="contact" data-focus required defaultValue="">
+              <option value="">Choose a contact</option>
+              {contacts.map((c) => (
+                <option key={requestKey(c)} value={requestKey(c)}>
+                  {c.name} · {c.studentName} · {c.className} · {c.studentId}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Topic
+            <input name="topic" maxLength={240} required placeholder="What would you like to discuss?" />
+          </label>
+          <Slot />
+          <small>The other participant must accept the meeting before it is scheduled.</small>
+        </SubmitForm>
+      </Modal>
+    )
+  return (
+    <Modal title={cancel ? 'Cancel meeting' : 'Review meeting'} close={close}>
+      <SubmitForm
+        close={close}
+        disabled={!action}
+        danger={cancel || action === 'decline'}
+        submit={cancel ? 'Confirm cancellation' : 'Send response'}
+        onSave={async (data) => {
+          await write(
+            'meetings/' + row.id,
+            {
+              action,
+              revision: row.revision,
+              response: data.get('response'),
+              ...(action === 'propose' ? slotFields(data) : {}),
+            },
+            'PATCH',
+            cancel ? 'Meeting cancelled' : 'Response saved',
+          )
+          close()
+        }}
+      >
+        <div className="meeting-summary">
+          <b>{row.topic}</b>
+          <p>
+            {format.format(new Date(row.startsAt))} · {lengthOf(row)} minutes
+          </p>
+          <p>{row.location}</p>
+          {row.response && <p>{row.response}</p>}
+        </div>
+        {!cancel && (
+          <label>
+            Decision
+            <select value={action} data-focus required onChange={(e) => setAction(e.target.value)}>
+              <option value="">Choose a response</option>
+              <option value="accept">Accept and schedule</option>
+              <option value="propose">Suggest another time</option>
+              <option value="decline">Decline request</option>
+            </select>
+          </label>
+        )}
+        {action === 'propose' && <Slot row={row} />}
+        <label>
+          Message (optional)
+          <input name="response" maxLength={300} placeholder="Add a note for the other participant" />
+        </label>
+      </SubmitForm>
+    </Modal>
+  )
+}
+
+export function Meetings({ school, write }: Actions) {
+  const [dialog, setDialog] = useState<Meeting | 'new'>()
+  const [status, setStatus] = useState('')
+  const [query, setQuery] = useState('')
+  const contacts = new Map((school.conversations || []).map((c) => [requestKey(c), c]))
+  const teacher = school.user.role === 'teacher'
+  const key = (row: Meeting) => (teacher ? row.parentId : row.teacherId) + '/' + row.studentId
+  const rows = (school.meetings || []).filter((r) => {
+    if (status && r.status !== status) return false
+    const person = contacts.get(key(r))
+    return [r.topic, person?.name, person?.studentName, r.studentId, r.location]
+      .join(' ')
+      .toLowerCase()
+      .includes(query.toLowerCase().trim())
+  })
+  return (
+    <>
+      <div className="page-head meetings-head">
+        <h1>Parent meetings</h1>
+        <button className="primary" disabled={!contacts.size} onClick={() => setDialog('new')}>
+          <CalendarPlus size={17} /> Request a meeting
+        </button>
+      </div>
+      <section className="panel meeting-panel">
+        <div className="meeting-tools">
+          <div>
+            <h2>Appointments</h2>
+            <small>Times shown in {zone}</small>
+          </div>
+          <label className="filter-search">
+            <Search size={16} />
+            <input
+              aria-label="Search meetings"
+              placeholder="Search meetings"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </label>
+          <select aria-label="Meeting status" value={status} onChange={(e) => setStatus(e.target.value)}>
+            <option value="">All statuses</option>
+            {['Pending', 'Scheduled', 'Declined', 'Cancelled', 'Expired', 'Past'].map((s) => (
+              <option key={s}>{s}</option>
+            ))}
+          </select>
+        </div>
+        {rows.map((r) => {
+          const person = contacts.get(key(r))
+          const review = r.status === 'Pending' && r.requesterId !== school.user.id
+          return (
+            <div key={r.id} className="meeting-row">
+              <div>
+                <b>{r.topic}</b>
+                <small>
+                  {person?.name} · {person?.studentName} · {person?.className}
+                </small>
+                {r.response && <p>{r.response}</p>}
+              </div>
+              <div>
+                <b>{format.format(new Date(r.startsAt))}</b>
+                <small>
+                  {lengthOf(r)} minutes · {r.location}
+                </small>
+              </div>
+              <span className={'meeting-status ' + r.status}>{r.status}</span>
+              <div>
+                {(r.status === 'Pending' || r.status === 'Scheduled') &&
+                  Date.parse(r.startsAt) > Date.now() && (
+                    <button className="text-btn" onClick={() => setDialog(r)}>
+                      {review ? 'Review' : 'Cancel'}
+                    </button>
+                  )}
+              </div>
+            </div>
+          )
+        })}
+        {!rows.length && (
+          <Empty
+            title={
+              !contacts.size
+                ? 'No meeting contacts'
+                : query || status
+                  ? 'No matching meetings'
+                  : 'No meetings yet'
+            }
+            hint={
+              contacts.size
+                ? 'Request a meeting with a contact from Messages.'
+                : teacher
+                  ? 'Parents need a login and a child in a class offering one of your subjects.'
+                  : 'A teacher with a login must teach a subject offered in your child’s class.'
+            }
+          />
+        )}
+      </section>
+      {dialog && (
+        <Appointment
+          school={school}
+          write={write}
+          row={dialog === 'new' ? undefined : dialog}
+          close={() => setDialog(undefined)}
+        />
+      )}
+    </>
+  )
+}

@@ -1,3 +1,4 @@
+import { useBranding } from './school-brand'
 import { useState, useRef, type FormEvent, type ReactNode } from 'react'
 import { ArrowRight, CircleAlert, CircleHelp, Eye, EyeOff, LockKeyhole, Mail, Trash2 } from 'lucide-react'
 import {
@@ -7,7 +8,6 @@ import {
   compare,
   firstLetter,
   roles,
-  schoolName,
   subjectTeachers,
   types,
   type Actions,
@@ -317,6 +317,7 @@ export function AccountDialog({ school, open, write }: Actions) {
   )
 }
 export function Login({ write }: { write: Write }) {
+  const { name: schoolName, tagline } = useBranding()
   const [visible, setVisible] = useState(false)
   return (
     <main className="login">
@@ -325,7 +326,7 @@ export function Login({ write }: { write: Write }) {
           <Brand />
           <div className="welcome-school">
             <h2>{schoolName}</h2>
-            <p>School management portal</p>
+            <p>{tagline || 'School management portal'}</p>
           </div>
           <img className="welcome-scene" src="/art/welcome.svg" alt="" />
         </div>

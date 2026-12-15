@@ -101,8 +101,8 @@ function CalendarForm({
           }}
         >
           <p>
-            Remove <strong>{entry.name}</strong> from the {session.name} calendar? This deletes the entire
-            date range.
+            Remove <strong>{entry.name}</strong> from the {session.name} calendar? This deletes the
+            entire date range.
           </p>
         </SubmitForm>
       </Modal>
@@ -126,7 +126,11 @@ function CalendarForm({
         <div className="cal-pair">
           <label>
             Type
-            <select name="type" value={type} onChange={(e) => setType(e.target.value as SchoolEvent['type'])}>
+            <select
+              name="type"
+              value={type}
+              onChange={(e) => setType(e.target.value as SchoolEvent['type'])}
+            >
               <option value="event">Event</option>
               <option value="holiday">Holiday</option>
             </select>
@@ -199,6 +203,8 @@ function CalendarForm({
 }
 
 export function CalendarPage({ school, session, write }: ManagementProps) {
+  const editable = school.user.role === 'admin'
+  const AgendaItem = editable ? 'button' : 'article'
   const now = new Date(serverTime())
   const today = [now.getFullYear(), digits(now.getMonth() + 1), digits(now.getDate())].join('-')
   const inSession = (day: string) => day >= session.startDate && day <= session.endDate
@@ -208,7 +214,9 @@ export function CalendarPage({ school, session, write }: ManagementProps) {
   const month = day.slice(0, 7)
   const monthName = label(month + '-01', { month: 'long', year: 'numeric' })
   const events = (school.events || []).filter((entry) => entry.sessionId === session.id)
-  const inMonth = events.filter((e) => e.startDate.slice(0, 7) <= month && e.endDate.slice(0, 7) >= month)
+  const inMonth = events.filter(
+    (e) => e.startDate.slice(0, 7) <= month && e.endDate.slice(0, 7) >= month,
+  )
   const onDay = (date: string) => inMonth.filter((e) => e.startDate <= date && e.endDate >= date)
   const entries = view === 'session' ? events : view === 'month' ? inMonth : onDay(day)
   function chooseDay(date: string) {
@@ -251,16 +259,18 @@ export function CalendarPage({ school, session, write }: ManagementProps) {
             Today
           </button>
         </div>
-        <div className="cal-add">
-          <button className="secondary" onClick={() => setDraft({ type: 'holiday', date: day })}>
-            <Sun />
-            Add holiday
-          </button>
-          <button className="primary" onClick={() => setDraft({ type: 'event', date: day })}>
-            <Plus />
-            Add event
-          </button>
-        </div>
+        {editable && (
+          <div className="cal-add">
+            <button className="secondary" onClick={() => setDraft({ type: 'holiday', date: day })}>
+              <Sun />
+              Add holiday
+            </button>
+            <button className="primary" onClick={() => setDraft({ type: 'event', date: day })}>
+              <Plus />
+              Add event
+            </button>
+          </div>
+        )}
       </div>
       <div className="cal-content">
         <div>
@@ -333,11 +343,15 @@ export function CalendarPage({ school, session, write }: ManagementProps) {
           )}
           <div className="cal-list">
             {entries.map((entry) => (
-              <button
+              <AgendaItem
                 key={entry.id}
                 className="cal-item"
-                aria-label={'Edit ' + entry.type + ' ' + entry.name}
-                onClick={() => setDraft({ type: entry.type, date: entry.startDate, entry })}
+                aria-label={editable ? 'Edit ' + entry.type + ' ' + entry.name : entry.name}
+                onClick={
+                  editable
+                    ? () => setDraft({ type: entry.type, date: entry.startDate, entry })
+                    : undefined
+                }
               >
                 <span className={'cal-tag cal-' + entry.type}>
                   {entry.type === 'event' ? 'Event' : 'Holiday'}
@@ -360,8 +374,8 @@ export function CalendarPage({ school, session, write }: ManagementProps) {
                   </small>
                 )}
                 {entry.details && <span className="cal-excerpt">{entry.details}</span>}
-                <Pencil size={15} aria-hidden="true" />
-              </button>
+                {editable && <Pencil size={15} aria-hidden="true" />}
+              </AgendaItem>
             ))}
           </div>
           {view === 'day' && (
@@ -371,7 +385,7 @@ export function CalendarPage({ school, session, write }: ManagementProps) {
           )}
         </section>
       </div>
-      {draft && (
+      {editable && draft && (
         <CalendarForm
           session={session}
           write={write}

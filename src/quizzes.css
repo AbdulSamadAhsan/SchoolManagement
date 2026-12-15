@@ -1,0 +1,142 @@
+.qz .page-head,
+.qz-actions,
+.qz-labels,
+.qz-grade,
+.qz-tools,
+.qz-choice,
+.qz-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.qz .page-head,
+.qz-tools,
+.qz-actions,
+.qz-labels {
+  flex-wrap: wrap;
+}
+.qz-tools,
+.qz-row {
+  padding: clamp(16px, 2vw, 24px);
+  justify-content: space-between;
+}
+.qz-tools .filter-search {
+  display: flex;
+  width: min(100%, 380px);
+}
+.qz-row {
+  border-top: 1px solid var(--line);
+  gap: 15px;
+  align-items: start;
+}
+.qz-content {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.qz-row h2 {
+  margin: 8px 0 4px;
+}
+.qz-labels,
+.qz-content p,
+.qz-intro p {
+  color: var(--sub);
+  font-size: 13px;
+}
+.qz-labels span {
+  padding: 4px 9px;
+  font-weight: 650;
+  font-size: 12px;
+  border-radius: 7px;
+}
+.qz-content p,
+.qz-grade,
+.qz-row .qz-actions {
+  margin-top: 14px;
+}
+.qz-row .qz-actions button {
+  min-height: 36px;
+  font-size: 13px;
+  padding-inline: 12px;
+}
+.qz-grade,
+.qz-correct,
+.qz-question .qz-actions {
+  color: var(--green);
+  font-weight: 650;
+}
+.qz-attempt {
+  width: 100%;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--line);
+  justify-content: space-between;
+  text-align: left;
+}
+.qz-attempt b {
+  flex: none;
+  color: var(--green);
+}
+.qz-attempt span,
+.qz-result,
+.qz-intro,
+.qz-question {
+  overflow-wrap: anywhere;
+}
+.qz-result,
+.qz-question {
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.qz-question legend {
+  padding: 0 3px;
+  max-width: 100%;
+}
+.qz-question .qz-actions {
+  font-size: 13px;
+  justify-content: space-between;
+  padding: 4px 0;
+}
+.qz-question .qz-choice {
+  gap: 5px;
+}
+.qz-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.qz-pair select {
+  text-overflow: ellipsis;
+}
+.qz-question label.qz-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 500;
+  border-radius: 10px;
+  background: var(--faint);
+  padding: 12px;
+  cursor: pointer;
+}
+.qz-question label.qz-option:has(input:checked) {
+  color: var(--green);
+  background: #e4f7ef;
+}
+.qz-question .qz-option input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--green);
+}
+@media (max-width: 540px) {
+  .qz-row .entry-icon {
+    display: none;
+  }
+  .qz-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

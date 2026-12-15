@@ -69,20 +69,20 @@ export function handler({
     let folder
     try {
       if (
-        !/^\/api\/(state|login|logout|account|(?:students|teachers|parents|classes|subjects|vehicles|routes|riders|academics|attendance|fees|payments|periods|exams|adjustments|transactions|staffattendance|payroll|grading|events|books|loans|inventory|stock|register|marks|coursework|files|messages|leave|myfees|submissions)(?:\/[A-Z]+-\d+)?)$/.test(
+        !/^\/api\/(family\/STU-\d+(?:\/ACY-\d+)?|childfiles\/STU-\d+\/(?:ANS|CWK)-\d+|state|login|logout|account|(?:students|teachers|parents|classes|subjects|vehicles|routes|riders|academics|attendance|fees|payments|periods|exams|adjustments|transactions|staffattendance|payroll|grading|events|books|loans|inventory|stock|register|marks|coursework|files|messages|leave|myfees|submissions|feedback|childleave|updates|quizzes|attempts|chat|meetings|admissions|promotions|notices|certificates|rooms|stays|vacancies|applicants|visitors|online|branding|reminders|workbooks)(?:\/[A-Z]+-\d+)?)$/.test(
           path,
         )
       ) {
         throw new RequestError('Unknown endpoint.', 404)
       }
+      const viewLogin = req.method === 'GET' && path === '/api/state'
       if (!/(?:^|;\s*)classwell_auth=[a-f0-9]{64}(?:;|$)/.test(req.headers.cookie || '')) {
-        if (req.method === 'GET' && path === '/api/state')
-          return sendJson(res, 200, readState(null, demo, null))
-        if (path !== '/api/login' && path !== '/api/logout')
+        if (!viewLogin && path !== '/api/login' && path !== '/api/logout')
           throw new RequestError('Please sign in to continue.', 401)
       }
       const key = demo ? 'school/seeded.sqlite.gz' : 'school/live.sqlite.gz'
       const file = await load(key, { access: 'private', useCache: false })
+      if (!file && viewLogin) return sendJson(res, 200, readState(null, demo, null))
       folder = await mkdtemp(join(tmpdir(), 'classwell-'))
       const dbPath = join(folder, 'data.sqlite')
       if (file) {
@@ -119,7 +119,7 @@ export function handler({
       } finally {
         db.close()
       }
-      if (changed || migrated || (!file && !rejection)) {
+      if (changed || (migrated && (!viewLogin || state?.user)) || (!file && !rejection)) {
         await files.commit(async () =>
           save(key, gzipSync(await readFile(dbPath)), {
             access: 'private',

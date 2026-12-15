@@ -1,6 +1,7 @@
+import { useBranding } from './school-brand'
 import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowLeft, Printer } from 'lucide-react'
-import { schoolName, type AcademicSession, type Write } from './model'
+import { type AcademicSession, type Write } from './model'
 import {
   amountPattern,
   adjustmentLabels,
@@ -152,6 +153,7 @@ export function FeeReceipt({
   session: AcademicSession
   back: () => void
 }) {
+  const { name: schoolName, logo } = useBranding()
   useEffect(() => {
     const title = document.title
     document.title = 'Fee receipt ' + payment.id + ' · ' + schoolName
@@ -174,7 +176,7 @@ export function FeeReceipt({
       <article className="panel receipt-sheet">
         <header className="fee-between">
           <div className="receipt-school">
-            <img src="/classwell.svg" width="41" alt="" />
+            <img style={{ objectFit: 'contain' }} src={logo || '/classwell.svg'} width="41" alt="" />
             <strong>{schoolName}</strong>
           </div>
           <span>{payment.id}</span>

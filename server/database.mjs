@@ -1,3 +1,6 @@
+import * as contact from './contact.mjs'
+import * as quizzes from './quizzes.mjs'
+import * as planner from './planner.mjs'
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
@@ -17,6 +20,11 @@ import * as coursework from './coursework.mjs'
 import * as leave from './leave.mjs'
 import * as messages from './messages.mjs'
 
+import * as enrollment from './enrollment.mjs'
+import * as publications from './publications.mjs'
+import * as campus from './campus.mjs'
+import * as online from './online.mjs'
+import * as settings from './settings.mjs'
 const schema = `
   CREATE TABLE IF NOT EXISTS school (
     mode TEXT PRIMARY KEY
@@ -148,6 +156,21 @@ const prefixes = {
   submission: 'ANS',
   leave: 'LEV',
   message: 'MSG',
+  admission: 'APP',
+  promotion: 'PRM',
+  room: 'ROM',
+  stay: 'STY',
+  vacancy: 'VAC',
+  applicant: 'APL',
+  visitor: 'VIS',
+  notice: 'NTC',
+  certificate: 'CRT',
+  online: 'OPN',
+  quiz: 'QIZ',
+  attempt: 'QAT',
+  update: 'UPD',
+  chat: 'CHT',
+  meeting: 'MTG',
 }
 
 export function nextId(db, kind) {
@@ -214,6 +237,14 @@ export function openDatabase({ dbPath, demo, admin, onMigrate, bootstrap }) {
         coursework,
         leave,
         messages,
+        contact,
+        quizzes,
+        planner,
+        settings,
+        online,
+        campus,
+        publications,
+        enrollment,
       ])
         db.exec(module.schema)
       academics.initialize(db)

@@ -10,9 +10,10 @@ const sources = {
   student: { table: 'student_leave_requests', owner: 'studentId', index: 'leave_by_student' },
 }
 const applicants = Object.values(sources)
-export const schema = applicants
-  .map(
-    ({ table, owner, index }) => `
+export const schema =
+  applicants
+    .map(
+      ({ table, owner, index }) => `
   CREATE TABLE IF NOT EXISTS ${table} (
     id TEXT PRIMARY KEY,
     ${owner} TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
@@ -28,8 +29,20 @@ export const schema = applicants
   );
   CREATE INDEX IF NOT EXISTS ${index} ON ${table}(${owner}, status, startDate, endDate);
 `,
-  )
-  .join('\n')
+    )
+    .join('\n') +
+  `
+  CREATE TABLE IF NOT EXISTS parent_leave (
+    requestId TEXT PRIMARY KEY REFERENCES student_leave_requests(id) ON DELETE CASCADE,
+    parentId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE
+  );
+`
+
+function markParentRequests(db, rows) {
+  const check = db.prepare('SELECT 1 FROM parent_leave WHERE requestId=?')
+  for (const record of rows) if (record.studentId && check.get(record.id)) record.viaParent = true
+  return rows
+}
 
 export function readLeave(db, user) {
   if (user?.role === 'admin') {
@@ -39,14 +52,14 @@ export function readLeave(db, user) {
         Number(b.status === 'pending') - Number(a.status === 'pending') ||
         Number(b.id.slice(4)) - Number(a.id.slice(4)),
     )
-    return { leaveRequests: all }
+    return { leaveRequests: markParentRequests(db, all) }
   }
   if (!Object.hasOwn(sources, user?.role)) return {}
   const { table, owner } = sources[user.role]
   const requests = db.prepare(
     `SELECT * FROM ${table} WHERE ${owner}=? ORDER BY status='pending' DESC,rowid DESC`,
   )
-  return { leaveRequests: requests.all(user.id) }
+  return { leaveRequests: markParentRequests(db, requests.all(user.id)) }
 }
 
 function note(input, label, required) {
@@ -78,12 +91,14 @@ function apply(db, user, input) {
     )
     .get(user.id, end, start)
   if (overlap) throw new RequestError('These dates overlap a pending or approved leave request.', 409)
+  const id = nextId(db, 'leave')
   db.prepare(
     `
     INSERT INTO ${table}(id,${owner},type,startDate,endDate,reason,submittedAt)
     VALUES (?,?,?,?,?,?,?)
   `,
-  ).run(nextId(db, 'leave'), user.id, input.type, start, end, reason, new Date().toISOString())
+  ).run(id, user.id, input.type, start, end, reason, new Date().toISOString())
+  return id
 }
 
 function resolve(db, user, id, input) {
@@ -119,6 +134,51 @@ export function editLeave(db, user, method, collection, id, input) {
     if (user.role === 'admin') throw new RequestError('Only teachers and students can apply for leave.', 403)
     return transaction(db, () => apply(db, user, input))
   }
-  if (method === 'PATCH' && id) return transaction(db, () => resolve(db, user, id, input))
+  if (method === 'PATCH' && id)
+    return transaction(db, () => {
+      if (
+        user.role === 'student' &&
+        db
+          .prepare(
+            'SELECT 1 FROM parent_leave p JOIN student_leave_requests l ON p.requestId=l.id WHERE p.requestId=? AND l.studentId=?',
+          )
+          .get(id, user.id)
+      )
+        throw new RequestError('Only the parent who applied can withdraw this request.', 403)
+      return resolve(db, user, id, input)
+    })
   throw new RequestError('Method not allowed.', 405)
+}
+
+// Link each parent application to its student request. A parent never sees
+// applications placed independently by a student or another guardian.
+export function readChildLeave(db, user) {
+  if (user.role !== 'parent') throw new RequestError('Parent access required.', 403)
+  return db
+    .prepare(
+      `SELECT l.* FROM student_leave_requests l
+    JOIN parent_leave p ON l.id=p.requestId
+    JOIN parent_students ps ON ps.studentId=l.studentId AND ps.parentId=p.parentId
+    WHERE p.parentId=? ORDER BY l.status='pending' DESC,l.rowid DESC`,
+    )
+    .all(user.id)
+}
+export function editChildLeave(db, user, method, id, input) {
+  if (user.role !== 'parent') throw new RequestError('Parent access required.', 403)
+  return transaction(db, () => {
+    if (method === 'POST' && !id) {
+      const { studentId, ...values } = input
+      if (
+        typeof studentId !== 'string' ||
+        !db.prepare('SELECT 1 FROM parent_students WHERE parentId=? AND studentId=?').get(user.id, studentId)
+      )
+        throw new RequestError('Select a linked child.', 403)
+      const requestId = apply(db, { role: 'student', id: studentId }, values)
+      db.prepare('INSERT INTO parent_leave VALUES (?,?)').run(requestId, user.id)
+    } else if (method === 'PATCH' && id) {
+      const row = readChildLeave(db, user).find((r) => r.id === id)
+      if (!row) throw new RequestError('Leave request not found.', 404)
+      resolve(db, { role: 'student', id: row.studentId }, id, input)
+    } else throw new RequestError('Method not allowed.', 405)
+  })
 }

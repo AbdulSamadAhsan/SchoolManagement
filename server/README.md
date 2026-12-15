@@ -6,7 +6,7 @@ Use Node.js 24. Run `npm ci`, `npm run build` and `npm start` from the project r
 
 Sign in through the school’s login page. The server verifies salted scrypt password hashes. A random session token is stored in an HTTP-only SameSite cookie with a 12-hour lifetime and the Secure flag on HTTPS. Only the token hash is stored in SQLite. Five failed checks during a five-minute window temporarily block further attempts. The failed-attempt count is stored for each account across restarts. Changing an email or password requires the current password and revokes other sessions. Administrative resets revoke every session belonging to the edited account.
 
-A signed-out state request returns no school records. Every signed-in role can edit its own profile. The administrator manages the directory, links and academic settings. Teacher and student data lives in separate role-specific fields. The API checks the user's current relationships on every request, including downloads.
+A signed-out state request returns the public login branding and empty directories. Every signed-in role can edit its own profile. The administrator manages the directory, links and academic settings. Teacher and student data lives in separate role-specific fields. The API checks the user's current relationships on every request, including downloads.
 
 ## Teacher, student and parent workflows
 
@@ -20,10 +20,24 @@ A signed-out state request returns no school records. Every signed-in role can e
 | `/api/myfees/<sessionId>` | Students get their own selected year's fees, adjustments and payments in `learning`. No payment writes are allowed. |
 | `/api/messages` | Linked teachers and parents can send messages for a particular child. Get a thread by message ID, or patch it with a read acknowledgment. |
 | `/api/leave` | Teachers and students apply and can cancel their own pending requests. Administrators can approve or decline by ID. |
+| `/api/family/<studentId>[/<sessionId>]` | Parents can request a current linked child’s learning data. The server checks the relationship again on each request. |
+| `/api/childfiles/<studentId>/<id>` | Linked parents can fetch the child’s visible study files and submission attachments. |
+| `/api/childleave` | Parents can submit for a linked child and withdraw only their own pending requests. |
+| `/api/feedback/<submissionId>` | The publishing teacher can set a score and comment or reopen a graded submission using its current revision. |
+| `/api/updates` | Teachers manage class lessons, announcements and student-specific remarks. Only published records are shared with the applicable students and families. |
+| `/api/quizzes` and `/api/attempts` | Teachers publish quizzes and release results. Students submit one attempt per quiz. Answers are graded on the server. |
+| `/api/chat` and `/api/meetings` | Teacher–student messages and parent–teacher meeting proposals use live class and subject relationships. |
+| `/api/online` | The administrator configures payments, reconciles checkouts and approves or declines transfers. Students and linked parents can initiate payment and check their own card requests. |
 
 The `teaching` object is scoped to subjects, linked classes, current students and the active session. The `learning` object includes only the signed-in student's history and timetable, and the student's assigned transport details. Students switching classes retain their earlier marks, attendance and fees. Conversations are hidden when family or teaching links no longer apply.
 
 Attachments use a 3 MiB limit before base64 encoding. Local installations keep bytes in private SQLite tables. Vercel stores bytes in separate private Blob objects. The snapshot contains metadata and server-only object keys. New objects are written before committing the snapshot, and replaced files are retired after the conditional write succeeds. Back up the private objects along with the snapshot. The server validates file types and sizes. It has no antivirus scanner.
+
+## School administration
+
+The administrator manages applications and class advances at `/api/admissions` and `/api/promotions`. Campus operations use `/api/rooms`, `/api/stays`, `/api/vacancies`, `/api/applicants` and `/api/visitors`. Notices and certificates are written through `/api/notices` and `/api/certificates`. The frontend parses Excel files locally. Only the validated batch of directory rows goes to `/api/workbooks`, with a 1 MiB JSON limit.
+
+The administrator updates branding and reminders through `/api/branding` and `/api/reminders` with revision checks. The server validates and strips metadata from the resized PNG logo. Alerts and payment balances are projected per account. See the [payment configuration guide](../README.md#online-payments-and-automatic-reminders) before enabling transfers or Stripe.
 
 ## Academic records and fees
 

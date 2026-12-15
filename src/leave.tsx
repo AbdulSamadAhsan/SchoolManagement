@@ -15,6 +15,7 @@ type LeaveRequest = ({ teacherId: string } | { studentId: string }) & {
   startDate: string
   endDate: string
   reason: string
+  viaParent?: boolean
   submittedAt: string
   status: keyof typeof statuses
   response: string
@@ -23,6 +24,7 @@ type LeaveRequest = ({ teacherId: string } | { studentId: string }) & {
 
 export interface LeaveState {
   leaveRequests?: LeaveRequest[]
+  childLeave?: LeaveRequest[]
 }
 
 function applicantId(request: LeaveRequest) {
@@ -57,7 +59,15 @@ function Status({ status }: { status: LeaveRequest['status'] }) {
   return <span className={'leave-status ' + status}>{statuses[status]}</span>
 }
 
-function Application({ write, close }: { write: Write; close: () => void }) {
+function Application({
+  write,
+  close,
+  children,
+}: {
+  write: Write
+  close: () => void
+  children?: Actions['school']['students']
+}) {
   const [start, setStart] = useState(today)
   const [end, setEnd] = useState(start)
   return (
@@ -67,14 +77,32 @@ function Application({ write, close }: { write: Write; close: () => void }) {
         submit="Submit request"
         onSave={async (data) => {
           await write(
-            'leave',
-            { type: data.get('type'), reason: data.get('reason'), startDate: start, endDate: end },
+            children ? 'childleave' : 'leave',
+            {
+              ...(children ? { studentId: data.get('studentId') } : {}),
+              type: data.get('type'),
+              reason: data.get('reason'),
+              startDate: start,
+              endDate: end,
+            },
             'POST',
             'Leave request submitted',
           )
           close()
         }}
       >
+        {children && (
+          <label>
+            Child
+            <select name="studentId" required>
+              {children.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} · {s.id}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label>
           Leave type
           <select name="type" data-focus required>
@@ -160,6 +188,7 @@ function RequestDetails({
       <small>
         {request.id} · Submitted {timestamp(request.submittedAt)}
       </small>
+      {request.viaParent && <small>Submitted by a parent</small>}
       <h3>Reason</h3>
       <p>{request.reason}</p>
       {request.resolvedAt && (
@@ -174,7 +203,7 @@ function RequestDetails({
   )
   return (
     <Modal title={pending && admin ? 'Review leave request' : 'Leave request'} close={close}>
-      {pending ? (
+      {pending && (admin || !request.viaParent) ? (
         <SubmitForm
           submit={admin ? 'Save decision' : 'Cancel request'}
           danger={!admin || decision === 'declined'}
@@ -243,8 +272,9 @@ export function Leave({ school, write }: Actions) {
   const [selected, select] = useState('')
   const [applying, setApplying] = useState(false)
   const admin = school.user.role === 'admin'
-  if (!admin && school.user.role !== 'teacher' && school.user.role !== 'student') return null
-  const requests = school.leaveRequests || []
+  const parent = school.user.role === 'parent'
+  if (!admin && !parent && school.user.role !== 'teacher' && school.user.role !== 'student') return null
+  const requests = (parent ? school.childLeave : school.leaveRequests) || []
   const applicants = new Map(
     [...school.teachers, ...school.students].map((person) => [person.id, person.name]),
   )
@@ -264,6 +294,18 @@ export function Leave({ school, write }: Actions) {
   }
   return (
     <>
+      {parent && (
+        <div className="page-head">
+          <div>
+            <h1>Child leave</h1>
+            <p className="date">
+              {school.students.length
+                ? 'Apply for a linked child and track your own requests.'
+                : 'No children linked. Contact the school office.'}
+            </p>
+          </div>
+        </div>
+      )}
       <section className="panel leave-panel">
         <header className="leave-tools">
           <div>
@@ -304,7 +346,11 @@ export function Leave({ school, write }: Actions) {
             ))}
           </select>
           {!admin && (
-            <button className="primary" onClick={() => setApplying(true)}>
+            <button
+              className="primary"
+              disabled={parent && !school.students.length}
+              onClick={() => setApplying(true)}
+            >
               <CalendarPlus />
               Apply for leave
             </button>
@@ -318,7 +364,7 @@ export function Leave({ school, write }: Actions) {
                   <CalendarDays size={19} />
                 </span>
                 <div>
-                  <b>{admin ? applicant(r) : leaveTypes[r.type] + ' leave'}</b>
+                  <b>{admin || parent ? applicant(r) : leaveTypes[r.type] + ' leave'}</b>
                   <small>
                     {r.id} ·{' '}
                     {admin
@@ -359,6 +405,7 @@ export function Leave({ school, write }: Actions) {
       </section>
       {applying && (
         <Application
+          children={parent ? school.students : undefined}
           close={() => setApplying(false)}
           write={async (...args) => {
             await write(...args)
@@ -372,7 +419,7 @@ export function Leave({ school, write }: Actions) {
           applicant={applicant(request)}
           admin={admin}
           close={() => select('')}
-          write={write}
+          write={parent ? (url, ...rest) => write(url.replace('leave/', 'childleave/'), ...rest) : write}
         />
       )}
     </>

@@ -1,7 +1,9 @@
+import { useBranding } from './school-brand'
 import { useState } from 'react'
 import { FileText, Plus, Printer, Settings2, Trash2 } from 'lucide-react'
-import { compare, schoolName, type Classroom, type ManagementProps, type School, type Student } from './model'
+import { compare, type Classroom, type ManagementProps, type School, type Student } from './model'
 import { SubmitForm } from './forms'
+import { learningStudent } from './learning'
 import { Modal } from './ui'
 import type { Exam } from './exams'
 import './reports.css'
@@ -138,6 +140,7 @@ function ReportCard({
   group: Classroom
   exams: Exam[]
 }) {
+  const { name: schoolName, logo } = useBranding()
   const current = student.classId === group.id
   const scores = exams
     .map((exam) => ({ exam, marks: exam.results.find((r) => r.studentId === student.id)?.marks }))
@@ -153,7 +156,7 @@ function ReportCard({
   return (
     <article className="panel report-card" aria-label={'Report card for ' + student.name}>
       <div className="report-school">
-        <img src="/classwell.svg" width="37" height="37" alt="" />
+        <img style={{ objectFit: 'contain' }} src={logo || '/classwell.svg'} width="37" height="37" alt="" />
         <div>
           <b>{schoolName}</b>
           <small>Report card · {session.name}</small>
@@ -240,10 +243,10 @@ function ReportCard({
 }
 
 export function StudentResults({ school, session }: ManagementProps) {
-  const { learning, user } = school
-  const student = school.students.find((s) => s.id === user.id)
+  const { learning } = school
+  const student = learningStudent(school)
   const [classId, setClassId] = useState(student?.classId)
-  if (user.role !== 'student' || !student || !learning) return null
+  if (!student || !learning) return null
 
   // Previous classes can have recorded grades even after a student transfers.
   // Only the current class includes exams without a mark for this student.
@@ -262,7 +265,11 @@ export function StudentResults({ school, session }: ManagementProps) {
           <FileText size={25} />
         </span>
         <b>No exams to show for {session.name}</b>
-        <span>Your results and report card will appear here when your school adds exams.</span>
+        <span>
+          {school.user.role === 'parent'
+            ? 'Results and a report card will appear here when the school adds exams.'
+            : 'Your results and report card will appear here when your school adds exams.'}
+        </span>
       </div>
     )
   }

@@ -1,0 +1,539 @@
+import { useEffect, useRef, useState } from 'react'
+import { CreditCard, Landmark, Search, Settings2 } from 'lucide-react'
+import { displayAmount, displayDate, parseAmount } from './billing'
+import { SubmitForm } from './forms'
+import type { Actions, Write } from './model'
+import { Empty, Modal } from './ui'
+import './online.css'
+
+interface Charge {
+  feeId: string
+  studentId: string
+  name: string
+  sessionId: string
+  sessionName: string
+}
+interface Balance extends Charge {
+  dueDate: string
+  balanceMinor: number
+  pending: boolean
+}
+interface PaymentRequest extends Charge {
+  id: string
+  method: 'card' | 'transfer'
+  currency: string
+  amountMinor: number
+  reference: string
+  status: 'Pending' | 'Approved' | 'Declined' | 'Expired' | 'Voided'
+  paymentId: string | null
+  checkoutUrl: string | null
+  returnToken: string | null
+  payer: string | null
+  createdAt: string
+  resolvedAt: string | null
+  note: string
+}
+interface Payments {
+  currency: string
+  revision: number
+  instructions: string
+  transfer: boolean
+  card: boolean
+  cardAvailable?: boolean
+  balances: Balance[]
+  requests: PaymentRequest[]
+}
+export interface OnlineState {
+  online?: Payments
+}
+
+interface DialogProps {
+  write: Write
+  close: () => void
+  payments: Payments
+  demo: boolean
+}
+const currencies = [
+  'PKR',
+  'USD',
+  'EUR',
+  'GBP',
+  'INR',
+  'AED',
+  'AUD',
+  'CAD',
+  'SAR',
+  'BDT',
+  'ZAR',
+  'NGN',
+  'KES',
+  'PHP',
+  'SGD',
+  'MYR',
+  'NZD',
+]
+
+function Settings({ write, close, payments, demo }: DialogProps) {
+  const [transfer, setTransfer] = useState(payments.transfer)
+  const locked = payments.requests.some((r) => ['Pending', 'Approved', 'Voided'].includes(r.status))
+  return (
+    <Modal title="Payment settings" close={close}>
+      <SubmitForm
+        close={close}
+        submit="Save settings"
+        onSave={async (data) => {
+          await write(
+            'online',
+            {
+              action: 'configure',
+              revision: payments.revision,
+              currency: locked ? payments.currency : data.get('currency'),
+              transfer,
+              instructions: data.get('instructions'),
+              card: data.has('card'),
+            },
+            'POST',
+            'Payment settings saved',
+          )
+          close()
+        }}
+      >
+        <label>
+          School fee currency
+          <select name="currency" required data-focus disabled={locked} defaultValue={payments.currency}>
+            <option value="">Choose a currency</option>
+            {currencies.map((c) => (
+              <option key={c}>{c}</option>
+            ))}
+          </select>
+          <small>Use the currency of your existing fees. It locks once payments begin.</small>
+        </label>
+        <label className="online-switch">
+          <input type="checkbox" checked={transfer} onChange={(e) => setTransfer(e.target.checked)} />
+          Bank or mobile transfer
+        </label>
+        <label>
+          Transfer instructions
+          <input
+            name="instructions"
+            maxLength={500}
+            defaultValue={payments.instructions}
+            required={transfer}
+            placeholder="Bank or wallet name, account and payment details"
+          />
+          <small>Share only receiving details. You must verify each transfer before issuing a receipt.</small>
+        </label>
+        <div>
+          <label className="online-switch">
+            <input
+              type="checkbox"
+              name="card"
+              defaultChecked={payments.card}
+              disabled={!payments.cardAvailable}
+            />
+            Stripe Checkout
+          </label>
+          <small>
+            {payments.cardAvailable
+              ? demo
+                ? 'Test cards only. No money moves.'
+                : 'Families can pay the full outstanding balance by card.'
+              : 'Set a ' +
+                (demo ? 'test' : 'live') +
+                ' STRIPE_SECRET_KEY and a secure school URL on the server to enable card payments.'}
+          </small>
+        </div>
+        <small>
+          Voiding a receipt only corrects the ledger. Issue refunds separately through the bank, wallet or
+          Stripe.
+        </small>
+      </SubmitForm>
+    </Modal>
+  )
+}
+
+function Pay({
+  payments,
+  demo,
+  write,
+  close,
+  fee,
+  redirect,
+}: DialogProps & { fee: Balance; redirect: () => void }) {
+  const [card, setCard] = useState(payments.card)
+  return (
+    <Modal title="Pay fee" close={close}>
+      <SubmitForm
+        close={close}
+        submit={card ? 'Continue to Stripe' : 'Submit transfer'}
+        onSave={async (data) => {
+          await write(
+            'online',
+            {
+              action: 'submit',
+              method: card ? 'card' : 'transfer',
+              revision: payments.revision,
+              feeId: fee.feeId,
+              amountMinor: card ? fee.balanceMinor : parseAmount(data.get('amount')),
+              reference: data.get('reference'),
+            },
+            'POST',
+            card ? undefined : 'Transfer submitted for review',
+          )
+          if (card) redirect()
+          close()
+        }}
+      >
+        <div className="online-summary">
+          <strong>
+            {fee.name} · {payments.currency} {displayAmount(fee.balanceMinor)}
+          </strong>
+          <small>
+            {fee.sessionName} · {fee.feeId} · Due {displayDate(fee.dueDate)}
+          </small>
+        </div>
+        {payments.card && payments.transfer && (
+          <label>
+            Payment method
+            <select value={card ? 'card' : 'transfer'} onChange={(e) => setCard(e.target.value === 'card')}>
+              <option value="card">Card via Stripe</option>
+              <option value="transfer">Bank or mobile transfer</option>
+            </select>
+          </label>
+        )}
+        {card ? (
+          <p>
+            {demo ? 'Use a Stripe test card. No money moves. ' : ''}Stripe handles your card details. Return
+            here after payment to confirm the receipt.
+          </p>
+        ) : (
+          <>
+            <div className="online-summary">
+              <b>Transfer to the school</b>
+              <p>{payments.instructions}</p>
+            </div>
+            <label>
+              Amount sent ({payments.currency})
+              <input
+                name="amount"
+                inputMode="decimal"
+                required
+                defaultValue={(fee.balanceMinor / 100).toFixed(2)}
+              />
+            </label>
+            <label>
+              Transaction reference
+              <input
+                name="reference"
+                maxLength={70}
+                required
+                placeholder="Enter your bank or wallet transaction ID"
+              />
+            </label>
+            <small>
+              Submit after sending the transfer. The school will verify it before updating the balance. Never
+              enter a PIN, password or card number.
+            </small>
+          </>
+        )}
+      </SubmitForm>
+    </Modal>
+  )
+}
+
+function Review({ payments, write, close, row }: DialogProps & { row: PaymentRequest }) {
+  const [action, setAction] = useState('')
+  const card = row.method === 'card'
+  const balance = payments.balances.find((b) => b.feeId === row.feeId)?.balanceMinor || 0
+  return (
+    <Modal title={card ? 'Check card payment' : 'Review transfer'} close={close}>
+      <SubmitForm
+        close={close}
+        disabled={!action}
+        danger={action === 'decline' || action === 'expire'}
+        submit={card ? 'Check with Stripe' : 'Save decision'}
+        onSave={async (data) => {
+          await write(
+            'online/' + row.id,
+            { action, note: data.get('note') },
+            'PATCH',
+            'Payment status updated',
+          )
+          close()
+        }}
+      >
+        <div className="online-summary">
+          <strong>
+            {row.name} · {row.currency} {displayAmount(row.amountMinor)}
+          </strong>
+          <p>
+            {row.sessionName} · {row.feeId} · {row.studentId}
+          </p>
+          {!!row.payer && <p>Submitted by {row.payer}</p>}
+          {!!row.reference && (
+            <p>
+              Reference · <b>{row.reference}</b>
+            </p>
+          )}
+          <small>
+            Outstanding balance · {row.currency} {displayAmount(balance)}
+          </small>
+        </div>
+        {card ? (
+          <>
+            <p>
+              Stripe will confirm any completed payment before a receipt is issued. Closing an unpaid checkout
+              releases the fee for another payment.
+            </p>
+            <label>
+              Action
+              <select required data-focus value={action} onChange={(e) => setAction(e.target.value)}>
+                <option value="">Choose an action</option>
+                <option value="verify">Verify payment</option>
+                <option value="expire">Close unpaid checkout</option>
+              </select>
+            </label>
+          </>
+        ) : (
+          <>
+            <p>
+              {balance < row.amountMinor
+                ? 'The transfer exceeds the remaining balance. Resolve the difference with the payer before approving.'
+                : 'Match the amount and reference against the school account. Approving issues a receipt and updates the fee.'}
+            </p>
+            <label>
+              Decision
+              <select required data-focus value={action} onChange={(e) => setAction(e.target.value)}>
+                <option value="">Choose a decision</option>
+                <option value="approve" disabled={balance < row.amountMinor}>
+                  Approve verified transfer
+                </option>
+                <option value="decline">Decline</option>
+              </select>
+            </label>
+            <label>
+              Response to payer
+              <input
+                name="note"
+                required={action === 'decline'}
+                maxLength={300}
+                placeholder={action === 'decline' ? 'Explain why it was declined' : 'Optional note'}
+              />
+            </label>
+          </>
+        )}
+      </SubmitForm>
+    </Modal>
+  )
+}
+
+export function Online({ school, write }: Actions) {
+  const [settings, setSettings] = useState(false)
+  const [fee, setFee] = useState<Balance>()
+  const [review, setReview] = useState<PaymentRequest>()
+  const [redirect, setRedirect] = useState('')
+  const [status, setStatus] = useState('')
+  const [query, setQuery] = useState('')
+  const [session, setSession] = useState('')
+  const [error, setError] = useState('')
+  const checked = useRef(false)
+  const payments = school.online
+  const admin = school.user.role === 'admin'
+  useEffect(() => {
+    if (!payments || admin) return
+    if (redirect) {
+      const row = payments.requests.find((r) => r.feeId === redirect && r.checkoutUrl)
+      if (row?.checkoutUrl) window.location.assign(row.checkoutUrl)
+      return
+    }
+    const url = new URL(window.location.href)
+    const token = url.searchParams.get('payment')
+    if (!token || checked.current) return
+    checked.current = true
+    url.searchParams.delete('payment')
+    window.history.replaceState(null, '', url)
+    const row = payments.requests.find((r) => r.returnToken === token && r.status === 'Pending')
+    if (row)
+      void write('online/' + row.id, { action: 'verify' }, 'PATCH', 'Card payment checked').catch((err) =>
+        setError(err.message),
+      )
+  }, [admin, payments, redirect, write])
+  if (!payments) return null
+  const enabled = payments.transfer || payments.card
+  const sessions = new Map(
+    [...payments.balances, ...payments.requests].map((r) => [r.sessionId, r.sessionName]),
+  )
+  const inSession = (row: Charge) => !session || row.sessionId === session
+  const balances = payments.balances.filter(inSession)
+  const names = new Map(school.students.map((s) => [s.id, s.name]))
+  const name = (r: Charge) => names.get(r.studentId) || r.studentId
+  const rows = payments.requests.filter(
+    (r) =>
+      inSession(r) &&
+      (!status || status === r.status) &&
+      [r.id, r.feeId, r.name, name(r), r.studentId, r.reference, r.payer, r.paymentId]
+        .join(' ')
+        .toLowerCase()
+        .includes(query.trim().toLowerCase()),
+  )
+  const pending = payments.requests.filter((r) => inSession(r) && r.status === 'Pending').length
+  const props = {
+    write,
+    payments,
+    demo: school.demo,
+    close: () => {
+      setSettings(false)
+      setFee(undefined)
+      setReview(undefined)
+    },
+  }
+  return (
+    <>
+      <div className="page-head online-head">
+        <h1>Online payments</h1>
+        {admin && (
+          <button className="primary" onClick={() => setSettings(true)}>
+            <Settings2 size={17} /> Payment settings
+          </button>
+        )}
+      </div>
+      <div className="online-page">
+        {error && (
+          <div role="alert" className="error">
+            {error}
+          </div>
+        )}
+        <section className="panel online-methods">
+          <div className="entry-icon tone mint">
+            {payments.card ? <CreditCard size={21} /> : <Landmark size={21} />}
+          </div>
+          <div>
+            <h2>
+              {enabled
+                ? [
+                    payments.transfer && 'Bank or mobile transfer',
+                    payments.card && (school.demo ? 'Test cards' : 'Card payments'),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                : 'Payments are off'}
+            </h2>
+            <small>
+              {admin
+                ? enabled
+                  ? payments.currency + ' · ' + pending + ' pending for review'
+                  : 'Choose a currency and payment methods in Payment settings.'
+                : enabled
+                  ? 'Submit a payment against an outstanding fee.'
+                  : 'Contact the school to arrange payment.'}
+            </small>
+          </div>
+          <select aria-label="Payment session" value={session} onChange={(e) => setSession(e.target.value)}>
+            <option value="">All sessions</option>
+            {[...sessions].map(([key, value]) => (
+              <option key={key} value={key}>
+                {value}
+              </option>
+            ))}
+          </select>
+        </section>
+        {!admin && (
+          <section className="panel">
+            <div className="online-toolbar">
+              <h2>Outstanding fees</h2>
+            </div>
+            {balances.map((b) => (
+              <div key={b.feeId} className="online-row online-charge">
+                <div>
+                  <b>
+                    {b.name} · {name(b)}
+                  </b>
+                  <small>
+                    {b.sessionName} · {b.feeId} · Due {displayDate(b.dueDate)}
+                  </small>
+                </div>
+                <b>
+                  {payments.currency} {displayAmount(b.balanceMinor)}
+                </b>
+                {b.pending ? (
+                  <span className="online-badge Pending">Pending</span>
+                ) : (
+                  <button className="secondary" disabled={!enabled} onClick={() => setFee(b)}>
+                    Pay fee
+                  </button>
+                )}
+              </div>
+            ))}
+            {!balances.length && <Empty title="No outstanding fees" />}
+          </section>
+        )}
+        <section className="panel">
+          <div className="online-toolbar">
+            <h2>{admin ? 'Payment requests' : 'My payments'}</h2>
+            <label className="filter-search">
+              <Search size={16} />
+              <input
+                aria-label="Search payments"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search payments"
+              />
+            </label>
+            <select aria-label="Payment status" value={status} onChange={(e) => setStatus(e.target.value)}>
+              <option value="">All statuses</option>
+              {['Pending', 'Approved', 'Declined', 'Expired', 'Voided'].map((s) => (
+                <option key={s}>{s}</option>
+              ))}
+            </select>
+          </div>
+          {rows.map((r) => (
+            <div className="online-row" key={r.id}>
+              <div>
+                <b>
+                  {name(r)} · {r.name}
+                </b>
+                <small>
+                  {r.sessionName} · {r.id} · {displayDate(r.createdAt.slice(0, 10))}
+                </small>
+                {!!r.reference && (
+                  <small>
+                    {r.method === 'card' ? 'Stripe' : 'Transfer'} · {r.reference}
+                  </small>
+                )}
+                {r.note && <p>{r.note}</p>}
+              </div>
+              <div>
+                <b>
+                  {r.currency} {displayAmount(r.amountMinor)}
+                </b>
+                <small>{r.paymentId || (r.method === 'card' ? 'Stripe Checkout' : 'Transfer')}</small>
+              </div>
+              <span className={'online-badge ' + r.status}>{r.status}</span>
+              <div className="online-actions">
+                {r.checkoutUrl && (
+                  <button className="text-btn" onClick={() => window.location.assign(r.checkoutUrl!)}>
+                    Resume
+                  </button>
+                )}
+                {r.status === 'Pending' && (admin || r.method === 'card') && (
+                  <button className="text-btn" onClick={() => setReview(r)}>
+                    {r.method === 'card' ? 'Check status' : 'Review'}
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+          {!rows.length && (
+            <Empty
+              title={query || status ? 'No matching payments' : 'No payment requests'}
+              hint={admin ? 'New submissions will appear here.' : 'Your submitted payments will appear here.'}
+            />
+          )}
+        </section>
+      </div>
+      {settings && <Settings {...props} />}
+      {fee && <Pay {...props} fee={fee} redirect={() => setRedirect(fee.feeId)} />}
+      {review && <Review {...props} row={review} />}
+    </>
+  )
+}

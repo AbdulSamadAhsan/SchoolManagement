@@ -1,3 +1,4 @@
+import { useBranding } from './school-brand'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowRight,
@@ -25,9 +26,10 @@ import {
 } from './model'
 
 export function Brand() {
+  const { logo } = useBranding()
   return (
     <div className="brand">
-      <img src="/classwell.svg" alt="" width="38" height="38" />
+      <img style={{ objectFit: 'contain' }} src={logo || '/classwell.svg'} alt="" width="38" height="38" />
       Classwell
     </div>
   )

@@ -13,7 +13,15 @@ import {
 } from 'lucide-react'
 import { colors, statuses, Totals } from './attendance'
 import { displayDate } from './billing'
-import { compare, firstLetter, type Entry, type ManagementProps, type Stop, type Vehicle } from './model'
+import {
+  compare,
+  firstLetter,
+  type Entry,
+  type ManagementProps,
+  type School as SchoolState,
+  type Stop,
+  type Vehicle,
+} from './model'
 import { WeeklySchedule } from './timetable'
 import { timeLabel } from './transport-data'
 import './learning.css'
@@ -27,6 +35,17 @@ export interface StudentTransport {
 const pageSize = 12
 const weekday = new Intl.DateTimeFormat('en', { weekday: 'long' })
 
+// The family view narrows the roster to the one child returned by the parent endpoint.
+export function learningStudent({ user, students, parents }: SchoolState) {
+  if (user.role === 'student') return students.find((s) => s.id === user.id)
+  if (
+    user.role === 'parent' &&
+    students.length === 1 &&
+    parents.some((p) => p.id === user.id && p.studentIds.includes(students[0].id))
+  )
+    return students[0]
+}
+
 export function MyAttendance({ school, session }: ManagementProps) {
   const { attendance, classes } = school.learning!
   const [filters, setFilters] = useState({ from: '', to: '', status: '' })
@@ -36,7 +55,7 @@ export function MyAttendance({ school, session }: ManagementProps) {
     setFilters({ ...filters, ...changes })
     setPage(0)
   }
-  const studentId = school.students[0]?.id
+  const studentId = learningStudent(school)?.id
   const records = attendance.filter((r) => r.sessionId === session.id && r.studentId === studentId)
   const classNames = new Map(classes.map((c) => [c.id, c.name]))
   const invalid = !!(
@@ -179,13 +198,18 @@ export function MyAttendance({ school, session }: ManagementProps) {
 export function MySchedule({ school, session }: ManagementProps) {
   const [subject, selectSubject] = useState('')
   const learning = school.learning!
-  const group = learning.classes.find((c) => c.id === school.students[0]?.classId)
+  const student = learningStudent(school)
+  const group = learning.classes.find((c) => c.id === student?.classId)
   if (!group)
     return (
       <section className="panel empty">
         <School />
         <b>No current class</b>
-        <span>Your timetable will appear once you join a class.</span>
+        <span>
+          {school.user.role === 'parent'
+            ? 'The student needs a class assignment to see a timetable.'
+            : 'Your timetable will appear once you join a class.'}
+        </span>
       </section>
     )
   const periods = learning.periods.filter((p) => p.classId === group.id && p.sessionId === session.id)
@@ -256,7 +280,7 @@ export function MyTransport({ school }: ManagementProps) {
             <h2>{route.name}</h2>
             <small>
               <MapPin size={16} />
-              My stop
+              {school.user.role === 'parent' ? 'Stop' : 'My stop'}
             </small>
             <b>{stop.name}</b>
           </div>

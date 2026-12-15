@@ -1,0 +1,134 @@
+.workbooks .page-head,
+.wb-actions,
+.wb-preview .panel-head,
+.wb-preview .error,
+.wb-success {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.wb-options,
+.wb-panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  gap: 20px;
+}
+.wb-options {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.wb-options button {
+  border-radius: 14px;
+  background: #fff;
+  border: 1px solid var(--line);
+  padding: 15px;
+  justify-content: start;
+  font-weight: 630;
+  text-align: left;
+}
+.wb-options button[aria-pressed='true'] {
+  color: var(--green);
+  border-color: var(--green);
+  background: #f3fbf8;
+}
+.wb-options button:hover {
+  border-color: var(--green);
+}
+.wb-panels .panel {
+  display: flex;
+  flex-direction: column;
+  padding: 24px;
+  gap: 12px;
+}
+.wb-panels p {
+  color: var(--sub);
+  line-height: 1.55;
+}
+.wb-panels .wb-actions {
+  padding-top: 10px;
+  margin-top: auto;
+}
+.wb-preview .panel-head {
+  overflow-wrap: anywhere;
+}
+.wb-preview small {
+  margin-top: 6px;
+}
+.wb-success,
+.wb-status,
+.workbooks .error {
+  margin-bottom: 20px;
+}
+.wb-success {
+  background: #e2f6ef;
+  color: var(--green);
+  padding: 14px;
+  border-radius: 10px;
+}
+.wb-success button,
+.wb-preview .error button {
+  margin-left: auto;
+  font-weight: 650;
+  text-decoration: underline;
+}
+.wb-preview .error {
+  margin-inline: 18px;
+}
+.wb-table {
+  max-height: 55vh;
+  overflow: auto;
+  border-radius: 0 0 18px 18px;
+}
+.wb-table table {
+  min-width: 660px;
+}
+.wb-table th {
+  position: sticky;
+  top: 0;
+}
+.wb-table th:first-child {
+  width: 70px;
+}
+.wb-table td {
+  padding-block: 12px;
+  height: 48px;
+}
+.wb-table tr {
+  cursor: default;
+}
+.wb-table td:last-child {
+  color: var(--green);
+}
+.wb-table .wb-invalid td {
+  background: #fff4f4;
+  color: #9c2b39;
+}
+@media (max-width: 1120px) {
+  .wb-options button {
+    padding: 12px 6px;
+    flex-direction: column;
+    text-align: center;
+  }
+}
+@media (max-width: 650px) {
+  .wb-options {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .wb-options button {
+    padding: 8px 4px;
+    font-size: 13px;
+    gap: 6px;
+  }
+  .wb-panels .panel {
+    padding: 18px;
+  }
+  .wb-actions {
+    gap: 8px;
+  }
+  .wb-panels .wb-actions button {
+    flex: 1;
+  }
+}

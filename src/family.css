@@ -1,0 +1,75 @@
+.family-heading select {
+  text-overflow: ellipsis;
+}
+.family-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.family-tabs button {
+  min-height: 40px;
+  padding: 8px 12px;
+  gap: 7px;
+  flex: 1 0 auto;
+  color: var(--sub);
+  border-radius: 9px;
+  font-weight: 610;
+}
+.family-tabs button:hover {
+  background: var(--faint);
+}
+.family-tabs [aria-pressed='true'] {
+  color: var(--green);
+  background: #e1f5ed;
+}
+.family-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+  padding-block: 20px;
+  gap: 12px;
+}
+.family-summary b {
+  font-size: 16px;
+}
+.family-summary label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-weight: 550;
+}
+.family-summary select {
+  max-width: 260px;
+  text-overflow: ellipsis;
+}
+@media (max-width: 650px) {
+  .family-heading,
+  .family-summary label {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    width: 100%;
+  }
+  .family-heading select,
+  .family-summary select {
+    width: 100%;
+    max-width: none;
+  }
+  .family-tabs button {
+    font-size: 13px;
+    padding: 6px;
+    gap: 5px;
+  }
+}
+@media print {
+  .family-summary,
+  .family-tabs {
+    display: none !important;
+  }
+}

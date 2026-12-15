@@ -1,6 +1,9 @@
 .my-fee-totals .panel > div {
   min-width: 0;
 }
+.pay-fees-online {
+  margin: 0 0 16px auto;
+}
 .my-fees {
   --inset: clamp(15px, 1.75vw, 24px);
   overflow: hidden;

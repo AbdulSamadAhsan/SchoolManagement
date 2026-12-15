@@ -1,0 +1,135 @@
+.online-page {
+  display: grid;
+  gap: 18px;
+  --online-pad: clamp(14px, 2vw, 24px);
+  grid-template-columns: minmax(0, 1fr);
+}
+.online-methods,
+.online-toolbar,
+.online-actions,
+.form-body .online-switch {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.online-toolbar,
+.online-methods {
+  padding: var(--online-pad);
+}
+.online-methods .entry-icon {
+  width: 42px;
+  height: 42px;
+}
+.online-methods h2 {
+  font-size: 17px;
+  margin-bottom: 4px;
+}
+.online-methods select {
+  margin-left: auto;
+  width: min(38%, 230px);
+}
+.online-toolbar .filter-search {
+  margin-left: auto;
+  width: min(40%, 300px);
+}
+.online-toolbar select {
+  width: 140px;
+}
+.online-row {
+  display: grid;
+  border-top: 1px solid var(--line);
+  padding: 16px var(--online-pad);
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) minmax(115px, 0.46fr) 90px 100px;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.online-charge {
+  grid-template-columns: minmax(0, 1fr) minmax(115px, 0.46fr) 100px;
+}
+.online-row small {
+  margin-top: 4px;
+}
+.online-row p {
+  margin-top: 5px;
+}
+.online-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.online-badge {
+  border-radius: 8px;
+  justify-self: start;
+  font-weight: 630;
+  padding: 5px 9px;
+  font-size: 13px;
+  background: var(--faint);
+  color: var(--sub);
+}
+.online-badge.Pending {
+  background: #fff2cd;
+  color: #7b5416;
+}
+.online-badge.Approved {
+  background: #dbf5ec;
+  color: #096550;
+}
+.online-badge.Declined,
+.online-badge.Voided {
+  background: #ffeaed;
+  color: #983340;
+}
+.online-summary {
+  padding: 14px;
+  background: var(--faint);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.online-summary strong {
+  font-size: 17px;
+}
+.online-summary p,
+.online-summary small {
+  margin-top: 6px;
+}
+.form-body label.online-switch > input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--green);
+}
+.online-switch + small {
+  margin-top: 8px;
+}
+@media (max-width: 710px), (min-width: 901px) and (max-width: 1000px) {
+  .online-methods,
+  .online-toolbar,
+  .online-head {
+    flex-wrap: wrap;
+  }
+  .online-methods > div:nth-child(2) {
+    flex: 1;
+    min-width: 0;
+  }
+  .online-methods select,
+  .online-toolbar h2 {
+    width: 100%;
+  }
+  .online-toolbar .filter-search {
+    flex: 1;
+    min-width: 100px;
+  }
+  .online-toolbar select {
+    width: 128px;
+    padding-inline: 8px;
+  }
+  .online-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .online-row .online-badge,
+  .online-charge button {
+    grid-row: 1;
+    grid-column: 2;
+    justify-self: end;
+  }
+}

@@ -1,0 +1,47 @@
+.planner-page .page-head small {
+  margin-top: 6px;
+}
+.planner-tabs {
+  display: flex;
+  padding: 18px 20px 0;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.planner-tabs button {
+  gap: 8px;
+  font-weight: 600;
+  color: var(--sub);
+  padding: 9px 12px;
+  border-radius: 9px;
+}
+.planner-tabs button[aria-pressed='true'] {
+  color: var(--green);
+  background: #eaf5f1;
+}
+.planner-tabs button:hover {
+  color: var(--green);
+}
+.planner-tabs span {
+  font-size: 12px;
+}
+.planner-entry p {
+  margin-top: 12px;
+}
+.planner-entry p b {
+  display: block;
+  font-size: 13px;
+}
+@media screen and (max-width: 740px) {
+  .planner-tabs {
+    padding: 12px 12px 0;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .planner-tabs button {
+    font-size: 13px;
+    padding: 7px 5px;
+  }
+  .planner-entry > small {
+    grid-column: 1/-1;
+  }
+}

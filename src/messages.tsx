@@ -6,11 +6,11 @@ import './messages.css'
 
 interface Note {
   id: string
-  sender: 'teacher' | 'parent'
+  sender: 'teacher' | 'parent' | 'student'
   body: string
   time: string
 }
-interface Conversation {
+export interface Conversation {
   contactId: string
   name: string
   avatar?: string
@@ -50,6 +50,7 @@ function mergeLatest(current: Thread, latest: Thread) {
 }
 
 interface ChatProps extends Pick<Actions, 'school' | 'write'> {
+  endpoint: 'messages' | 'chat'
   contact: Conversation
   back: () => void
   refreshButton: React.ReactNode
@@ -57,7 +58,7 @@ interface ChatProps extends Pick<Actions, 'school' | 'write'> {
   setDraft: (value: string) => void
 }
 
-function Chat({ school, write, contact, back, refreshButton, draft, setDraft }: ChatProps) {
+function Chat({ school, write, contact, back, refreshButton, draft, setDraft, endpoint }: ChatProps) {
   const [thread, setThread] = useState<Thread>({ messages: [], previous: null })
   const [attempt, setAttempt] = useState(0)
   const [historyError, setHistoryError] = useState('')
@@ -73,7 +74,7 @@ function Chat({ school, write, contact, back, refreshButton, draft, setDraft }: 
     if (!contact.unread || document.hidden || marking) return
     setMarking(true)
     try {
-      await write('messages/' + id, { read: true }, 'PATCH')
+      await write(endpoint + '/' + id, { read: true }, 'PATCH')
     } catch (err) {
       setHistoryError((err as Error).message)
     } finally {
@@ -85,7 +86,7 @@ function Chat({ school, write, contact, back, refreshButton, draft, setDraft }: 
     if (!latestId) return
     let current = true
     setHistoryError('')
-    request<Thread>('messages/' + latestId)
+    request<Thread>(endpoint + '/' + latestId)
       .then((page) => {
         if (!current) return
         setThread((prev) => mergeLatest(prev, page))
@@ -96,7 +97,7 @@ function Chat({ school, write, contact, back, refreshButton, draft, setDraft }: 
     return () => {
       current = false
     }
-  }, [latestId, attempt])
+  }, [latestId, attempt, endpoint])
 
   // A background tab can finish its request while hidden. Acknowledge the
   // displayed page only when it is visible, and never mark a newer note.
@@ -120,7 +121,7 @@ function Chat({ school, write, contact, back, refreshButton, draft, setDraft }: 
     setOlder(true)
     setHistoryError('')
     try {
-      const page = await request<Thread>('messages/' + thread.previous)
+      const page = await request<Thread>(endpoint + '/' + thread.previous)
       if (list.current) offset.current = list.current.scrollHeight - list.current.scrollTop
       setThread((current) =>
         current.previous === thread.previous
@@ -145,7 +146,7 @@ function Chat({ school, write, contact, back, refreshButton, draft, setDraft }: 
     setSendError('')
     try {
       const { contactId, studentId } = contact
-      await write('messages', { contactId, studentId, body: draft.trim() })
+      await write(endpoint, { contactId, studentId, body: draft.trim() })
       setDraft('')
     } catch (err) {
       setSendError((err as Error).message)
@@ -163,7 +164,7 @@ function Chat({ school, write, contact, back, refreshButton, draft, setDraft }: 
         <div className="chat-about">
           <h2>{contact.name}</h2>
           <small>
-            {contact.studentName} · {contact.className}
+            {endpoint === 'messages' ? contact.studentName : contact.contactId} · {contact.className}
           </small>
         </div>
         {refreshButton}
@@ -181,7 +182,7 @@ function Chat({ school, write, contact, back, refreshButton, draft, setDraft }: 
             </span>
             <b>Private conversation</b>
             <span>
-              Send {contact.name} a message about {contact.studentName}.
+              Send {contact.name} a message{endpoint === 'messages' ? ' about ' + contact.studentName : ''}.
             </span>
           </div>
         ) : (
@@ -246,9 +247,15 @@ function Chat({ school, write, contact, back, refreshButton, draft, setDraft }: 
   )
 }
 
-export function Messages({ school, write, refresh }: Actions & { refresh: () => Promise<void> }) {
-  const contacts = school.conversations || []
+export function Messages({
+  school,
+  write,
+  refresh,
+  studentChat = false,
+}: Actions & { refresh: () => Promise<void>; studentChat?: boolean }) {
+  const contacts = (studentChat ? school.chats : school.conversations) || []
   const teacher = school.user.role === 'teacher'
+  const audience = teacher ? (studentChat ? 'student' : 'parent') : 'teacher'
   const [selected, select] = useState('')
   const [query, search] = useState('')
   const [drafts, setDrafts] = useState<Record<string, string>>({})
@@ -296,7 +303,7 @@ export function Messages({ school, write, refresh }: Actions & { refresh: () => 
           <div className="chat-tools">
             <div className="chat-heading">
               <h2>
-                {teacher ? 'Parents' : 'Teachers'}
+                {teacher ? (studentChat ? 'Students' : 'Parents') : 'Teachers'}
                 <span className="counter">{contacts.length}</span>
               </h2>
               {!contact && refreshButton}
@@ -327,7 +334,7 @@ export function Messages({ school, write, refresh }: Actions & { refresh: () => 
                 <span className="chat-label">
                   <b>{c.name}</b>
                   <small>
-                    {c.studentName} · {c.className}
+                    {studentChat ? c.contactId : c.studentName} · {c.className}
                   </small>
                   {c.latest && (
                     <small>
@@ -346,11 +353,15 @@ export function Messages({ school, write, refresh }: Actions & { refresh: () => 
             ))}
             {!contacts.length ? (
               <Empty
-                title={teacher ? 'No parents available' : 'No teachers available'}
+                title={'No ' + audience + 's available'}
                 hint={
-                  teacher
-                    ? 'Parents need a login and a child in a class that offers one of your subjects.'
-                    : 'Teachers need a login and a subject linked to your child’s class.'
+                  studentChat
+                    ? teacher
+                      ? 'Students need a login and a class that offers one of your subjects.'
+                      : 'Teachers need a login and a subject linked to your class.'
+                    : teacher
+                      ? 'Parents need a login and a child in a class that offers one of your subjects.'
+                      : 'Teachers need a login and a subject linked to your child’s class.'
                 }
               />
             ) : (
@@ -367,6 +378,7 @@ export function Messages({ school, write, refresh }: Actions & { refresh: () => 
         {contact ? (
           <Chat
             key={selected}
+            endpoint={studentChat ? 'chat' : 'messages'}
             school={school}
             write={write}
             contact={contact}
@@ -380,12 +392,12 @@ export function Messages({ school, write, refresh }: Actions & { refresh: () => 
             <span className="entry-icon tone mint">
               <MessageCircle size={23} />
             </span>
-            <b>
-              {contacts.length ? (teacher ? 'Select a parent' : 'Select a teacher') : 'No conversations yet'}
-            </b>
+            <b>{contacts.length ? 'Select a ' + audience : 'No conversations yet'}</b>
             <span>
               {contacts.length
-                ? 'Each student has a separate private conversation.'
+                ? studentChat
+                  ? 'Only you and the selected contact can read your messages.'
+                  : 'Each student has a separate private conversation.'
                 : 'New contacts will appear here when available.'}
             </span>
           </div>

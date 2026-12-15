@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Alerts } from './alerts'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Bell,
@@ -26,7 +27,10 @@ import {
   labelFor,
   request,
   roles,
-  schoolName,
+  officePages,
+  officeLabel,
+  isOfficePage,
+  adminGroups,
   serverTime,
   types,
   type Actions,
@@ -43,18 +47,23 @@ import { ActivityPage, Directory } from './directory'
 import { Dialogs } from './dialogs'
 import { Login } from './forms'
 import { Portal } from './portal'
+import { BrandContext, defaultBranding, colors } from './school-brand'
+import { Office } from './office'
 import { Management } from './management'
 import '@fontsource-variable/dm-sans'
 import '@fontsource-variable/manrope'
 import './styles.css'
 import './transport.css'
 import './management.css'
+import './office.css'
 
 function currentRoute(): { page: Page; feeSessionId?: string } {
   const hash = window.location.hash.slice(1)
-  const financial = hash.match(/^(fees|finance|myfees)\/(.*)$/)
-  if (financial) return { page: financial[1] as 'fees' | 'finance' | 'myfees', feeSessionId: financial[2] }
+  const financial = hash.match(/^(fees|finance|analytics|myfees)\/(.*)$/)
+  if (financial)
+    return { page: financial[1] as 'fees' | 'finance' | 'analytics' | 'myfees', feeSessionId: financial[2] }
   if (
+    isOfficePage(hash) ||
     isPortalPage(hash) ||
     isManagementPage(hash) ||
     hash === 'activity' ||
@@ -84,27 +93,39 @@ function Sidebar({
   function link(kind: Exclude<Page, 'activity'>) {
     if (!accessible(school.user, kind)) return null
     const marked =
-      kind === 'messages'
-        ? school.conversations?.some((c) => c.unread > 0)
-        : kind === 'leave' &&
-          school.user.role === 'admin' &&
-          school.leaveRequests?.some((r) => r.status === 'pending')
+      kind === 'online'
+        ? school.user.role === 'admin'
+          ? school.online?.requests.some((r) => r.status === 'Pending')
+          : school.feeReminders?.feeIds.length
+        : kind === 'meetings'
+          ? school.meetings?.some((m) => m.status === 'Pending' && m.requesterId !== school.user.id)
+          : kind === 'chat'
+            ? school.chats?.some((c) => c.unread > 0)
+            : kind === 'messages'
+              ? school.conversations?.some((c) => c.unread > 0)
+              : kind === 'leave' &&
+                school.user.role === 'admin' &&
+                school.leaveRequests?.some((r) => r.status === 'pending')
     const Icon =
       kind === 'dashboard'
         ? LayoutDashboard
-        : isPortalPage(kind)
-          ? portalPages[kind].icon
-          : isManagementPage(kind)
-            ? managementPages[kind].icon
-            : types[kind].icon
+        : isOfficePage(kind)
+          ? officePages[kind].icon
+          : isPortalPage(kind)
+            ? portalPages[kind].icon
+            : isManagementPage(kind)
+              ? managementPages[kind].icon
+              : types[kind].icon
     const label =
       kind === 'dashboard'
         ? 'Dashboard'
-        : isPortalPage(kind)
-          ? portalPages[kind].title
-          : isManagementPage(kind)
-            ? managementPages[kind].title
-            : labelFor(school.user, kind)
+        : isOfficePage(kind)
+          ? officeLabel(kind, school.user)
+          : isPortalPage(kind)
+            ? portalPages[kind].title
+            : isManagementPage(kind)
+              ? managementPages[kind].title
+              : labelFor(school.user, kind)
     return (
       <button
         key={kind}
@@ -121,12 +142,7 @@ function Sidebar({
   return (
     <>
       {expanded && <button className="screen" onClick={hide} aria-label="Close navigation" />}
-      <aside
-        className={
-          (expanded ? 'expanded ' : '') +
-          (['admin', 'teacher', 'student'].includes(school.user.role) ? 'admin-menu' : '')
-        }
-      >
+      <aside className={(expanded ? 'expanded ' : '') + 'admin-menu'}>
         <div className="brand-row">
           <Brand />
           <button className="mobile icon-btn" aria-label="Close menu" onClick={hide}>
@@ -138,51 +154,55 @@ function Sidebar({
             <SchoolIcon size={19} />
           </span>
           <span>
-            <b>{schoolName}</b>
+            <b>{school.branding?.name || defaultBranding.name}</b>
             <small title={schoolYear(school)}>{schoolYear(school)}</small>
           </span>
           <ChevronRight size={15} />
         </button>
         <nav ref={navRef} aria-label="Main navigation">
           {link('dashboard')}
-          <h3>Academics</h3>
-          {link('classes')}
-          {link('subjects')}
-          {link('attendance')}
-          {link('timetable')}
-          {link('exams')}
-          {link('reports')}
-          {link('calendar')}
-          {link('academics')}
-          {school.user.role === 'teacher' && <h3>Teaching</h3>}
-          {school.user.role === 'student' && <h3>Learning</h3>}
-          {link('register')}
-          {link('myattendance')}
-          {link('homework')}
-          {link('materials')}
-          {link('marks')}
-          {link('results')}
-          {link('schedule')}
-          {school.user.role === 'student' && <h3>School</h3>}
-          {link('myfees')}
-          {link('mytransport')}
-          {school.user.role === 'teacher' && <h3>School</h3>}
-          {link('messages')}
-          {accessible(school.user, 'students') && <h3>People</h3>}
-          {link('students')}
-          {link('teachers')}
-          {link('parents')}
-          {link('idcards')}
-          {accessible(school.user, 'payroll') && <h3>Staff</h3>}
-          {link('staffattendance')}
-          {link('payroll')}
-          {link('leave')}
-          {accessible(school.user, 'transport') && <h3>Management</h3>}
-          {link('fees')}
-          {link('finance')}
-          {link('transport')}
-          {link('library')}
-          {link('inventory')}
+          {school.user.role === 'admin' ? (
+            adminGroups.map((group) => (
+              <Fragment key={group.title}>
+                <h3>{group.title}</h3>
+                {group.pages.map(link)}
+              </Fragment>
+            ))
+          ) : (
+            <>
+              <h3>Academics</h3>
+              {link('classes')}
+              {link('subjects')}
+              {link('students')}
+              {link('family')}
+              {link('diary')}
+              {school.user.role === 'teacher' && <h3>Teaching</h3>}
+              {school.user.role === 'student' && <h3>Learning</h3>}
+              {link('register')}
+              {link('myattendance')}
+              {link('homework')}
+              {link('materials')}
+              {link('marks')}
+              {link('results')}
+              {link('schedule')}
+              {link('quizzes')}
+              {link('progress')}
+              {link('updates')}
+              <h3>School</h3>
+              {link('myfees')}
+              {link('online')}
+              {link('mytransport')}
+              {link('mystaff')}
+              {link('services')}
+              {link('leave')}
+              {link('childleave')}
+              <h3>Communication</h3>
+              {link('notices')}
+              {link('messages')}
+              {link('chat')}
+              {link('meetings')}
+            </>
+          )}
         </nav>
         <div className="side-bottom">
           <img className="campus" src="/campus.svg" alt="" />
@@ -227,6 +247,7 @@ function Header({
         </kbd>
       </button>
       <div className="spacer" />
+      {user.role !== 'admin' && <Alerts school={school} navigate={navigate} />}
       {user.role === 'admin' && (
         <div
           className="notifications"
@@ -410,13 +431,32 @@ function App() {
     setState(next)
   }, [state?.sessionExpiresAt, state?.user?.id])
   useEffect(() => {
-    if (!state?.user || !isPortalPage(page) || !accessible(state.user, page)) return
-    if (!['messages', 'leave', 'homework', 'materials'].includes(page)) return
+    if (!state?.user || !accessible(state.user, page)) return
+    if (
+      ![
+        'messages',
+        'leave',
+        'homework',
+        'materials',
+        'diary',
+        'childleave',
+        'notices',
+        'updates',
+        'quizzes',
+        'chat',
+        'meetings',
+        'online',
+        'dashboard',
+      ].includes(page)
+    )
+      return
     const update = () => {
       if (!document.hidden && !document.querySelector('dialog')) refresh().catch(() => {})
     }
-    update()
-    const timer = page === 'messages' ? window.setInterval(update, 45000) : undefined
+    if (page !== 'dashboard' && page !== 'online') update()
+    const timer = ['messages', 'chat', 'dashboard', 'notices'].includes(page)
+      ? window.setInterval(update, 60000)
+      : undefined
     document.addEventListener('visibilitychange', update)
     return () => {
       refreshVersion.current++
@@ -429,12 +469,12 @@ function App() {
     const updated = await request(url, data, method)
     refreshVersion.current++
     setState(updated)
-    if (url !== 'messages' && !url.startsWith('messages/')) open(null)
+    if (!/^(messages|chat)(\/|$)/.test(url)) open(null)
     if (url === 'login' || url === 'logout') {
       if (!(
         url === 'login' &&
         updated.user &&
-        (isManagementPage(page) || isPortalPage(page)) &&
+        (isManagementPage(page) || isPortalPage(page) || isOfficePage(page)) &&
         accessible(updated.user, page)
       ))
         navigate('dashboard')
@@ -447,6 +487,15 @@ function App() {
     }
   }
   const alert = (err: Error) => setNotice({ message: err.message, error: true })
+  useEffect(() => {
+    const brand = state?.branding || defaultBranding
+    document.documentElement.style.setProperty('--green', colors[brand.accent])
+    const icon = document.querySelector<HTMLLinkElement>('link[rel=icon]')
+    if (icon) {
+      icon.type = brand.logo ? 'image/png' : 'image/svg+xml'
+      icon.href = brand.logo || '/classwell.svg'
+    }
+  }, [state?.branding?.revision])
   if (!state)
     return (
       <div className="loading">
@@ -461,10 +510,11 @@ function App() {
         )}
       </div>
     )
+  const branding = state.branding || defaultBranding
   const actions: Actions = { school: state as School, open, navigate, write }
   const active = state.user && accessible(state.user, page) ? page : 'dashboard'
   return (
-    <>
+    <BrandContext.Provider value={branding}>
       {!state.user ? (
         <Login write={write} />
       ) : (
@@ -481,6 +531,8 @@ function App() {
                 <Dashboard {...actions} />
               ) : active === 'activity' ? (
                 <ActivityPage {...actions} />
+              ) : isOfficePage(active) ? (
+                <Office key={active} page={active} refresh={refresh} {...actions} />
               ) : isPortalPage(active) ? (
                 <Portal
                   key={active}
@@ -526,7 +578,7 @@ function App() {
           {notice.details && <button onClick={() => open(notice.details!)}>View</button>}
         </div>
       )}
-    </>
+    </BrandContext.Provider>
   )
 }
 

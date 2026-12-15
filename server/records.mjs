@@ -75,26 +75,39 @@ function findRecord(db, kind, id) {
 
 const protectedRecords = {
   teacher: [
+    ['job_applicants', 'a recruitment record'],
     ['leave_requests', 'leave requests'],
     ['coursework', 'published coursework'],
+    ['quizzes', 'online quizzes'],
+    ['class_updates', 'class updates'],
     ['teacher_attendance', 'attendance records'],
     ['payroll', 'payslips'],
   ],
   student: [
+    ['admissions', 'an admission record'],
+    ['promotions', 'promotion history'],
+    ['hostel_stays', 'hostel history'],
     ['student_leave_requests', 'leave requests'],
     ['submissions', 'submitted coursework'],
+    ['quiz_attempts', 'online quiz attempts'],
+    ['class_updates', 'class remarks'],
     ['attendance', 'attendance records'],
     ['fees', 'fees'],
     ['exam_results', 'exam results'],
   ],
   class: [
+    ['admissions', 'admissions'],
     ['coursework', 'published coursework'],
+    ['quizzes', 'online quizzes'],
+    ['class_updates', 'class updates'],
     ['attendance', 'attendance records'],
     ['periods', 'timetable entries'],
     ['exams', 'exams'],
   ],
   subject: [
     ['coursework', 'published coursework'],
+    ['quizzes', 'online quizzes'],
+    ['class_updates', 'class updates'],
     ['periods', 'timetable entries'],
     ['exams', 'exams'],
   ],
@@ -226,6 +239,11 @@ function describeChange(db, kind, previous, current, assigned) {
 }
 
 export function editRecord(db, method, collection, id, input = {}) {
+  return transaction(db, () => editRecordInTransaction(db, method, collection, id, input))
+}
+
+// Shared with batch imports so a rejected row rolls back the whole workbook.
+export function editRecordInTransaction(db, method, collection, id, input = {}, log = true) {
   if (!Object.hasOwn(collections, collection)) throw new RequestError('Unknown collection.', 404)
   const kind = collections[collection]
   if (
@@ -234,39 +252,39 @@ export function editRecord(db, method, collection, id, input = {}) {
   ) {
     throw new RequestError('Teachers can only be assigned to subjects.')
   }
-  transaction(db, () => {
-    const edit = editors[kind]
-    const previous = id && !edit ? findRecord(db, kind, id) : undefined
-    let name, action
-    if (edit) {
-      const change = edit(db, method, collection, id, input)
-      name = change.name
-      action = change.action
-    } else if (method === 'DELETE') {
-      checkDeletion(db, kind, id)
-      const table = kind === 'class' || kind === 'subject' ? collection : 'users'
-      db.prepare(`DELETE FROM ${table} WHERE id=?`).run(id)
-      name = previous.name
-      action = 'was removed'
-    } else {
-      id ||= nextId(db, kind)
-      const save = kind === 'class' || kind === 'subject' ? saveAcademicRecord : savePerson
-      const current = save(db, kind, id, input, previous)
-      const assigned = {}
-      for (const target of Object.keys(links[kind] ?? {})) {
-        const ids = input[target + 'Ids']
-        if (ids !== undefined) assigned[target] = updateLinks(db, kind, id, target, ids)
-      }
-      name = current.name
-      action = describeChange(db, kind, previous, current, assigned)
+  const edit = editors[kind]
+  const previous = id && !edit ? findRecord(db, kind, id) : undefined
+  let name, action
+  if (edit) {
+    const change = edit(db, method, collection, id, input)
+    name = change.name
+    action = change.action
+  } else if (method === 'DELETE') {
+    checkDeletion(db, kind, id)
+    const table = kind === 'class' || kind === 'subject' ? collection : 'users'
+    db.prepare(`DELETE FROM ${table} WHERE id=?`).run(id)
+    name = previous.name
+    action = 'was removed'
+  } else {
+    id ||= nextId(db, kind)
+    const save = kind === 'class' || kind === 'subject' ? saveAcademicRecord : savePerson
+    const current = save(db, kind, id, input, previous)
+    const assigned = {}
+    for (const target of Object.keys(links[kind] ?? {})) {
+      const ids = input[target + 'Ids']
+      if (ids !== undefined) assigned[target] = updateLinks(db, kind, id, target, ids)
     }
+    name = current.name
+    action = describeChange(db, kind, previous, current, assigned)
+  }
+  if (log)
     db.prepare('INSERT INTO activity (kind,name,action,time) VALUES (?,?,?,?)').run(
       kind,
       name,
       action,
       new Date().toISOString(),
     )
-  })
+  return id
 }
 
 export function editOwnAccount(db, userId, tokenHash, input) {

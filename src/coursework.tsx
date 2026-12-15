@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { createContext, useContext, useRef, useState } from 'react'
 import {
   BookOpen,
   CalendarDays,
@@ -37,7 +37,9 @@ export interface Coursework {
   file: { name: string; size: number } | null
 }
 
+const ChildContext = createContext('')
 export interface Submission {
+  feedback?: { score: number; comment: string; reviewedAt: string }
   id: string
   courseworkId: string
   studentId: string
@@ -76,12 +78,15 @@ function encode(file: File) {
 function Attachment({ entry }: { entry: Coursework | Submission }) {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const child = useContext(ChildContext)
   if (!entry.file) return null
   async function download() {
     setError('')
     setLoading(true)
     try {
-      const response = await fetch('/api/files/' + entry.id, { cache: 'no-store' })
+      const response = await fetch((child ? '/api/childfiles/' + child + '/' : '/api/files/') + entry.id, {
+        cache: 'no-store',
+      })
       if (response.status === 401) {
         window.location.reload()
         return
@@ -374,24 +379,114 @@ function SubmissionTime({ response }: { response: Submission }) {
   )
 }
 
-function ResponseCard({ response, teacher = false }: { response: Submission; teacher?: boolean }) {
+function Feedback({ entry, write }: { entry: Submission; write: Write }) {
+  const [editing, edit] = useState(false)
+  const [error, setError] = useState('')
+  const feedback = entry.feedback
+  if (!editing)
+    return (
+      <>
+        <div className="cw-footer">
+          <button className="text-btn" onClick={() => edit(true)}>
+            {feedback ? 'Edit feedback' : 'Grade submission'}
+          </button>
+          {feedback && (
+            <button
+              className="text-btn"
+              onClick={async () => {
+                if (
+                  !window.confirm(
+                    'Remove the grade and feedback so this student can edit their submission again?',
+                  )
+                )
+                  return
+                try {
+                  await write(
+                    'feedback/' + entry.id,
+                    { revision: entry.revision },
+                    'DELETE',
+                    'Submission reopened',
+                  )
+                } catch (e) {
+                  setError((e as Error).message)
+                }
+              }}
+            >
+              Reopen work
+            </button>
+          )}
+        </div>
+        {error && <small role="alert">{error}</small>}
+      </>
+    )
+  return (
+    <SubmitForm
+      close={() => edit(false)}
+      submit="Save feedback"
+      onSave={async (data) => {
+        await write(
+          'feedback/' + entry.id,
+          { revision: entry.revision, score: Number(data.get('score')), comment: data.get('comment') },
+          'PATCH',
+          'Feedback saved',
+        )
+        edit(false)
+      }}
+    >
+      <label>
+        Score out of 100
+        <input name="score" type="number" min="0" max="100" required defaultValue={feedback?.score} />
+      </label>
+      <label>
+        Feedback
+        <textarea name="comment" defaultValue={feedback?.comment} maxLength={1000} rows={3} />
+      </label>
+      <small>Grading locks the submission. You can reopen it to allow corrections.</small>
+    </SubmitForm>
+  )
+}
+function ResponseCard({
+  response,
+  teacher = false,
+  write,
+}: {
+  response: Submission
+  teacher?: boolean
+  write?: Write
+}) {
+  const child = useContext(ChildContext)
   return (
     <article className="cw-response">
-      <h3>{teacher ? response.studentName + ' · ' + response.studentId : 'Your submission'}</h3>
+      <h3>
+        {teacher
+          ? response.studentName + ' · ' + response.studentId
+          : child
+            ? 'Submitted work'
+            : 'Your submission'}
+      </h3>
       <SubmissionTime response={response} />
       {response.details && <p>{response.details}</p>}
       <Attachment entry={response} />
+      {response.feedback && (
+        <div className="feedback-box">
+          <b>Grade · {response.feedback.score}/100</b>
+          <p>{response.feedback.comment}</p>
+        </div>
+      )}
+      {teacher && write && <Feedback entry={response} write={write} />}
     </article>
   )
 }
 
 function Review({
   entry,
+  write,
   submissions,
   close,
 }: {
   entry: Coursework
   submissions: Submission[]
+  write: Write
   close: () => void
 }) {
   const [query, setQuery] = useState('')
@@ -415,7 +510,7 @@ function Review({
           </label>
         )}
         {results.map((s) => (
-          <ResponseCard response={s} teacher key={s.id} />
+          <ResponseCard response={s} teacher write={write} key={s.id + ':' + s.revision} />
         ))}
         {!results.length && (
           <p className="muted">{submissions.length ? 'No matching students.' : 'No submissions yet.'}</p>
@@ -510,9 +605,10 @@ function SubmitWork({
 function Feed({ school, write, materials }: Actions & { materials: boolean }) {
   const teacher = school.user.role === 'teacher'
   const student = school.user.role === 'student'
+  const child = useContext(ChildContext)
   const byEntry = new Map<string, Submission[]>()
   for (const response of school.submissions || []) {
-    if (!teacher && response.studentId !== school.user.id) continue
+    if (!teacher && response.studentId !== (child || school.user.id)) continue
     const group = byEntry.get(response.courseworkId)
     if (group) group.push(response)
     else byEntry.set(response.courseworkId, [response])
@@ -536,6 +632,7 @@ function Feed({ school, write, materials }: Actions & { materials: boolean }) {
     }
     if (student) {
       const response = responses[0]
+      if (response?.feedback) return null
       return (
         <button
           className={response ? 'secondary' : 'primary'}
@@ -689,7 +786,17 @@ function Feed({ school, write, materials }: Actions & { materials: boolean }) {
               {entry.dueDate && <Due date={entry.dueDate} />}
               {entry.details && <p>{entry.details}</p>}
               {entry.file && <Attachment entry={entry} />}
-              {student && submissions(entry)[0] && <SubmissionTime response={submissions(entry)[0]} />}
+              {(student || child) && submissions(entry)[0] && (
+                <SubmissionTime response={submissions(entry)[0]} />
+              )}
+              {(student || child) && submissions(entry)[0]?.feedback && (
+                <strong className="feedback-score">
+                  Grade · {submissions(entry)[0].feedback?.score}/100
+                </strong>
+              )}
+              {child && entry.type !== 'material' && !submissions(entry).length && (
+                <small>Awaiting submission</small>
+              )}
               <div className="cw-footer">
                 <button className="text-btn" onClick={read}>
                   View details
@@ -735,7 +842,7 @@ function Feed({ school, write, materials }: Actions & { materials: boolean }) {
         <SubmitWork entry={dialog.entry} response={dialog.response} write={write} close={close} />
       )}
       {dialog?.view === 'submissions' && teacher && (
-        <Review entry={dialog.entry} submissions={submissions(dialog.entry)} close={close} />
+        <Review write={write} entry={dialog.entry} submissions={submissions(dialog.entry)} close={close} />
       )}
       {dialog?.view === 'read' && (
         <Modal title={kinds[dialog.entry.type].label} close={close}>
@@ -749,7 +856,7 @@ function Feed({ school, write, materials }: Actions & { materials: boolean }) {
             {dialog.entry.dueDate && <Due date={dialog.entry.dueDate} />}
             {dialog.entry.details && <p>{dialog.entry.details}</p>}
             <Attachment entry={dialog.entry} />
-            {student &&
+            {(student || child) &&
               submissions(dialog.entry).map((response) => (
                 <ResponseCard key={response.id} response={response} />
               ))}
@@ -795,4 +902,61 @@ export function Homework(props: Actions) {
 
 export function Materials(props: Actions) {
   return <Feed {...props} materials />
+}
+
+export function Diary(props: Actions) {
+  const { school } = props
+  const [id, select] = useState('')
+  const [materials, setMaterials] = useState(false)
+  const work = school.familyWork?.find((w) => w.studentId === id) || school.familyWork?.[0]
+  return (
+    <>
+      <div className="page-head">
+        <h1>Schoolwork</h1>
+      </div>
+      {work ? (
+        <>
+          <div className="diary-toolbar">
+            <select aria-label="Child" value={work.studentId} onChange={(e) => select(e.target.value)}>
+              {school.students.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} · {s.id}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Schoolwork type"
+              value={materials ? 'materials' : 'homework'}
+              onChange={(e) => setMaterials(e.target.value === 'materials')}
+            >
+              <option value="homework">Homework & assignments</option>
+              <option value="materials">Study materials</option>
+            </select>
+          </div>
+          <ChildContext.Provider value={work.studentId}>
+            <Feed
+              key={work.studentId + String(materials)}
+              materials={materials}
+              {...props}
+              school={{
+                ...school,
+                coursework: work.coursework,
+                submissions: work.submissions,
+                classes: school.classes.filter(
+                  (c) => c.id === school.students.find((s) => s.id === work.studentId)?.classId,
+                ),
+                subjects: school.subjects.filter((s) =>
+                  s.classIds.includes(
+                    school.students.find((student) => student.id === work.studentId)?.classId || '',
+                  ),
+                ),
+              }}
+            />
+          </ChildContext.Provider>
+        </>
+      ) : (
+        <div className="panel empty">No linked children. Contact the school office.</div>
+      )}
+    </>
+  )
 }

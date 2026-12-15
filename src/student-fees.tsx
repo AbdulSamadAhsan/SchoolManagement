@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { ChevronRight, CircleCheck, FileText, ReceiptText, Wallet } from 'lucide-react'
+import { ChevronRight, CircleCheck, CreditCard, FileText, ReceiptText, Wallet } from 'lucide-react'
+import { learningStudent } from './learning'
 import { FeeReceipt } from './fee-documents'
 import {
   adjustmentAmount,
@@ -126,12 +127,12 @@ function FeeDetails({ fee, close, view }: { fee: FeeRow; close: () => void; view
   )
 }
 
-export function StudentFees({ school, session }: ManagementProps) {
+export function StudentFees({ school, session, navigate }: ManagementProps) {
   const [tab, setTab] = useState<'charges' | 'receipts'>('charges')
   const [details, showFee] = useState('')
   const [receiptId, showReceipt] = useState('')
-  const student = school.students[0]
-  if (school.user.role !== 'student' || student?.id !== school.user.id) return null
+  const student = learningStudent(school)
+  if (!student) return null
   const now = today()
   const fees: FeeRow[] = (school.learning?.fees || [])
     .filter((f) => f.studentId === student.id && f.sessionId === session.id)
@@ -157,6 +158,11 @@ export function StudentFees({ school, session }: ManagementProps) {
   return (
     <>
       <Totals fees={fees} />
+      {(school.online?.card || school.online?.transfer) && fees.some((fee) => fee.balance > 0) && (
+        <button className="primary pay-fees-online" onClick={() => navigate('online')}>
+          <CreditCard /> Pay fees online
+        </button>
+      )}
       <section className="panel my-fees">
         <div className="my-fee-tabs" role="group" aria-label="Fee views">
           <button aria-pressed={tab === 'charges'} onClick={() => setTab('charges')}>

@@ -10,10 +10,10 @@ Every account signs in with its email address and case-sensitive password. The s
 
 | Role | School records available |
 | --- | --- |
-| Administrator | Directory and assignments, academic sessions, attendance, timetables, exams and reports, school calendar, payroll, fees, income and expenses, library, inventory, ID cards, transport, leave review and recent activity |
-| Teacher | Assigned subjects, student attendance, exams, timetable, coursework, messages and leave |
-| Student | Own class, timetable, attendance history, assignments, materials, fees, results, transport and leave |
-| Parent | Linked children, their classes and subjects, and private messages with their teachers |
+| Administrator | Directory and assignments, academic sessions, attendance, timetables, exams and reports, school calendar, payroll, fees, income and expenses, library, inventory, ID cards, transport, leave review, admissions, promotions, recruitment, hostel, visitors, announcements, certificates, online payments, reminders, analytics, Excel and branding |
+| Teacher | Assigned subjects, student attendance, exams, timetable, coursework, grading, lesson plans, remarks, quizzes, performance, messages, meetings, own attendance, payslips and leave |
+| Student | Own class, timetable, attendance history, assignments, materials, fees, results, transport, leave, quizzes, performance, class updates, teacher chat and school services |
+| Parent | Linked children’s attendance, timetables, results, receipts, schoolwork, transport, class updates, quizzes, school services, payments, leave, meetings and teacher messages |
 
 Administrators manage the school directory, academic sessions, subject links and enrollments. Use **Quick add** to add classes, subjects, teachers, students or parents. A person record can exist without a login. Set both an email address and a password on the record to give the person access. To reset someone’s password, open their record and choose **Edit**.
 
@@ -21,6 +21,12 @@ Administrators manage the school directory, academic sessions, subject links and
 - Open a teacher and choose **Assign subjects**, or open a subject and choose **Assign teachers**. Teachers are linked only to subjects.
 - Use **Assign class** on a student to enroll them in one class or clear their enrollment.
 - Link children on each parent record to grant access to their classes and subjects.
+
+## Finding tools
+
+Use **Search school** or press **Ctrl K** (**⌘ K** on Mac) to find an authorized page. The sidebar scrolls. Administrators can also use **School tools** on the dashboard.
+
+Teachers, students and parents can open **Notice board** and review the notification bell. **School services** includes the calendar, book availability, personal loan history, printable ID cards and issued certificates. Students and parents can also see current hostel assignments. School information is limited to the authorized person or linked child.
 
 ## Teacher guide
 
@@ -32,6 +38,12 @@ Administrators manage the school directory, academic sessions, subject links and
 - In **Study materials**, share files or notes with a class. Each publication or submission allows one file up to 3 MiB. Supported formats include PDF, PNG, JPEG, DOCX, XLSX, PPTX, UTF-8 text and CSV.
 - In **Messages**, choose a parent and child. Parents can open **Messages** to start a conversation or reply. Both accounts need sign-in access and a current link through the student's class and the teacher's subject. Messages stay inside Classwell.
 
+- In **View submissions**, choose **Grade submission** for a score out of 100 and comments. Grading locks the answer. **Reopen work** removes the grade and permits corrections. These scores are separate from exam marks.
+- **Class updates** supports lesson plans, announcements and individual behavior remarks. Check the audience before publishing. Students and linked parents can read published items relating to them.
+- Use **Online quizzes** to draft up to 30 weighted multiple-choice questions. Publish for the class, optionally close early, and release scores when ready. Each student has one attempt. Optional deadlines use UTC.
+- Review **Performance** for classes and subjects you teach. Open **Attendance & payslips** to check your attendance by session and print payslips.
+- Use **Student chat** for a private student conversation. Use **Parent meetings** to propose, reschedule, accept, decline or cancel meetings. Times display in the browser’s time zone.
+
 ## Student guide
 
 Open **My school** on your dashboard or use the sidebar.
@@ -41,22 +53,45 @@ Open **My school** on your dashboard or use the sidebar.
 - In **Homework & assignments**, open a task and submit an answer, an attachment or both. An edit replaces your submission and updates its timestamp. Submissions after the due date are accepted and marked late, using UTC dates.
 - Use **Study materials** to read or download content posted for your current class.
 
+- Open **Class updates** for your lessons and remarks. **Teacher chat** reaches teachers through current subject links.
+- Check homework feedback in **View details**, take a published quiz under **Online quizzes**, then check results once released. **Performance** shows subject trends across your graded work.
+
 Teachers and students can open **Leave requests** to apply for leave, cancel pending requests and read decisions. Administrators review both types under **Staff → Leave requests**. Approval leaves attendance and payroll unchanged.
+
+## Parent guide
+
+- Open **My children’s records** and choose a linked child to review attendance, timetable, fees and printable receipts, exam results and report cards, and transport. Choose a session for historical records.
+- **Schoolwork** shows assignments, submissions, feedback and study materials. **Online quizzes** shows released results. Use **Class updates** for published lessons and individual remarks.
+- Submit a leave request under **Child leave**. Parents can withdraw only their own pending requests. The school administrator decides requests. Students can see a parent-submitted request in their history.
+- **Messages** connects you to the child’s teachers. **Parent meetings** lets either party request a time or respond to an invitation.
+- Students and linked parents can use **Online payments** when the school enables payment methods. The bell shows upcoming balances and school notices.
 
 ## Administrator guide
 
 Start with **Academic sessions**. The first session runs from August 1 to July 31. Edit its name and dates to match your school calendar. Use **Add session** to create another year and **Set active** to change the default. Only empty, inactive sessions can be deleted.
 
-Student and teacher attendance, payroll, fees, income and expenses, timetables, exams, report cards, grading scales and calendar entries each belong to an academic session. Use the session selector to work on another year without changing the school default. The directory, current class enrollments, subject links, transport, library and inventory are shared across years. Update student enrollments manually when students advance.
+Student and teacher attendance, payroll, fees, income and expenses, timetables, exams, report cards, grading scales and calendar entries each belong to an academic session. Use the session selector to work on another year without changing the school default. The directory, current class enrollments, subject links, transport, library and inventory are shared across years. Use **Promotions** to advance a group or change an individual enrollment from **Students**.
 
 Scroll the sidebar to see all pages, or press **Ctrl K** (**⌘ K** on Mac) and type a page name.
 
 | Page | What to do |
 | --- | --- |
+| Admissions | Record, edit, decline or reopen applications. Enroll an applicant once to create the student profile and optionally assign a class. |
+| Promotions | Select a class, students, destination class and academic session. Verify the group before saving. This changes the current roster immediately. The promotion history retains previous classes. |
+| Recruitment | Set up vacancies, add applicants, track stages and hire candidates. A teaching hire creates a teacher record. Enable sign-in and assign subjects separately. Support staff stay in Recruitment. |
+| Hostel | Set room capacity and allocate beds. Release a bed when the resident moves out. Review earlier stays in history. |
+| Visitors | Check a visitor in, record their host and purpose, then check them out and review the log. |
+| Notice board | Publish immediately or schedule a notice, choose an audience and optionally set an expiration date. Dates use UTC. |
+| Certificates | Issue and print student or staff certificates, review history or revoke a certificate. Recipient details are captured at issuance. Printing uses current branding. |
+| Reports & analytics | Choose an academic session, filter the results, compare attendance and grades, review fees and cash flow, and print or export a report. |
+| Excel import & export | Download an XLSX template and import up to 500 new directory records per batch. Check the preview before saving. A rejected row rolls back the entire batch. Exports cover directory data and exclude credentials. |
+| School branding | Set the school name, motto, accent and logo. The name, motto and logo are public on the sign-in screen. |
+| Online payments | Configure currency and payment methods, review transfers and check card checkout status. |
+| Fee reminders | Set the advance notice period, overdue behavior, session scope, message and student or parent audience. |
 | Attendance | Choose a class and date. Mark students present, absent, late or excused, then save. Use **History** to review or correct earlier registers. |
 | Teacher attendance | Select a date and mark each teacher. Review saved registers in **History**. |
 | Payroll | Create one payslip per teacher and month. Review attendance, enter base salary, allowances and deductions, then check net pay. Pay the teacher separately and choose **Mark paid** to lock the amounts and attendance counts. Print or save the payslip. |
-| Fees | Add a student charge with a due date. Record full or partial payments, track outstanding balances and void incorrect entries. Use one currency consistently. Payments are entered manually and the app does not process money. |
+| Fees | Add a student charge with a due date. Record full or partial payments, track outstanding balances and void incorrect entries. Use one currency consistently. Online payments appear here after verification. |
 | Income & expenses | Review session totals and net balance. Record other income and expenses, filter transactions and export a CSV. The ledger includes fee receipts and paid payslips automatically. |
 | Timetable | Choose a class and add weekly periods with a day, start and end times, subject and optional room. The app checks for overlap within the class. |
 | Exams | Schedule an exam for a class and subject. Set the date, time and total marks. Enter or edit each student's marks and save partial results. |
@@ -85,9 +120,17 @@ Choose **Adjust fee** from the fee menu. Enter a fixed amount, reason and date. 
 
 To print a receipt, open **View details** and choose **Print receipt** beside a payment. Use the browser print dialog to select a printer or save a PDF. Voided payments remain visible in the history and cannot be printed as valid receipts.
 
+### Online payments and automatic reminders
+
+**Finance → Online payments → Payment settings** is the place to choose one supported currency for the school. Configure transfer instructions to accept bank or mobile transfer references. Independently check that the transfer arrived before approving it. An accepted reference creates a receipt for the original session. A declined request leaves the balance outstanding.
+
+Card payments use Stripe-hosted Checkout for the full balance. Set the server-only `STRIPE_SECRET_KEY` and an HTTPS `SCHOOL_URL` or Vercel’s `VERCEL_PROJECT_PRODUCTION_URL`, redeploy, then enable cards. The shared demo accepts only test keys. A live school requires a separate live database and a live key. The server checks payment status, identity, currency and amount on return. If the browser closes before returning, use **Check status** to reconcile the checkout. No background webhook is configured. Receipt voids do not issue refunds.
+
+**Fee reminders** are in-app alerts. By default, students and linked parents see unpaid fees beginning seven days before the due date, including overdue fees in all sessions. The server refreshes reminders on reads using UTC dates. A pending payment pauses that fee’s alert. Payments, scholarships and other adjustments update the balance. No email or text messages are sent.
+
 ### Income and expenses
 
-Open **Management → Income & expenses** and select an academic session. Each non-voided student payment counts as income. Each paid payslip contributes its net amount to expenses. A late receipt or salary payment stays in its original session. Outstanding fees, scholarships, discounts and unpaid payslips have no cash effect on their own.
+Open **Finance → Income & expenses** and select an academic session. Each non-voided student payment counts as income. Each paid payslip contributes its net amount to expenses. A late receipt or salary payment stays in its original session. Outstanding fees, scholarships, discounts and unpaid payslips have no cash effect on their own.
 
 Use **Add income** or **Add expense** for other transactions, such as donations and utility bills. Enter a description, amount, date and category. You can type a new category and optionally enter a reference. Use the row menu to edit a manual entry or void it permanently. Voided entries remain available under **Voided**. Manage fee corrections in **Fees**. Paid payslips are locked.
 
@@ -118,6 +161,8 @@ To update an existing deployment, link its Vercel project and run `vercel deploy
 See the [server guide](server/README.md) for configuration, sessions and local storage. Sample portraits are credited in [AVATARS.md](AVATARS.md).
 
 ## Checks
+
+- Run `npm run test:browser` after building for the full set of browser suites. `npm run test:office` runs the new office and role workflows. The Stripe browser test simulates the provider and uses disposable data.
 
 - After building, run `npm run test:portal` for teacher, student and parent workflows, including assignments, leave, messages and private student receipts. Use Chromium and Poppler as described below.
 - Run `npm test` for permissions, sign-in, throttling, validation, session revocation and snapshot persistence.

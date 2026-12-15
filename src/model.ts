@@ -1,3 +1,38 @@
+import type { EnrollmentState } from './enrollment'
+import type { CampusState } from './campus'
+import type { PublicationsState } from './publications'
+import type { OnlineState } from './online'
+import type { ProgressState } from './progress'
+import type { PlannerState } from './planner'
+import type { QuizzesState } from './quizzes'
+import type { ServicesState } from './services'
+import type { ContactState } from './contact'
+import type { Branding } from './school-brand'
+import type { SettingsState } from './settings'
+import {
+  Award,
+  BedDouble,
+  BellRing,
+  BookMarked,
+  BriefcaseBusiness,
+  CalendarCheck2,
+  ChartNoAxesCombined,
+  ClipboardList,
+  Contact,
+  CreditCard,
+  FileSpreadsheet,
+  FolderHeart,
+  Megaphone,
+  MessagesSquare,
+  Palette,
+  Presentation,
+  School2,
+  TrendingUp,
+  UserRoundPlus,
+  UsersRound,
+  NotepadText,
+  ArrowUpFromLine,
+} from 'lucide-react'
 import type { AttendanceRecord } from './attendance'
 import type { StudentTransport } from './learning'
 import type { Coursework, Submission } from './coursework'
@@ -31,6 +66,7 @@ export const collections = ['students', 'teachers', 'classes', 'subjects', 'pare
 export type Collection = (typeof collections)[number]
 export const stats = ['students', 'teachers', 'classes', 'subjects'] as const
 export const managementPages = {
+  analytics: { title: 'Reports & analytics', icon: ChartNoAxesCombined, log: 'grading' },
   attendance: { title: 'Attendance', icon: ClipboardCheck, log: 'attendance' },
   timetable: { title: 'Timetable', icon: CalendarDays, log: 'timetable' },
   exams: { title: 'Exams', icon: FilePenLine, log: 'exam' },
@@ -73,7 +109,149 @@ export const portalPages = {
 }
 export type PortalPage = keyof typeof portalPages
 export const isPortalPage = (page: string): page is PortalPage => Object.hasOwn(portalPages, page)
-export type Page = Collection | 'dashboard' | 'activity' | ManagementPage | PortalPage
+export const officePages = {
+  admissions: {
+    title: 'Admissions',
+    icon: UserRoundPlus,
+    roles: ['admin'],
+    keywords: 'admission applications enrollment students',
+  },
+  promotions: {
+    title: 'Promotions',
+    icon: ArrowUpFromLine,
+    roles: ['admin'],
+    keywords: 'promote students next class advance transfer',
+  },
+  recruitment: {
+    title: 'Recruitment',
+    icon: BriefcaseBusiness,
+    roles: ['admin'],
+    keywords: 'jobs vacancy applicants hire staff teacher',
+  },
+  hostel: { title: 'Hostel', icon: BedDouble, roles: ['admin'], keywords: 'rooms boarders dormitory beds' },
+  visitors: {
+    title: 'Visitors',
+    icon: Contact,
+    roles: ['admin'],
+    keywords: 'visitor log reception check in out badge',
+  },
+  notices: {
+    title: 'Notice board',
+    icon: Megaphone,
+    roles: ['admin', 'teacher', 'student', 'parent'],
+    keywords: 'announcements news school alerts',
+  },
+  certificates: {
+    title: 'Certificates',
+    icon: Award,
+    roles: ['admin'],
+    keywords: 'generate print issue awards',
+  },
+  excel: {
+    title: 'Excel import & export',
+    icon: FileSpreadsheet,
+    roles: ['admin'],
+    keywords: 'bulk upload spreadsheet templates xlsx download',
+  },
+  online: {
+    title: 'Online payments',
+    icon: CreditCard,
+    roles: ['admin', 'student', 'parent'],
+    keywords: 'pay fees stripe checkout bank transfer receipt',
+  },
+  reminders: {
+    title: 'Fee reminders',
+    icon: BellRing,
+    roles: ['admin'],
+    keywords: 'automatic notifications due overdue balances',
+  },
+  branding: {
+    title: 'School branding',
+    icon: Palette,
+    roles: ['admin'],
+    keywords: 'settings logo colors name school motto',
+  },
+  family: {
+    title: 'My children’s records',
+    icon: FolderHeart,
+    roles: ['parent'],
+    keywords: 'attendance fees receipts grades report cards results timetable schedule transport',
+  },
+  diary: {
+    title: 'Schoolwork',
+    icon: BookMarked,
+    roles: ['parent'],
+    keywords: 'homework assignments submissions feedback study materials',
+  },
+  childleave: {
+    title: 'Child leave',
+    icon: CalendarCheck2,
+    roles: ['parent'],
+    keywords: 'apply leave requests absence',
+  },
+  progress: {
+    title: 'Performance',
+    icon: TrendingUp,
+    roles: ['teacher', 'student'],
+    keywords: 'progress analytics grades marks scores reports',
+  },
+  mystaff: {
+    title: 'Attendance & payslips',
+    icon: ClipboardList,
+    roles: ['teacher'],
+    keywords: 'payroll salary attendance history',
+  },
+  quizzes: {
+    title: 'Online quizzes',
+    icon: NotepadText,
+    roles: ['teacher', 'student', 'parent'],
+    keywords: 'online exams tests marks results',
+  },
+  updates: {
+    title: 'Class updates',
+    icon: Presentation,
+    roles: ['teacher', 'student', 'parent'],
+    keywords: 'lesson plans behavior behaviour discipline announcements remarks',
+  },
+  services: {
+    title: 'School services',
+    icon: School2,
+    roles: ['teacher', 'student', 'parent'],
+    keywords: 'holiday event calendar library books loans hostel room id card certificates',
+  },
+  chat: {
+    title: 'Teacher chat',
+    icon: MessagesSquare,
+    roles: ['student', 'teacher'],
+    keywords: 'teacher student chat messages',
+  },
+  meetings: {
+    title: 'Parent meetings',
+    icon: UsersRound,
+    roles: ['teacher', 'parent'],
+    keywords: 'teacher appointment schedule conference',
+  },
+}
+export type OfficePage = keyof typeof officePages
+export const isOfficePage = (page: string): page is OfficePage => Object.hasOwn(officePages, page)
+export const officeLabel = (key: OfficePage, user: User) =>
+  key === 'chat' && user.role === 'teacher' ? 'Student chat' : officePages[key].title
+export type Page = Collection | 'dashboard' | 'activity' | ManagementPage | PortalPage | OfficePage
+export const adminGroups: { title: string; pages: Exclude<Page, 'activity'>[] }[] = [
+  {
+    title: 'Academics',
+    pages: ['classes', 'subjects', 'attendance', 'timetable', 'exams', 'reports', 'calendar', 'academics'],
+  },
+  {
+    title: 'People',
+    pages: ['students', 'teachers', 'parents', 'admissions', 'promotions', 'idcards', 'certificates'],
+  },
+  { title: 'Staff', pages: ['staffattendance', 'payroll', 'leave', 'recruitment'] },
+  { title: 'Finance', pages: ['fees', 'online', 'reminders', 'finance'] },
+  { title: 'Campus', pages: ['transport', 'library', 'inventory', 'hostel', 'visitors'] },
+  { title: 'Administration', pages: ['notices', 'analytics', 'excel', 'branding'] },
+]
+
 export interface AcademicSession {
   id: string
   name: string
@@ -144,11 +322,35 @@ export type TransportOverlay = {
 }
 export interface Activity extends Entry {
   kind:
-    'class' | 'subject' | 'student' | 'teacher' | 'parent' | (typeof managementPages)[ManagementPage]['log']
+    | 'class'
+    | 'subject'
+    | 'student'
+    | 'teacher'
+    | 'parent'
+    | 'publication'
+    | 'campus'
+    | 'workbook'
+    | 'branding'
+    | (typeof managementPages)[ManagementPage]['log']
   time: string
   action: string
 }
-export interface State extends MessagesState, LeaveState {
+export interface State
+  extends
+    MessagesState,
+    LeaveState,
+    SettingsState,
+    EnrollmentState,
+    CampusState,
+    PublicationsState,
+    OnlineState,
+    ProgressState,
+    PlannerState,
+    QuizzesState,
+    ServicesState,
+    ContactState {
+  branding?: Branding
+  familyWork?: { studentId: string; coursework: Coursework[]; submissions: Submission[] }[]
   demo: boolean
   sessionExpiresAt?: number
   user: User | null
@@ -209,7 +411,7 @@ export type Overlay =
   | { type: 'editor'; kind: Collection; item?: Item; classId?: string }
   | { type: 'details' | 'remove'; kind: Collection; item: Item }
   | { type: 'assign'; kind: Collection; item: Item; target?: 'teachers' }
-  | { type: 'account' | 'help' | 'search' | 'school' }
+  | { type: 'account' | 'help' | 'search' | 'school' | 'tools' }
 export type Write = (
   url: string,
   data?: object,
@@ -251,6 +453,7 @@ export function schoolYear(school: School) {
   return school.academicSessions?.find((s) => s.active)?.name || school.activeSessionName || academicYear
 }
 export function accessible(user: User, kind: Page) {
+  if (isOfficePage(kind)) return officePages[kind].roles.includes(user.role)
   if (isPortalPage(kind)) return portalPages[kind].roles.includes(user.role)
   if (isManagementPage(kind) || kind === 'activity' || kind === 'parents' || kind === 'teachers')
     return user.role === 'admin'

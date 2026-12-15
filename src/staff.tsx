@@ -1,3 +1,4 @@
+import { useBranding } from './school-brand'
 import { useEffect, useState } from 'react'
 import {
   Banknote,
@@ -19,7 +20,7 @@ import {
 } from 'lucide-react'
 import { colors, defaultDate, RegisterHistory, statuses, Totals } from './attendance'
 import { SubmitForm } from './forms'
-import { compare, firstLetter, matches, schoolName, type ManagementProps, type Teacher } from './model'
+import { compare, firstLetter, matches, type ManagementProps, type Teacher } from './model'
 import { Avatar, Empty, Modal, Popup } from './ui'
 import './fees.css'
 import './staff.css'
@@ -321,7 +322,7 @@ function StaffRegister({ school, session, open, write, onPendingChange }: Manage
   )
 }
 
-const monthName = (month: string) =>
+export const monthName = (month: string) =>
   new Date(month + '-01T12:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
 const amount = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const display = (minor: number) => amount.format(minor / 100)
@@ -745,9 +746,24 @@ function PayDetails({
         </SubmitForm>
       </Modal>
     )
+  return <Payslip session={session} slip={slip} close={close} pay={pay} />
+}
+
+export function Payslip({
+  session,
+  slip,
+  close,
+  pay,
+}: Pick<DialogProps, 'session' | 'close'> & {
+  slip: Omit<PayrollRecord, 'revision'> & { teacher: { name: string }; counts: Counts }
+  pay?: () => void
+}) {
+  const { name: schoolName, logo } = useBranding()
+  const month = monthName(slip.month)
   return (
     <Modal title="Payslip" close={close}>
       <article className="form-body staff-slip">
+        {logo && <img src={logo} width="44" alt="" />}
         <div>
           <small>
             {schoolName} · {session.name}
@@ -794,7 +810,7 @@ function PayDetails({
           <Printer />
           Print payslip
         </button>
-        {!slip.paidOn && (
+        {pay && !slip.paidOn && (
           <button className="primary" onClick={pay}>
             <Banknote />
             Mark paid

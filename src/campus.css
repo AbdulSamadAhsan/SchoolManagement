@@ -1,0 +1,173 @@
+.camp-overview {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 21px 0;
+  margin-bottom: 20px;
+}
+.camp-overview > div,
+.camp-title,
+.camp-actions,
+.camp-tabs,
+.camp-chip,
+.camp-date,
+.camp-pagination {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.camp-overview > div {
+  padding-inline: 24px;
+  gap: 14px;
+}
+.camp-overview > div + div {
+  border-left: 1px solid var(--line);
+}
+.camp-overview strong {
+  font: 750 24px/1.25 var(--display);
+  font-variant-numeric: tabular-nums;
+}
+.camp-tabs {
+  gap: 22px;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--line);
+}
+.camp-tabs button {
+  padding: 17px 0 14px;
+  font-weight: 650;
+  color: var(--sub);
+  border-bottom: 3px solid transparent;
+}
+.camp-tabs button:hover {
+  color: var(--green);
+}
+.camp-tabs button[aria-pressed='true'] {
+  color: var(--green);
+  border-color: var(--green);
+}
+.camp-panel .camp-filters {
+  flex-wrap: wrap;
+}
+.camp-panel .camp-filters select {
+  max-width: 27%;
+}
+.camp-date {
+  white-space: nowrap;
+  color: var(--sub);
+  font-size: 13px;
+}
+.camp-date input {
+  width: auto;
+  color: var(--text);
+}
+.camp-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1fr) minmax(165px, 0.8fr);
+  align-items: center;
+  gap: 16px;
+  padding: 18px 24px;
+  border-top: 1px solid var(--line);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.camp-row > div,
+.camp-title div {
+  min-width: 0;
+}
+.camp-actions {
+  gap: 7px;
+  justify-content: flex-end;
+}
+.camp-actions .secondary {
+  min-height: 35px;
+  font-size: 13px;
+  padding-inline: 12px;
+}
+.camp-chip {
+  gap: 4px;
+  width: fit-content;
+  font-size: 12px;
+  font-weight: 650;
+  border-radius: 8px;
+  padding: 4px 9px;
+}
+.camp-chip + small {
+  margin-top: 4px;
+}
+.camp-count progress {
+  display: block;
+  margin-top: 5px;
+  width: min(92%, 165px);
+  height: 9px;
+  accent-color: var(--green);
+}
+.camp-pagination {
+  justify-content: center;
+  border-top: 1px solid var(--line);
+  padding: 12px;
+}
+@media (max-width: 740px) {
+  .camp-row {
+    grid-template-columns: minmax(0, 1fr) minmax(155px, 1fr);
+    padding: 16px;
+    gap: 10px;
+  }
+  .camp-overview > div {
+    padding-inline: 12px;
+  }
+  .camp-overview {
+    padding: 15px 0;
+    margin-bottom: 15px;
+  }
+  .camp-overview strong {
+    font-size: 21px;
+  }
+  .camp-overview .entry-icon,
+  .camp-title .entry-icon {
+    display: none;
+  }
+  .camp-tabs {
+    padding-inline: 16px;
+    gap: 16px;
+  }
+  .camp-tabs button {
+    font-size: 13px;
+  }
+  .camp-panel .camp-filters select {
+    max-width: none;
+    flex: 1;
+    width: 0;
+  }
+  .camp-panel .camp-filters .filter-search {
+    width: 100%;
+  }
+  .camp-date {
+    flex: 1;
+  }
+}
+@media (max-width: 425px) {
+  .camp-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .camp-actions {
+    justify-content: flex-start;
+  }
+  .camp-overview small {
+    font-size: 11px;
+  }
+  .camp-overview > div {
+    padding: 0 7px;
+    text-align: center;
+    justify-content: center;
+  }
+  .camp-tabs {
+    gap: 12px;
+  }
+  .camp-tabs button {
+    font-size: 12px;
+  }
+  .camp-panel .camp-filters select {
+    flex-basis: 100%;
+    width: 100%;
+  }
+}

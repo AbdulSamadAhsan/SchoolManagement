@@ -1,3 +1,15 @@
+import { readChat, edit as editContact } from './contact.mjs'
+import { edit as editUpdates } from './planner.mjs'
+import { edit as editQuizzes } from './quizzes.mjs'
+import { readFamily } from './family.mjs'
+import { editFeedback, downloadChildFile } from './coursework.mjs'
+import { editChildLeave } from './leave.mjs'
+import { edit as editWorkbooks } from './workbooks.mjs'
+import { edit as editSettings } from './settings.mjs'
+import { edit as editOnline } from './online.mjs'
+import { edit as editCampus } from './campus.mjs'
+import { edit as editPublications } from './publications.mjs'
+import { edit as editEnrollment } from './enrollment.mjs'
 import { createHash, randomBytes } from 'node:crypto'
 import { editOwnAccount, editRecord } from './records.mjs'
 import { readState } from './state.mjs'
@@ -6,6 +18,27 @@ import { editMessage, readThread } from './messages.mjs'
 import { editLeave } from './leave.mjs'
 import { downloadFile, editCoursework, editSubmission } from './coursework.mjs'
 import { RequestError, checkCredentials, field } from './validation.mjs'
+
+const officeEditors = {
+  chat: editContact,
+  meetings: editContact,
+  updates: editUpdates,
+  quizzes: editQuizzes,
+  attempts: editQuizzes,
+  admissions: editEnrollment,
+  promotions: editEnrollment,
+  notices: editPublications,
+  certificates: editPublications,
+  rooms: editCampus,
+  stays: editCampus,
+  vacancies: editCampus,
+  applicants: editCampus,
+  visitors: editCampus,
+  online: editOnline,
+  branding: editSettings,
+  reminders: editSettings,
+  workbooks: editWorkbooks,
+}
 
 const lifetime = 12 * 60 * 60
 const hash = (token) => createHash('sha256').update(token).digest('hex')
@@ -16,7 +49,9 @@ async function readBody(req, path) {
   }
   if (
     req.method === 'DELETE' &&
-    !/^\/api\/(fees|payments|adjustments|payroll|events|coursework)\//.test(path)
+    !/^\/api\/(fees|payments|adjustments|payroll|events|coursework|admissions|notices|certificates|rooms|stays|visitors|applicants|vacancies|quizzes|updates|feedback)\//.test(
+      path,
+    )
   )
     return {}
   if (req.method === 'DELETE' && !req.headers['content-type']) return {}
@@ -25,7 +60,10 @@ async function readBody(req, path) {
     throw new RequestError('Please send a JSON request.', 415)
   }
   // One 3 MiB file expands to 4 MiB in base64. Keep the normal limit for all other routes.
-  const limit = 128 * 1024 + (/^\/api\/(?:coursework|submissions)(?:\/|$)/.test(path) ? 4 * 1024 * 1024 : 0)
+  const limit =
+    path === '/api/workbooks'
+      ? 1024 * 1024
+      : 128 * 1024 + (/^\/api\/(?:coursework|submissions)(?:\/|$)/.test(path) ? 4 * 1024 * 1024 : 0)
   let text = ''
   if (req.body !== undefined) {
     text = typeof req.body === 'string' ? req.body : JSON.stringify(req.body)
@@ -114,6 +152,11 @@ export function createApi(db, demo, failures = new Map(), files) {
       if (method === 'POST' && path === '/api/account') {
         editOwnAccount(db, userId, auth.tokenHash, input)
       } else {
+        const family = path.match(/^\/api\/family\/(STU-\d+)(?:\/(ACY-\d+))?$/)
+        if (family && method === 'GET') return readFamily(db, auth.current, family[1], family[2])
+        const attachment = path.match(/^\/api\/childfiles\/(STU-\d+)\/((?:ANS|CWK)-\d+)$/)
+        if (attachment && method === 'GET')
+          return downloadChildFile(db, auth.current, attachment[1], attachment[2], files)
         const route = path.match(/^\/api\/([a-z]+)(?:\/([A-Z]+-\d+))?$/)
         if (!route) throw new RequestError('Unknown endpoint.', 404)
         const [, collection, id] = route
@@ -127,11 +170,20 @@ export function createApi(db, demo, failures = new Map(), files) {
           messages: ['teacher', 'parent'],
           leave: ['teacher', 'admin', 'student'],
           myfees: ['student'],
+          online: ['admin', 'student', 'parent'],
+          feedback: ['teacher'],
+          childleave: ['parent'],
+          updates: ['teacher'],
+          quizzes: ['teacher'],
+          attempts: ['student'],
+          meetings: ['parent', 'teacher'],
+          chat: ['teacher', 'student'],
         }
         if (Object.hasOwn(portalRoles, collection)) {
           if (!portalRoles[collection].includes(role)) throw new RequestError('Access denied.', 403)
         } else if (role !== 'admin') throw new RequestError('Administrator access required.', 403)
         if (method === 'GET' && id) {
+          if (collection === 'chat') return readChat(db, auth.current, id)
           if (collection === 'files') return downloadFile(db, auth.current, id, files)
           if (collection === 'messages') return readThread(db, auth.current, id)
           if (collection === 'fees' || collection === 'myfees') return auth.state(demo, userId, id)
@@ -144,8 +196,12 @@ export function createApi(db, demo, failures = new Map(), files) {
         else if (collection === 'register' || collection === 'marks')
           editTeaching(db, userId, method, collection, id, input)
         else if (collection === 'messages') editMessage(db, auth.current, method, collection, id, input)
+        else if (collection === 'childleave') editChildLeave(db, auth.current, method, id, input)
+        else if (collection === 'feedback') editFeedback(db, auth.current, method, id, input)
         else if (collection === 'leave') editLeave(db, auth.current, method, collection, id, input)
-        else editRecord(db, method, collection, id, input)
+        else if (Object.hasOwn(officeEditors, collection)) {
+          await officeEditors[collection](db, auth.current, method, collection, id, input)
+        } else editRecord(db, method, collection, id, input)
         if (['fees', 'payments', 'adjustments', 'transactions'].includes(collection)) {
           return auth.state(demo, userId, input.sessionId)
         }

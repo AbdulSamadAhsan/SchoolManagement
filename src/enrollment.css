@@ -1,0 +1,152 @@
+.enrollment-heading {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.enrollment-heading small {
+  margin-top: 5px;
+}
+.enrollment-panel .panel-head + .toolbar {
+  padding-top: 0;
+}
+.enrollment-panel .empty {
+  border-top: 1px solid var(--line);
+}
+.admission-row,
+.promotion-row {
+  display: grid;
+  align-items: center;
+  padding: 17px 24px;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.admission-row {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 90px 126px;
+}
+.admission-row small,
+.promotion-row small {
+  margin-top: 4px;
+}
+.admission-status {
+  padding: 5px 10px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 620;
+  justify-self: start;
+}
+.admission-actions,
+.promotion-route {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.admission-actions {
+  justify-content: end;
+}
+.admission-actions .text-btn {
+  min-height: 34px;
+}
+.promotion-route b,
+.promotion-route svg {
+  color: var(--green);
+}
+.promotion-row {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr) minmax(0, 0.8fr);
+}
+.promotion-hint {
+  color: var(--sub);
+  margin-bottom: 18px;
+}
+.enrollment-details {
+  overflow-wrap: anywhere;
+}
+.enrollment-details h3 {
+  font-size: 17px;
+}
+.enrollment-details dl {
+  border-top: 1px solid var(--line);
+  margin: 12px 0 0;
+  padding-top: 12px;
+  display: grid;
+  gap: 8px 16px;
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.enrollment-details dt {
+  color: var(--sub);
+}
+.enrollment-details dd {
+  margin: 0;
+}
+.enrollment-details ul {
+  padding-left: 22px;
+  max-height: 220px;
+  overflow: auto;
+  background: var(--faint);
+  border-radius: 8px;
+  padding-block: 10px;
+}
+.enrollment-details .text-btn {
+  min-height: 36px;
+}
+.enrollment-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.enrollment-fields input {
+  min-height: 42px;
+}
+.promotion-select {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 5px;
+}
+@media (max-width: 730px), (min-width: 901px) and (max-width: 990px) {
+  .admission-row,
+  .promotion-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    padding: 14px;
+  }
+  .admission-status {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+  }
+  .admission-actions {
+    gap: 4px;
+  }
+  .promotion-row > .muted {
+    grid-column: 2;
+    grid-row: 1;
+    font-size: 13px;
+    max-width: 120px;
+  }
+  .promotion-route {
+    grid-column: 1/-1;
+  }
+  .enrollment-tools.toolbar {
+    flex-wrap: wrap;
+    padding: 14px;
+  }
+  .enrollment-tools.toolbar .filter-search {
+    width: 100%;
+  }
+  .enrollment-tools.toolbar select {
+    flex: 1;
+    width: 100%;
+    max-width: none;
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 540px) {
+  .enrollment-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .enrollment-heading {
+    gap: 8px;
+  }
+  .enrollment-details dl {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr);
+  }
+}

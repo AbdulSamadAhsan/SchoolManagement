@@ -1,0 +1,88 @@
+.meeting-panel {
+  --meeting-pad: clamp(14px, 2vw, 24px);
+}
+.meeting-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: var(--meeting-pad);
+}
+.meeting-tools small {
+  margin-top: 4px;
+}
+.meeting-tools .filter-search {
+  margin-left: auto;
+  width: min(35%, 300px);
+}
+.meeting-tools select {
+  width: 145px;
+}
+.meeting-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 95px 65px;
+  gap: 12px;
+  align-items: center;
+  overflow-wrap: anywhere;
+  border-top: 1px solid var(--line);
+  padding: 16px var(--meeting-pad);
+}
+.meeting-row small,
+.meeting-row p,
+.meeting-summary p {
+  margin-top: 5px;
+}
+.meeting-summary {
+  padding: 15px;
+  border-radius: 10px;
+  background: var(--faint);
+  overflow-wrap: anywhere;
+}
+.meeting-status {
+  font-size: 13px;
+  font-weight: 610;
+  padding: 6px 10px;
+  border-radius: 8px;
+  justify-self: start;
+  background: var(--faint);
+  color: var(--sub);
+}
+.meeting-status.Scheduled {
+  background: #dbf5ec;
+  color: #086953;
+}
+.meeting-status.Pending {
+  background: #fff2cd;
+  color: #7b5416;
+}
+.meeting-status.Declined {
+  background: #ffeaed;
+  color: #983340;
+}
+.meeting-row .text-btn {
+  margin-left: auto;
+}
+@media (max-width: 720px), (min-width: 901px) and (max-width: 1000px) {
+  .meetings-head,
+  .meeting-tools {
+    flex-wrap: wrap;
+  }
+  .meeting-tools > div {
+    width: 100%;
+  }
+  .meeting-tools .filter-search {
+    flex: 1;
+    min-width: 100px;
+  }
+  .meeting-tools select {
+    width: 128px;
+    padding-inline: 8px;
+  }
+  .meeting-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .meeting-status {
+    grid-row: 1;
+    grid-column: 2;
+    justify-self: end;
+  }
+}

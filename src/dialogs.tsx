@@ -1,8 +1,16 @@
+import { useBranding } from './school-brand'
 import { useState } from 'react'
 import { ChevronRight, Link2, Pencil, Plus, Search, UserRoundPlus } from 'lucide-react'
 import {
   schoolYear,
   managementPages,
+  adminGroups,
+  officeLabel,
+  officePages,
+  isOfficePage,
+  isManagementPage,
+  isPortalPage,
+  type OfficePage,
   portalPages,
   type PortalPage,
   type ManagementPage,
@@ -14,7 +22,6 @@ import {
   firstLetter,
   labelFor,
   matches,
-  schoolName,
   teacherSubjects,
   subjectTeachers,
   types,
@@ -151,6 +158,7 @@ function SearchDialog({ school, open, navigate }: Actions) {
     school.user.role === 'admin' && query.trim()
       ? (Object.keys(managementPages) as ManagementPage[]).filter((key) => {
           const keywords = {
+            analytics: 'school trends performance advanced reports attendance data summary charts',
             academics: 'academic sessions years terms',
             transport: 'transport routes vehicles buses bus stop rider driver',
             timetable: 'class timetable periods schedules',
@@ -192,7 +200,16 @@ function SearchDialog({ school, open, navigate }: Actions) {
         )
       })
     : []
-  const modules = [...management, ...extras]
+  const office = query.trim()
+    ? (Object.keys(officePages) as OfficePage[]).filter(
+        (key) =>
+          accessible(school.user, key) &&
+          (officeLabel(key, school.user).toLowerCase() + ' ' + officePages[key].keywords).includes(
+            query.toLowerCase().trim(),
+          ),
+      )
+    : []
+  const modules = [...management, ...extras, ...office]
   return (
     <Modal title="Search school" close={() => open(null)}>
       <div className="search-body">
@@ -217,13 +234,13 @@ function SearchDialog({ school, open, navigate }: Actions) {
             <section>
               <h3>School tools</h3>
               {modules.map((key) => {
-                const { icon: Icon, title } = { ...managementPages, ...portalPages }[key]
+                const { icon: Icon, title } = { ...managementPages, ...portalPages, ...officePages }[key]
                 return (
                   <button className="class-link" key={key} onClick={() => navigate(key)}>
                     <span className="entry-icon tone mint">
                       <Icon size={18} />
                     </span>
-                    {title}
+                    {isOfficePage(key) ? officeLabel(key, school.user) : title}
                     <ChevronRight size={16} />
                   </button>
                 )
@@ -255,15 +272,26 @@ function SearchDialog({ school, open, navigate }: Actions) {
   )
 }
 
-function Information({ school, open, about }: { about: boolean } & Actions) {
+function Information({ school, open, navigate, about }: { about: boolean } & Actions) {
+  const { name: schoolName, logo, tagline } = useBranding()
   return (
     <Modal title={about ? 'School information' : 'Help center'} close={() => open(null)}>
       <div className="form-body info">
         {about ? (
           <>
-            <img src="/campus.svg" alt="" />
+            <img
+              src={logo || '/campus.svg'}
+              style={logo ? { width: 80, margin: 'auto' } : undefined}
+              alt=""
+            />
             <h2>{schoolName}</h2>
+            {tagline && <p>{tagline}</p>}
             <p>Academic session {schoolYear(school)}</p>
+            {school.user.role === 'admin' && (
+              <button className="text-btn" onClick={() => navigate('branding')}>
+                Edit school branding
+              </button>
+            )}
             {school.demo && (
               <p className="hint">
                 This school uses shared sample records. Sign in with your own account and use fictional
@@ -299,7 +327,8 @@ function Information({ school, open, about }: { about: boolean } & Actions) {
                 <div>
                   <h3>How do I enroll a student?</h3>
                   <p>
-                    Open the student's record and choose Assign class. A student can join one class at a time.
+                    In Admissions, review an application and enroll the student. You can also choose Assign
+                    class on a student record. Use Promotions to advance a group of students.
                   </p>
                 </div>
                 <div>
@@ -525,6 +554,36 @@ export function Dialogs({ overlay, ...actions }: { overlay: Overlay } & Actions)
       )
     case 'account':
       return <AccountDialog {...actions} />
+    case 'tools':
+      return (
+        school.user.role === 'admin' && (
+          <Modal title="School tools" wide close={() => actions.open(null)}>
+            <div className="tools-index">
+              {adminGroups.map((group) => (
+                <section key={group.title}>
+                  <h3>{group.title}</h3>
+                  {group.pages.map((page) => {
+                    if (page === 'dashboard') return null
+                    const { icon: Icon, title } = isManagementPage(page)
+                      ? managementPages[page]
+                      : isOfficePage(page)
+                        ? officePages[page]
+                        : isPortalPage(page)
+                          ? portalPages[page]
+                          : types[page]
+                    return (
+                      <button key={page} onClick={() => actions.navigate(page)}>
+                        <Icon size={17} />
+                        {title}
+                      </button>
+                    )
+                  })}
+                </section>
+              ))}
+            </div>
+          </Modal>
+        )
+      )
     case 'search':
       return <SearchDialog {...actions} />
     default:

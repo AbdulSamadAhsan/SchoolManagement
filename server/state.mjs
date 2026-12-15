@@ -1,3 +1,14 @@
+import * as contact from './contact.mjs'
+import * as services from './services.mjs'
+import * as quizzes from './quizzes.mjs'
+import * as planner from './planner.mjs'
+import { read as readProgress } from './progress.mjs'
+import { readChildLeave } from './leave.mjs'
+import * as settings from './settings.mjs'
+import * as online from './online.mjs'
+import * as campus from './campus.mjs'
+import * as publications from './publications.mjs'
+import * as enrollment from './enrollment.mjs'
 import { readTransport } from './transport.mjs'
 import { read as readAcademics } from './academics.mjs'
 import { read as readAttendance } from './attendance.mjs'
@@ -32,6 +43,7 @@ function profile({ id, name, email, avatar }) {
 export function readState(db, demo, userId, feeSessionId) {
   const result = {
     demo,
+    ...settings.publicBranding(db),
     user: null,
     classes: [],
     subjects: [],
@@ -46,6 +58,21 @@ export function readState(db, demo, userId, feeSessionId) {
   result.user = { ...profile(user), role: user.role }
   const admin = user.role === 'admin'
   const teacher = user.role === 'teacher'
+  Object.assign(
+    result,
+    planner.read(db, user),
+    quizzes.read(db, user),
+    services.read(db, user),
+    contact.read(db, user),
+    readProgress(db, user),
+  )
+  const paymentState = online.read(db, user)
+  Object.assign(
+    result,
+    publications.read(db, user),
+    paymentState,
+    settings.read(db, user, paymentState.online?.balances || []),
+  )
   const fullCatalog = admin || teacher
   if (teacher) result.teaching = readTeaching(db, user.id)
   if (user.role === 'student') result.learning = readLearning(db, user.id, feeSessionId)
@@ -83,6 +110,13 @@ export function readState(db, demo, userId, feeSessionId) {
       .map((student) => ({ ...profile(student), classId: student.classId }))
   }
 
+  if (user.role === 'parent') {
+    result.familyWork = result.students.map(({ id }) => {
+      const child = { role: 'student', id }
+      return { studentId: id, coursework: readCoursework(db, child), submissions: readSubmissions(db, child) }
+    })
+    result.childLeave = readChildLeave(db, user)
+  }
   const enrolled = new Set(result.students.map((s) => s.classId))
   result.classes = db
     .prepare('SELECT id,name,room FROM classes ORDER BY rowid')
@@ -102,6 +136,8 @@ export function readState(db, demo, userId, feeSessionId) {
     const billing = readFees(db, feeSessionId)
     Object.assign(
       result,
+      campus.read(db, user),
+      enrollment.read(db, user),
       readTransport(db),
       readAcademics(db),
       readAttendance(db),

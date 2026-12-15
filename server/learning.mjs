@@ -74,7 +74,7 @@ function catalog(db, classId, attendance, exams) {
   return { classes, subjects }
 }
 
-export function readLearning(db, studentId, feeSessionId = undefined) {
+export function readLearning(db, studentId, feeSessionId = undefined, viewerId = studentId) {
   const student =
     typeof studentId === 'string' &&
     db.prepare("SELECT classId FROM users WHERE id=? AND role='student'").get(studentId)
@@ -99,7 +99,7 @@ export function readLearning(db, studentId, feeSessionId = undefined) {
   `,
     )
     .all(classId, activeId)
-  const billing = readFees(db, feeSessionId, studentId)
+  const billing = readFees(db, feeSessionId, studentId, viewerId)
   return {
     sessions,
     ...catalog(db, classId, attendance, exams),

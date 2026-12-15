@@ -1,6 +1,15 @@
+import { useBranding } from './school-brand'
 import { useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, ContactRound, GraduationCap, Printer, Search } from 'lucide-react'
-import { compare, matches, schoolName, schoolYear, teacherSubjects, type Actions, type Person } from './model'
+import {
+  compare,
+  matches,
+  schoolYear,
+  teacherSubjects,
+  type Actions,
+  type Person,
+  type School,
+} from './model'
 import { Avatar, Empty, initials } from './ui'
 import './id-cards.css'
 
@@ -52,6 +61,7 @@ function Barcode({ id }: { id: string }) {
 }
 
 function IdentityCard({ card, year }: { card: Card; year: string }) {
+  const { name: schoolName, logo } = useBranding()
   const { person, role, detail } = card
   const length = person.name.length
   const fontSize = length > 80 ? 2.4 : length > 54 ? 3 : length > 34 ? 3.7 : length > 20 ? 4.5 : 5.3
@@ -67,7 +77,7 @@ function IdentityCard({ card, year }: { card: Card; year: string }) {
           <path d="M327 66q59-5 113-55v55Z" fill="var(--card-accent)" opacity=".7" />
           <path d="M382 66q29-3 58-24v24Z" fill="#ffd873" />
         </svg>
-        <img src="/classwell.svg" alt="" />
+        <img style={{ objectFit: 'contain' }} src={logo || '/classwell.svg'} alt="" />
         <div>
           <b style={{ fontSize: schoolName.length > 30 ? '3.5cqw' : undefined }}>{schoolName}</b>
           <span>{year}</span>
@@ -98,18 +108,8 @@ function IdentityCard({ card, year }: { card: Card; year: string }) {
   )
 }
 
-export function IdCards({ school }: Actions) {
-  const [teachers, setTeachers] = useState(false)
-  const [filter, setFilter] = useState('')
-  const [query, setQuery] = useState('')
-  const [selection, setSelection] = useState<string[]>([])
-  const [previewId, setPreviewId] = useState('')
-  const list = useRef<HTMLDivElement>(null)
-  const year = schoolYear(school)
+function identityCards(school: School) {
   const classes = new Map(school.classes.map((c) => [c.id, c.name]))
-  const people = teachers ? school.teachers : school.students
-  const category = teachers ? 'teachers' : 'students'
-  const groups = teachers ? school.subjects : school.classes
   const cards = new Map<string, Card>()
   for (const person of school.students) {
     cards.set(person.id, { person, role: 'Student', detail: classes.get(person.classId || '') || '' })
@@ -120,6 +120,49 @@ export function IdCards({ school }: Actions) {
       .join(' · ')
     cards.set(person.id, { person, role: 'Teacher', detail })
   }
+  return cards
+}
+
+export function PersonalCard({ school, personId }: { school: School; personId: string }) {
+  const card = identityCards(school).get(personId)
+  const year = schoolYear(school)
+  if (!card) return <Empty title="No card available" />
+  return (
+    <div className="idc-page">
+      <section className="panel idc-preview" aria-label="Card preview">
+        <div className="panel-head">
+          <h2>ID card</h2>
+          <button className="secondary" onClick={() => window.print()}>
+            <Printer />
+            Print / Save PDF
+          </button>
+        </div>
+        <div className="idc-stage">
+          <IdentityCard card={card} year={year} />
+        </div>
+        <p className="idc-hint">
+          Print at 100% scale for a standard 85.6 × 54 mm card. Choose Save as PDF to download a copy.
+        </p>
+      </section>
+      <div className="idc-sheet">
+        <IdentityCard card={card} year={year} />
+      </div>
+    </div>
+  )
+}
+
+export function IdCards({ school }: Actions) {
+  const [teachers, setTeachers] = useState(false)
+  const [filter, setFilter] = useState('')
+  const [query, setQuery] = useState('')
+  const [selection, setSelection] = useState<string[]>([])
+  const [previewId, setPreviewId] = useState('')
+  const list = useRef<HTMLDivElement>(null)
+  const year = schoolYear(school)
+  const people = teachers ? school.teachers : school.students
+  const category = teachers ? 'teachers' : 'students'
+  const groups = teachers ? school.subjects : school.classes
+  const cards = identityCards(school)
   const results = people
     .filter((person) => {
       if (filter) {
@@ -160,7 +203,9 @@ export function IdCards({ school }: Actions) {
   }
   function toggleResults() {
     const matches = new Set(results.map((p) => p.id))
-    setSelection(all ? selection.filter((id) => !matches.has(id)) : [...new Set([...selection, ...matches])])
+    setSelection(
+      all ? selection.filter((id) => !matches.has(id)) : [...new Set([...selection, ...matches])],
+    )
     if (!all) setPreviewId(results[0].id)
   }
 
@@ -176,10 +221,18 @@ export function IdCards({ school }: Actions) {
         <section className="panel idc-picker" aria-label="Choose cardholders">
           <div className="idc-tools">
             <div className="idc-types">
-              <button aria-label="Student cards" aria-pressed={!teachers} onClick={() => changeRole(false)}>
+              <button
+                aria-label="Student cards"
+                aria-pressed={!teachers}
+                onClick={() => changeRole(false)}
+              >
                 <GraduationCap size={18} /> Students
               </button>
-              <button aria-label="Teacher cards" aria-pressed={teachers} onClick={() => changeRole(true)}>
+              <button
+                aria-label="Teacher cards"
+                aria-pressed={teachers}
+                onClick={() => changeRole(true)}
+              >
                 <ContactRound size={17} /> Teachers
               </button>
             </div>
@@ -304,8 +357,8 @@ export function IdCards({ school }: Actions) {
             )}
           </div>
           <p className="idc-hint">
-            Print the selected cards at 100% scale for a standard 85.6 × 54 mm size. Choose Save as PDF in the
-            print dialog to download them.
+            Print the selected cards at 100% scale for a standard 85.6 × 54 mm size. Choose Save as PDF
+            in the print dialog to download them.
           </p>
         </section>
       </div>

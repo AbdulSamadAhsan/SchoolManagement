@@ -1,9 +1,10 @@
+import { checkFeeChange } from './online.mjs'
 import { schoolDate, schoolSession } from './academics.mjs'
 import { nextId } from './database.mjs'
 import { amount, field, maxAmount, RequestError } from './validation.mjs'
 
-// All values are integer hundredths of the school's currency. Payments are
-// manually recorded receipts and never initiate transfers.
+// All values are integer hundredths of the school's currency. Each receipt
+// is recorded here after manual entry or online payment verification.
 export const schema = `
   CREATE TABLE IF NOT EXISTS fees (
     id TEXT PRIMARY KEY,
@@ -52,7 +53,7 @@ function applyAdjustment(fee, { id, type, amountMinor, reason, date, voided }) {
   if (!entry.voided) fee.amountMinor += adjustmentDelta(entry)
 }
 
-export function read(db, selectedSessionId, studentId = null) {
+export function read(db, selectedSessionId, studentId = null, viewerId = studentId) {
   const feeSessionId =
     selectedSessionId === undefined
       ? db.prepare('SELECT id FROM academic_sessions WHERE active=1').get().id
@@ -75,12 +76,17 @@ export function read(db, selectedSessionId, studentId = null) {
   const receipts = db
     .prepare(
       `
-    SELECT p.* FROM payments p JOIN fees f ON f.id=p.feeId
+    SELECT p.*, o.payerId, o.method FROM payments p JOIN fees f ON f.id=p.feeId
+    LEFT JOIN online_requests o ON o.paymentId=p.id
     WHERE f.sessionId=? AND (? IS NULL OR f.studentId=?) ORDER BY p.date DESC, p.rowid DESC
   `,
     )
     .all(...scope)
-  for (const { feeId, voided, ...payment } of receipts) {
+  for (const { feeId, voided, payerId, method, ...payment } of receipts) {
+    // Families can see that a charge was paid. Only the payer and administrator
+    // see the bank or card provider's original reference.
+    if (studentId && payerId && viewerId !== payerId)
+      payment.reference = method === 'card' ? 'Card payment' : 'Bank transfer'
     ledger.get(feeId).payments.push({ ...payment, voided: Boolean(voided) })
   }
   return { feeSessionId, fees }
@@ -341,6 +347,7 @@ function recordAdjustment(db, method, id, input, session) {
 
 export function edit(db, method, collection, id, input) {
   const session = schoolSession(db, input.sessionId)
+  checkFeeChange(db, method, collection, id, input)
   let change
   if (collection === 'fees') change = editFee(db, method, id, input, session)
   else if (collection === 'payments') change = recordPayment(db, method, id, input, session)

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { ArrowRight, CalendarRange, Check, CircleAlert, Ellipsis, Pencil, Plus, Trash2 } from 'lucide-react'
 import {
   managementPages,
@@ -15,6 +15,7 @@ import { Transport } from './transport'
 import { Attendance } from './attendance'
 import { StudentFees } from './student-fees'
 import { Fees } from './fees'
+
 import { Finance } from './finance'
 import { Timetable } from './timetable'
 import { Exams } from './exams'
@@ -23,6 +24,8 @@ import { CalendarPage } from './calendar'
 import { Reports } from './reports'
 import { IdCards } from './id-cards'
 import { Library, Inventory } from './resources'
+
+const Analytics = lazy(() => import('./analytics').then((m) => ({ default: m.Analytics })))
 
 const modules = {
   attendance: Attendance,
@@ -256,7 +259,7 @@ export function FinancialRecords({
   page,
   onLoaded,
   ...props
-}: ManagementProps & { page: 'fees' | 'finance' | 'myfees'; onLoaded: (next: State) => void }) {
+}: ManagementProps & { page: 'fees' | 'finance' | 'analytics' | 'myfees'; onLoaded: (next: State) => void }) {
   const { school, session } = props
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
@@ -283,6 +286,18 @@ export function FinancialRecords({
       current = false
     }
   }, [ready, personal, session.id, attempt, onLoaded, school])
+  if (ready && page === 'analytics')
+    return (
+      <Suspense
+        fallback={
+          <div className="panel empty" role="status">
+            Loading reports…
+          </div>
+        }
+      >
+        <Analytics {...props} />
+      </Suspense>
+    )
   if (ready && personal) return <StudentFees {...props} />
   if (ready) return page === 'fees' ? <Fees {...props} /> : <Finance {...props} />
   return (
@@ -319,7 +334,7 @@ export function Management({
 } & Actions) {
   const sessions = actions.school.academicSessions || []
   const [sessionId, setSessionId] = useState('')
-  const financial = page === 'fees' || page === 'finance'
+  const financial = page === 'fees' || page === 'finance' || page === 'analytics'
   const session =
     financial && feeSessionId !== undefined
       ? sessions.find((s) => s.id === feeSessionId)
@@ -378,7 +393,7 @@ export function Management({
         <View key={session.id} session={session} onPendingChange={onPendingChange} {...actions} />
       ) : (
         <FinancialRecords
-          page={page === 'fees' ? 'fees' : 'finance'}
+          page={page === 'analytics' ? page : page === 'fees' ? 'fees' : 'finance'}
           key={session.id}
           session={session}
           onLoaded={onFeesLoaded}

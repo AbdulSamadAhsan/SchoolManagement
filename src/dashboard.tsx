@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react'
 import {
+  LayoutGrid,
+  BellRing,
+  Megaphone,
   ArrowRight,
   ArrowUpRight,
   BookOpen,
@@ -15,6 +18,7 @@ import {
   classMembers,
   labelFor,
   managementPages,
+  officePages,
   serverTime,
   stats,
   teacherSubjects,
@@ -55,6 +59,10 @@ export function ActivityList({ activity }: { activity: Activity[] }) {
     library: ['peach', managementPages.library.icon],
     inventory: ['yellow', managementPages.inventory.icon],
     idcard: ['blue', managementPages.idcards.icon],
+    branding: ['peach', officePages.branding.icon],
+    publication: ['blue', officePages.notices.icon],
+    campus: ['lilac', officePages.hostel.icon],
+    workbook: ['mint', officePages.excel.icon],
   }
   return (
     <ol className="activity-list">
@@ -197,13 +205,23 @@ function Welcome({ school, open }: Actions) {
           {date}
         </p>
       </div>
-      {school.user.role === 'admin' && <QuickAdd open={open} />}
+      {school.user.role === 'admin' && (
+        <div className="office-launch">
+          <button className="secondary" aria-label="School tools" onClick={() => open({ type: 'tools' })}>
+            <LayoutGrid size={17} />
+            <span>School tools</span>
+          </button>
+          <QuickAdd open={open} />
+        </div>
+      )}
     </div>
   )
 }
 export function Dashboard(actions: Actions) {
   const { school, navigate, open } = actions
   const { role } = school.user
+  const published = school.notices?.filter((n) => n.status === 'Published') || []
+  const due = school.online?.balances.filter((b) => school.feeReminders?.feeIds.includes(b.feeId)) || []
   const admin = role === 'admin'
   const family = role === 'parent' || role === 'student'
   const teacher = role === 'teacher' && school.teachers.find((t) => t.id === school.user.id)
@@ -211,7 +229,45 @@ export function Dashboard(actions: Actions) {
   return (
     <>
       <Welcome {...actions} />
+      {(published.length > 0 || (family && due.length > 0)) && (
+        <div className="school-alerts">
+          {published.length > 0 && (
+            <button onClick={() => navigate('notices')}>
+              <Megaphone size={19} />
+              <span>
+                <b>{published.length === 1 ? 'Notice' : published.length + ' notices'}</b> ·{' '}
+                {published[0].title}
+              </span>
+              <ChevronRight size={18} />
+            </button>
+          )}
+          {family && due.length > 0 && (
+            <button onClick={() => navigate('online')}>
+              <BellRing size={19} />
+              <span>
+                <b>{due.length === 1 ? 'Fee reminder' : due.length + ' fee reminders'}</b> · {due[0].name} for{' '}
+                {school.students.find((s) => s.id === due[0].studentId)?.name} · Due {due[0].dueDate}
+                {school.feeReminders?.message && <small>{school.feeReminders.message}</small>}
+              </span>
+              <ChevronRight size={18} />
+            </button>
+          )}
+        </div>
+      )}
       <StatCards {...actions} items={admin ? stats : ['classes', 'subjects']} />
+      {role === 'parent' && (
+        <section className="panel family-links" aria-label="Family tools">
+          {(['family', 'diary', 'online', 'childleave', 'meetings', 'services'] as const).map((key) => {
+            const { title, icon: Icon } = officePages[key]
+            return (
+              <button key={key} onClick={() => navigate(key)}>
+                <Icon size={18} />
+                {title}
+              </button>
+            )
+          })}
+        </section>
+      )}
       <div className="overview">
         {(teacher || role === 'student') && <PortalTools {...actions} />}
         {!teacher && (

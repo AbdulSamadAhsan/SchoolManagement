@@ -29,15 +29,33 @@
     "test:student-fees": "node tests/student-fees.mjs",
     "test:student-reports": "node tests/student-reports.mjs",
     "test:portal": "npm run test:teaching && npm run test:coursework && npm run test:messages && npm run test:leave && npm run test:learning && npm run test:student-fees && npm run test:student-reports",
-    "test:admin": "npm run test:management && npm run test:billing && npm run test:finance && npm run test:reports && npm run test:staff && npm run test:calendar && npm run test:resources && npm run test:id-cards"
+    "test:admin": "npm run test:management && npm run test:billing && npm run test:finance && npm run test:reports && npm run test:staff && npm run test:calendar && npm run test:resources && npm run test:id-cards",
+    "test:analytics": "node tests/analytics.mjs",
+    "test:campus": "node tests/campus.mjs",
+    "test:contact": "node tests/contact.mjs",
+    "test:enrollment": "node tests/enrollment.mjs",
+    "test:family": "node tests/family.mjs",
+    "test:online": "node tests/online.mjs",
+    "test:planner": "node tests/planner.mjs",
+    "test:progress": "node tests/progress.mjs",
+    "test:publications": "node tests/publications.mjs",
+    "test:quizzes": "node tests/quizzes.mjs",
+    "test:services": "node tests/services.mjs",
+    "test:workbooks": "node tests/workbooks.mjs",
+    "test:settings": "node tests/settings.mjs",
+    "test:office": "npm run test:analytics && npm run test:campus && npm run test:contact && npm run test:enrollment && npm run test:family && npm run test:online && npm run test:planner && npm run test:progress && npm run test:publications && npm run test:quizzes && npm run test:services && npm run test:workbooks && npm run test:settings",
+    "test:browser": "npm run test:flows && npm run test:transport && npm run test:admin && npm run test:portal && npm run test:office"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5.3.1",
     "@fontsource-variable/manrope": "^5.3.2",
     "@vercel/blob": "^2.9.0",
+    "fflate": "0.8.4",
     "lucide-react": "^1.91.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "read-excel-file": "9.3.28",
+    "write-excel-file": "4.1.17"
   },
   "devDependencies": {
     "@types/react": "^19.3.4",

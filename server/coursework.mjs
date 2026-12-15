@@ -36,6 +36,12 @@ export const schema = `
     UNIQUE(courseworkId,studentId)
   );
   CREATE INDEX IF NOT EXISTS submissions_by_student ON submissions(studentId);
+  CREATE TABLE IF NOT EXISTS submission_feedback (
+    submissionId TEXT PRIMARY KEY REFERENCES submissions(id) ON DELETE CASCADE,
+    score INTEGER NOT NULL CHECK(score BETWEEN 0 AND 100),
+    comment TEXT NOT NULL,
+    reviewedAt TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS local_submission_files (
     id TEXT PRIMARY KEY REFERENCES submissions(id) ON DELETE CASCADE,
     content BLOB NOT NULL
@@ -217,7 +223,8 @@ function visibleSubmissions(db, user, id = null) {
   return db
     .prepare(
       `
-    SELECT s.*,u.name AS studentName,w.dueDate FROM submissions s
+    SELECT s.*,u.name AS studentName,w.dueDate,g.score,g.comment,g.reviewedAt FROM submissions s
+    LEFT JOIN submission_feedback g ON g.submissionId=s.id
     JOIN coursework w ON w.id=s.courseworkId
     JOIN users u ON u.id=s.studentId AND u.classId=w.classId
     JOIN academic_sessions a ON a.id=w.sessionId AND a.active=1
@@ -231,11 +238,14 @@ function visibleSubmissions(db, user, id = null) {
 }
 
 export function readSubmissions(db, user) {
-  return visibleSubmissions(db, user).map(({ fileKey, fileName, fileSize, dueDate, ...row }) => ({
-    ...row,
-    late: row.submittedAt.slice(0, 10) > dueDate,
-    file: fileKey ? { name: fileName, size: fileSize } : null,
-  }))
+  return visibleSubmissions(db, user).map(
+    ({ fileKey, fileName, fileSize, dueDate, score, comment, reviewedAt, ...row }) => ({
+      ...row,
+      ...(reviewedAt ? { feedback: { score, comment, reviewedAt } } : {}),
+      late: row.submittedAt.slice(0, 10) > dueDate,
+      file: fileKey ? { name: fileName, size: fileSize } : null,
+    }),
+  )
 }
 
 function saveFile(db, files, table, id, previous, upload) {
@@ -257,6 +267,8 @@ export function editSubmission(db, user, method, id, input, files) {
     if (id && !current) throw new RequestError('Submission unavailable.', 404)
     if (current && current.revision !== input.revision)
       throw new RequestError('Your submission changed. Refresh and try again.', 409)
+    if (current?.reviewedAt)
+      throw new RequestError('This submission has been graded. Ask your teacher to reopen it.', 409)
     const courseworkId = current?.courseworkId ?? field(input.courseworkId, 'Homework or assignment', true)
     const item = visible(db, user, courseworkId)[0]
     if (!item) throw new RequestError('Homework or assignment unavailable.', 404)
@@ -291,4 +303,39 @@ export function editSubmission(db, user, method, id, input, files) {
     }
     if (replacing) saveFile(db, files, 'local_submission_files', id, current?.fileKey, upload)
   })
+}
+
+export function editFeedback(db, user, method, id, input) {
+  if (user.role !== 'teacher') throw new RequestError('Teacher access required.', 403)
+  if (!id || !['PATCH', 'DELETE'].includes(method)) throw new RequestError('Method not allowed.', 405)
+  transaction(db, () => {
+    const [entry] = visibleSubmissions(db, user, id)
+    if (!entry) throw new RequestError('Submission unavailable.', 404)
+    if (entry.revision !== input.revision)
+      throw new RequestError('This submission changed. Reload it before grading.', 409)
+    if (method === 'DELETE') {
+      if (!entry.reviewedAt) throw new RequestError('The work has no grade to remove.', 409)
+      db.prepare('DELETE FROM submission_feedback WHERE submissionId=?').run(id)
+    } else {
+      if (!Number.isInteger(input.score) || input.score < 0 || input.score > 100)
+        throw new RequestError('Enter a whole number from 0 to 100.')
+      const comment = plainText(input.comment ?? '')
+      if (comment.length > 1000) throw new RequestError('Use up to 1,000 characters for feedback.')
+      db.prepare('INSERT OR REPLACE INTO submission_feedback VALUES(?,?,?,?)').run(
+        id,
+        input.score,
+        comment,
+        new Date().toISOString(),
+      )
+    }
+    db.prepare('UPDATE submissions SET revision=revision+1 WHERE id=?').run(id)
+  })
+}
+export function downloadChildFile(db, user, studentId, id, files) {
+  if (
+    user.role !== 'parent' ||
+    !db.prepare('SELECT 1 FROM parent_students WHERE parentId=? AND studentId=?').get(user.id, studentId)
+  )
+    throw new RequestError('Select a linked child.', 403)
+  return downloadFile(db, { role: 'student', id: studentId }, id, files)
 }

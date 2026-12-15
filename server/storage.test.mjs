@@ -1067,3 +1067,163 @@ test('students can submit and retrieve only their own work and billing records a
   await one('payments', { feeId: fees.fees[0].id }, 403)
   assert.equal((await one()).learning.feeSessionId, school.feeSessionId)
 })
+
+test('the school publishes only branding before login and limits updating it to administrators', async () => {
+  const { visitor, storage } = snapshotStore()
+  const admin = visitor(),
+    guest = visitor()
+  await admin('login', accounts.admin)
+  const branding = { name: 'River School', tagline: 'Keep exploring', accent: 'ocean', logo: '', revision: 0 }
+  await admin('branding', { ...branding, logo: 'data:image/svg+xml;base64,PHN2Zy8+' }, 400)
+  await admin('branding', { ...branding, logo: 'data:image/png;base64,bm90IHBuZw==' }, 400)
+  await admin('branding', { ...branding, accent: 'unsupported' }, 400)
+  await admin('branding', branding)
+  await admin('branding', branding, 409)
+  const before = storage.writes
+  const publicState = await guest()
+  assert.equal(storage.writes, before)
+  assert.deepEqual(publicState.branding, { ...branding, revision: 1 })
+  assert.equal(publicState.user, null)
+  assert.deepEqual(publicState.students, [])
+  for (const role of ['student', 'parent', 'teacher']) {
+    const user = visitor()
+    const state = await user('login', accounts[role])
+    assert.deepEqual(state.branding, publicState.branding)
+    for (const key of [
+      'admissions',
+      'promotions',
+      'campusRooms',
+      'vacancies',
+      'visitors',
+      'reminderSettings',
+      'applicants',
+    ])
+      assert.ok(!(key in state))
+    for (const endpoint of [
+      'branding',
+      'reminders',
+      'admissions',
+      'promotions',
+      'applicants',
+      'visitors',
+      'rooms',
+      'workbooks',
+      'certificates',
+      'notices',
+    ])
+      await user(endpoint, branding, 403)
+  }
+})
+
+test('family dashboards limit due reminders to linked outstanding fees and respect the configured audience', async () => {
+  const { visitor } = snapshotStore()
+  const admin = visitor(),
+    student = visitor(),
+    parent = visitor()
+  const school = await admin('login', accounts.admin)
+  const child = (await student('login', accounts.student)).user.id
+  await parent('login', accounts.parent)
+  const session = school.academicSessions.find((s) => s.active)
+  const settings = {
+    ...school.reminderSettings,
+    daysBefore: 7,
+    parents: false,
+    message: 'Contact the office.',
+  }
+  await admin('reminders', { ...settings, daysBefore: 61 }, 400)
+  await admin('reminders', { ...settings, students: false }, 400)
+  await admin('reminders', settings)
+  await admin('reminders', settings, 409)
+  const charge = { sessionId: session.id, dueDate: session.startDate, amountMinor: 12500, name: 'Bus pass' }
+  await admin('fees', { ...charge, studentId: school.students.find((s) => s.id !== child).id })
+  const feeId = (await admin('fees', { ...charge, studentId: child })).fees[0].id
+  assert.equal((await parent()).feeReminders, undefined)
+  assert.deepEqual((await student()).feeReminders.feeIds, [feeId])
+  await admin('reminders', { ...settings, parents: true, revision: 1 })
+  assert.deepEqual((await parent()).feeReminders.feeIds, [feeId])
+  const payment = { sessionId: session.id, feeId, date: session.startDate }
+  await admin('payments', { ...payment, amountMinor: 5000 })
+  assert.equal((await parent()).online.balances[0].balanceMinor, 7500)
+  await admin('adjustments', { ...payment, amountMinor: 7500, reason: 'Award', type: 'scholarship' })
+  assert.equal((await student()).feeReminders, undefined)
+  assert.equal((await parent()).feeReminders, undefined)
+})
+
+test('only the applying guardian may withdraw child leave, and removing links revokes family access', async () => {
+  const { visitor } = snapshotStore()
+  const admin = visitor(),
+    student = visitor(),
+    parent = visitor()
+  await admin('login', accounts.admin)
+  const studentId = (await student('login', accounts.student)).user.id
+  const parentId = (await parent('login', accounts.parent)).user.id
+  const data = { studentId, type: 'sick', startDate: '2030-05-01', endDate: '2030-05-03', reason: 'Rest' }
+  await parent('childleave', { ...data, studentId: 'STU-999' }, 403)
+  const { id } = (await parent('childleave', data)).childLeave[0]
+  assert.equal((await student()).leaveRequests[0].viaParent, true)
+  await student('leave/' + id, { status: 'cancelled' }, 403, 'PATCH')
+  await parent('childleave/' + id, { status: 'cancelled' }, 200, 'PATCH')
+  await student('leave', {
+    type: 'other',
+    reason: 'Personal',
+    startDate: data.startDate,
+    endDate: data.endDate,
+  })
+  assert.equal((await parent()).childLeave.length, 1)
+  const { sessions } = await parent('family/' + studentId)
+  await parent('family/' + studentId + '/' + sessions[0].id)
+  await admin('parents/' + parentId, { studentIds: [] }, 200, 'PATCH')
+  assert.deepEqual((await parent()).childLeave, [])
+  await parent('family/' + studentId, undefined, 403)
+  await parent('family/' + studentId + '/' + sessions[0].id, undefined, 403)
+})
+
+test('grading locks a submission until reopened and family attachment access follows the current link', async () => {
+  const { visitor } = snapshotStore()
+  const admin = visitor(),
+    student = visitor(),
+    parent = visitor(),
+    teacher = visitor()
+  await admin('login', accounts.admin)
+  const {
+    user: { id: studentId },
+    students: [{ classId }],
+  } = await student('login', accounts.student)
+  const parentId = (await parent('login', accounts.parent)).user.id
+  const { teaching } = await teacher('login', accounts.teacher)
+  const subjectId = teaching.subjects.find((s) => s.classIds.includes(classId)).id
+  const file = { name: 'math.txt', data: 'NDU=' }
+  const {
+    coursework: [task],
+  } = await teacher('coursework', {
+    title: 'Review',
+    type: 'assignment',
+    details: 'Answer',
+    subjectId,
+    classId,
+    sessionId: teaching.session.id,
+    dueDate: teaching.session.endDate,
+    file,
+  })
+  const {
+    submissions: [submission],
+  } = await student('submissions', { courseworkId: task.id, details: '45', file })
+  const route = 'feedback/' + submission.id
+  const grade = { score: 95, comment: 'Show your work.', revision: submission.revision }
+  await parent(route, grade, 403, 'PATCH')
+  await student(route, grade, 403, 'PATCH')
+  await teacher(route, { ...grade, score: 101 }, 400, 'PATCH')
+  const graded = (await teacher(route, grade, 200, 'PATCH')).submissions[0]
+  await teacher(route, grade, 409, 'PATCH')
+  assert.equal((await student()).submissions[0].feedback.score, 95)
+  assert.equal((await parent()).familyWork[0].submissions[0].feedback.comment, grade.comment)
+  const path = 'childfiles/' + studentId + '/'
+  assert.deepEqual(await parent(path + task.id), file)
+  assert.deepEqual(await parent(path + submission.id), file)
+  await student('submissions/' + submission.id, { revision: graded.revision, details: 'New' }, 409, 'PATCH')
+  const open = (await teacher(route, { revision: graded.revision }, 200, 'DELETE')).submissions[0]
+  await student('submissions/' + submission.id, { revision: open.revision, details: 'New' }, 200, 'PATCH')
+  await admin('parents/' + parentId, { studentIds: [] }, 200, 'PATCH')
+  assert.deepEqual((await parent()).familyWork, [])
+  await parent(path + task.id, undefined, 403)
+})
