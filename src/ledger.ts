@@ -15,6 +15,7 @@ interface Entry {
 export interface Transaction extends Entry {
   sessionId: string
   revision: number
+  approved?: boolean
 }
 
 export type LedgerRow =

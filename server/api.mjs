@@ -1,3 +1,12 @@
+import * as registry from './registry.mjs'
+import * as studentlife from './studentlife.mjs'
+import * as connect from './connect.mjs'
+import * as faculty from './faculty.mjs'
+import * as checkin from './checkin.mjs'
+import * as care from './care.mjs'
+import * as control from './control.mjs'
+import * as spending from './spending.mjs'
+import { listAudit, trace } from './audit.mjs'
 import { readChat, edit as editContact } from './contact.mjs'
 import { edit as editUpdates } from './planner.mjs'
 import { edit as editQuizzes } from './quizzes.mjs'
@@ -20,6 +29,36 @@ import { downloadFile, editCoursework, editSubmission } from './coursework.mjs'
 import { RequestError, checkCredentials, field } from './validation.mjs'
 
 const officeEditors = {
+  site: registry.edit,
+  transfers: registry.edit,
+  alumni: registry.edit,
+  branches: registry.edit,
+  studyplans: studentlife.edit,
+  portfolios: studentlife.edit,
+  scholarships: studentlife.edit,
+  clubs: studentlife.edit,
+  reservations: studentlife.edit,
+  badges: studentlife.edit,
+  lessons: connect.edit,
+  discussions: connect.edit,
+  replies: connect.edit,
+  tracking: connect.edit,
+  questions: faculty.edit,
+  papers: faculty.edit,
+  syllabus: faculty.edit,
+  recommendations: faculty.edit,
+  checkin: checkin.edit,
+  generate: checkin.edit,
+  substitutes: checkin.edit,
+  concerns: care.edit,
+  consents: care.edit,
+  safety: care.edit,
+  alerts: care.edit,
+  accessroles: control.edit,
+  officers: control.edit,
+  expenses: spending.edit,
+  expensepolicy: spending.edit,
+
   chat: editContact,
   meetings: editContact,
   updates: editUpdates,
@@ -49,7 +88,7 @@ async function readBody(req, path) {
   }
   if (
     req.method === 'DELETE' &&
-    !/^\/api\/(fees|payments|adjustments|payroll|events|coursework|admissions|notices|certificates|rooms|stays|visitors|applicants|vacancies|quizzes|updates|feedback)\//.test(
+    !/^\/api\/(fees|payments|adjustments|payroll|events|coursework|admissions|site|transfers|alumni|branches|studyplans|portfolios|scholarships|clubs|reservations|badges|lessons|discussions|replies|tracking|questions|papers|syllabus|recommendations|checkin|generate|substitutes|concerns|consents|safety|alerts|accessroles|officers|expenses|expensepolicy|notices|certificates|rooms|stays|visitors|applicants|vacancies|quizzes|updates|feedback)\//.test(
       path,
     )
   )
@@ -91,7 +130,7 @@ function session(db, req, res) {
   const current = db
     .prepare(
       `
-    SELECT u.id,u.role,s.expires FROM sessions s JOIN users u ON u.id=s.userId
+    SELECT u.id,u.role,u.name,s.expires FROM sessions s JOIN users u ON u.id=s.userId
     WHERE s.tokenHash=? AND s.expires>?
   `,
     )
@@ -132,6 +171,12 @@ function login(db, failures, input) {
   if (!checkCredentials(db, user, input.password, { failures, email, role: input.role })) {
     throw new RequestError('The sign-in details are incorrect.', 401)
   }
+  if (
+    db.prepare('SELECT 1 FROM inactive_students WHERE studentId=?').get(user.id) ||
+    (user.id.startsWith('OFC-') &&
+      !db.prepare('SELECT 1 FROM office_members WHERE userId=? AND enabled=1').get(user.id))
+  )
+    throw new RequestError('The sign-in details are incorrect.', 401)
   return user.id
 }
 
@@ -141,72 +186,125 @@ export function createApi(db, demo, failures = new Map(), files) {
     if (path === '/api/demo') throw new RequestError('Demo access is disabled.', 403)
     const input = method === 'GET' ? {} : await readBody(req, path)
     const auth = session(db, req, res)
-    let userId = auth.current?.id
-    if (method === 'GET' && path === '/api/state') return auth.state(demo, userId)
-    if (method === 'POST' && path === '/api/logout') {
-      userId = auth.change(null)
-    } else if (method === 'POST' && path === '/api/login') {
-      userId = auth.change(login(db, failures, input))
-    } else {
-      if (!userId) throw new RequestError('Please sign in to continue.', 401)
-      if (method === 'POST' && path === '/api/account') {
-        editOwnAccount(db, userId, auth.tokenHash, input)
+    if (method === 'GET' && path === '/api/website') return registry.publicSite(db)
+    const actor =
+      path === '/api/login'
+        ? typeof input.email === 'string'
+          ? db.prepare('SELECT id,name,role FROM users WHERE email=?').get(input.email.trim())
+          : null
+        : path === '/api/apply'
+          ? null
+          : auth.current
+    if (actor?.id.startsWith('OFC-'))
+      actor.roleName = db
+        .prepare('SELECT r.name FROM office_members m JOIN access_roles r ON r.id=m.roleId WHERE m.userId=?')
+        .get(actor.id)?.name
+    return trace(db, actor, path, method, input, async () => {
+      if (method === 'POST' && path === '/api/apply') return registry.applyPublic(db, input, req)
+      let userId = auth.current?.id
+      if (method === 'GET' && path === '/api/state') return auth.state(demo, userId)
+      if (method === 'POST' && path === '/api/logout') {
+        userId = auth.change(null)
+      } else if (method === 'POST' && path === '/api/login') {
+        userId = auth.change(login(db, failures, input))
       } else {
-        const family = path.match(/^\/api\/family\/(STU-\d+)(?:\/(ACY-\d+))?$/)
-        if (family && method === 'GET') return readFamily(db, auth.current, family[1], family[2])
-        const attachment = path.match(/^\/api\/childfiles\/(STU-\d+)\/((?:ANS|CWK)-\d+)$/)
-        if (attachment && method === 'GET')
-          return downloadChildFile(db, auth.current, attachment[1], attachment[2], files)
-        const route = path.match(/^\/api\/([a-z]+)(?:\/([A-Z]+-\d+))?$/)
-        if (!route) throw new RequestError('Unknown endpoint.', 404)
-        const [, collection, id] = route
-        const { role } = auth.current
-        const portalRoles = {
-          register: ['teacher'],
-          marks: ['teacher'],
-          coursework: ['teacher'],
-          submissions: ['student'],
-          files: ['teacher', 'student'],
-          messages: ['teacher', 'parent'],
-          leave: ['teacher', 'admin', 'student'],
-          myfees: ['student'],
-          online: ['admin', 'student', 'parent'],
-          feedback: ['teacher'],
-          childleave: ['parent'],
-          updates: ['teacher'],
-          quizzes: ['teacher'],
-          attempts: ['student'],
-          meetings: ['parent', 'teacher'],
-          chat: ['teacher', 'student'],
-        }
-        if (Object.hasOwn(portalRoles, collection)) {
-          if (!portalRoles[collection].includes(role)) throw new RequestError('Access denied.', 403)
-        } else if (role !== 'admin') throw new RequestError('Administrator access required.', 403)
-        if (method === 'GET' && id) {
-          if (collection === 'chat') return readChat(db, auth.current, id)
-          if (collection === 'files') return downloadFile(db, auth.current, id, files)
-          if (collection === 'messages') return readThread(db, auth.current, id)
-          if (collection === 'fees' || collection === 'myfees') return auth.state(demo, userId, id)
-        }
-        if (['files', 'myfees'].includes(collection)) throw new RequestError('Method not allowed.', 405)
-        const allowed = id ? ['PATCH', 'DELETE'] : ['POST']
-        if (!allowed.includes(method)) throw new RequestError('Method not allowed.', 405)
-        if (collection === 'coursework') editCoursework(db, auth.current, method, id, input, files)
-        else if (collection === 'submissions') editSubmission(db, auth.current, method, id, input, files)
-        else if (collection === 'register' || collection === 'marks')
-          editTeaching(db, userId, method, collection, id, input)
-        else if (collection === 'messages') editMessage(db, auth.current, method, collection, id, input)
-        else if (collection === 'childleave') editChildLeave(db, auth.current, method, id, input)
-        else if (collection === 'feedback') editFeedback(db, auth.current, method, id, input)
-        else if (collection === 'leave') editLeave(db, auth.current, method, collection, id, input)
-        else if (Object.hasOwn(officeEditors, collection)) {
-          await officeEditors[collection](db, auth.current, method, collection, id, input)
-        } else editRecord(db, method, collection, id, input)
-        if (['fees', 'payments', 'adjustments', 'transactions'].includes(collection)) {
-          return auth.state(demo, userId, input.sessionId)
+        if (!userId) throw new RequestError('Please sign in to continue.', 401)
+        if (method === 'POST' && path === '/api/account') {
+          editOwnAccount(db, userId, auth.tokenHash, input)
+        } else {
+          const family = path.match(/^\/api\/family\/(STU-\d+)(?:\/(ACY-\d+))?$/)
+          if (family && method === 'GET') return readFamily(db, auth.current, family[1], family[2])
+          const attachment = path.match(/^\/api\/childfiles\/(STU-\d+)\/((?:ANS|CWK)-\d+)$/)
+          if (attachment && method === 'GET')
+            return downloadChildFile(db, auth.current, attachment[1], attachment[2], files)
+          const route = path.match(/^\/api\/([a-z]+)(?:\/([A-Z]+-\d+))?$/)
+          if (!route) throw new RequestError('Unknown endpoint.', 404)
+          const [, collection, id] = route
+          const { role } = auth.current
+          control.authorize(db, auth.current, collection, method, input)
+          const portalRoles = {
+            studyplans: ['student'],
+            portfolios: ['student'],
+            scholarships: ['admin', 'student'],
+            clubs: ['admin', 'student'],
+            reservations: ['admin', 'student'],
+            badges: ['admin', 'teacher'],
+            lessons: ['teacher'],
+            discussions: ['teacher', 'student'],
+            replies: ['teacher', 'student'],
+            tracking: ['admin', 'parent'],
+            questions: ['teacher'],
+            papers: ['teacher'],
+            syllabus: ['teacher'],
+            recommendations: ['teacher'],
+            checkin: ['admin', 'teacher', 'student'],
+            substitutes: ['admin', 'teacher'],
+            concerns: ['admin', 'student', 'parent'],
+            consents: ['admin', 'parent'],
+            safety: ['admin', 'parent'],
+            alerts: ['admin', 'parent'],
+            expenses: ['admin', 'teacher'],
+
+            register: ['teacher'],
+            marks: ['teacher'],
+            coursework: ['teacher'],
+            submissions: ['student'],
+            files: ['teacher', 'student'],
+            messages: ['teacher', 'parent'],
+            leave: ['teacher', 'admin', 'student'],
+            myfees: ['student'],
+            online: ['admin', 'student', 'parent'],
+            feedback: ['teacher'],
+            childleave: ['parent'],
+            updates: ['teacher'],
+            quizzes: ['teacher'],
+            attempts: ['student'],
+            meetings: ['parent', 'teacher'],
+            chat: ['teacher', 'student'],
+          }
+          if (Object.hasOwn(portalRoles, collection)) {
+            if (!portalRoles[collection].includes(role)) throw new RequestError('Access denied.', 403)
+          } else if (role !== 'admin') throw new RequestError('Administrator access required.', 403)
+          if (method === 'POST' && path === '/api/audit') return listAudit(db, input)
+          if (method === 'GET' && id) {
+            if (['tracking', 'discussions', 'replies'].includes(collection))
+              return connect.readDetail(db, auth.current, collection, id)
+            if (collection === 'chat') return readChat(db, auth.current, id)
+            if (collection === 'files') return downloadFile(db, auth.current, id, files)
+            if (collection === 'messages') return readThread(db, auth.current, id)
+            if (collection === 'fees' || collection === 'myfees') return auth.state(demo, userId, id)
+          }
+          if (['files', 'myfees'].includes(collection)) throw new RequestError('Method not allowed.', 405)
+          const allowed = id ? ['PATCH', 'DELETE'] : ['POST']
+          if (!allowed.includes(method)) throw new RequestError('Method not allowed.', 405)
+          if (collection === 'transactions') spending.checkLedger(db, id, input)
+          if (collection === 'coursework') editCoursework(db, auth.current, method, id, input, files)
+          else if (collection === 'submissions') editSubmission(db, auth.current, method, id, input, files)
+          else if (collection === 'register' || collection === 'marks')
+            editTeaching(db, userId, method, collection, id, input)
+          else if (collection === 'messages') editMessage(db, auth.current, method, collection, id, input)
+          else if (collection === 'childleave') editChildLeave(db, auth.current, method, id, input)
+          else if (collection === 'feedback') editFeedback(db, auth.current, method, id, input)
+          else if (collection === 'leave') editLeave(db, auth.current, method, collection, id, input)
+          else if (Object.hasOwn(officeEditors, collection)) {
+            await officeEditors[collection](db, auth.current, method, collection, id, input, req)
+          } else editRecord(db, method, collection, id, input)
+          if (['attendance', 'register'].includes(collection)) {
+            const jobs = care.claimAlerts(db)
+            if (jobs.length) {
+              if (files?.afterAttendance) files.afterAttendance(jobs)
+              else await care.deliverAlerts(db, jobs)
+            }
+          }
+          if (
+            ['fees', 'payments', 'adjustments', 'transactions'].includes(collection) ||
+            (collection === 'expenses' && method === 'POST' && role === 'admin')
+          ) {
+            return auth.state(demo, userId, input.sessionId)
+          }
         }
       }
-    }
-    return auth.state(demo, userId)
+      return auth.state(demo, userId)
+    })
   }
 }

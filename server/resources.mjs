@@ -116,9 +116,14 @@ function editBook(db, method, id, input) {
   const usage =
     id &&
     db
-      .prepare('SELECT count(*) AS total,count(*)-count(returnedDate) AS borrowed FROM loans WHERE bookId=?')
+      .prepare(
+        'SELECT count(*) AS total,count(*)-count(returnedDate) AS borrowed FROM loans WHERE bookId=?',
+      )
       .get(id)
   if (previous) {
+    const reserved = db
+      .prepare("SELECT 1 FROM book_reservations WHERE bookId=? AND status='Waiting'")
+      .get(id)
     const removed = retire(
       db,
       'books',
@@ -126,7 +131,8 @@ function editBook(db, method, id, input) {
       method,
       input,
       usage.total,
-      usage.borrowed && 'Return the outstanding copies first.',
+      (usage.borrowed && 'Return the outstanding copies first.') ||
+        (reserved && 'Issue or cancel the outstanding reservations first.'),
     )
     if (removed) return removed
   }
@@ -137,7 +143,8 @@ function editBook(db, method, id, input) {
   if (isbn && !/^(?:\d{9}[\dX]|\d{13})$/.test(isbn))
     throw new RequestError('Enter a 10- or 13-character ISBN or leave the field blank.')
   const copies = count(data.copies, 'Copies', 1)
-  if (usage && copies < usage.borrowed) conflict('The copy count cannot be lower than the number on loan.')
+  if (usage && copies < usage.borrowed)
+    conflict('The copy count cannot be lower than the number on loan.')
   const duplicate = isbn
     ? db.prepare('SELECT id FROM books WHERE isbn=?').get(isbn)
     : db.prepare("SELECT id FROM books WHERE name=? AND author=? AND isbn=''").get(name, author)
@@ -192,6 +199,19 @@ function editLoan(db, method, id, input) {
   if (borrowers.length >= book.copies) conflict('All copies are currently on loan.')
   if (borrowers.some((row) => row.borrowerId === person.id))
     conflict('This borrower already has a copy on loan.')
+  // Hold one copy for each eligible position. If there are spare copies,
+  // borrowers outside the queue can still check those out.
+  const waiting = db
+    .prepare(
+      "SELECT id,studentId,requested FROM book_reservations WHERE bookId=? AND status='Waiting' ORDER BY rowid",
+    )
+    .all(book.id)
+  const hold = waiting.find((r) => r.studentId === person.id)
+  const free = book.copies - borrowers.length
+  if (hold ? waiting.indexOf(hold) >= free : waiting.length >= free)
+    conflict('These copies are reserved. Check the library reservation queue.')
+  if (hold && issuedDate < hold.requested.slice(0, 10))
+    conflict('The issue date cannot precede the reservation.')
   if (
     db
       .prepare('SELECT 1 FROM loans WHERE borrowerId=? AND returnedDate IS NULL AND dueDate<?')
@@ -199,13 +219,20 @@ function editLoan(db, method, id, input) {
   ) {
     conflict('This borrower has an overdue book. Record its return before issuing another book.')
   }
+  const loanId = nextId(db, 'loan')
   db.prepare('INSERT INTO loans (id,bookId,borrowerId,issuedDate,dueDate) VALUES (?,?,?,?,?)').run(
-    nextId(db, 'loan'),
+    loanId,
     book.id,
     person.id,
     issuedDate,
     dueDate,
   )
+  if (hold)
+    db.prepare("UPDATE book_reservations SET status='Issued', closed=?, loanId=? WHERE id=?").run(
+      new Date().toISOString(),
+      loanId,
+      hold.id,
+    )
   return { name: book.name, action: 'was issued to ' + person.name }
 }
 
@@ -275,7 +302,9 @@ function editItem(db, method, id, input) {
   const name = field(data.name, 'Item name', true)
   const location = field(data.location, 'Location')
   const minimum = count(data.minimum === undefined ? 0 : data.minimum, 'Low stock level')
-  const duplicate = db.prepare('SELECT id FROM inventory WHERE name=? AND location=?').get(name, location)
+  const duplicate = db
+    .prepare('SELECT id FROM inventory WHERE name=? AND location=?')
+    .get(name, location)
   if (duplicate && duplicate.id !== id)
     conflict('This item already exists at this location. Update or restore that record.')
   if (previous) {

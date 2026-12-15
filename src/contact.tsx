@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { CalendarPlus, Search } from 'lucide-react'
+import { CalendarPlus, Search, Video } from 'lucide-react'
 import type { Actions } from './model'
 import { Messages, type Conversation } from './messages'
 import { Empty, Modal } from './ui'
@@ -45,7 +45,18 @@ function requestKey(c: Conversation) {
   return c.contactId + '/' + c.studentId
 }
 
+function videoHost(value: string) {
+  try {
+    const url = new URL(value)
+    if (url.protocol === 'https:' && !url.username && !url.password) return url.hostname
+  } catch {
+    return ''
+  }
+  return ''
+}
+
 function Slot({ row }: { row?: Meeting }) {
+  const [video, setVideo] = useState(!!videoHost(row?.location || ''))
   return (
     <>
       <label>
@@ -63,15 +74,24 @@ function Slot({ row }: { row?: Meeting }) {
           ))}
         </select>
       </label>
+      <label className="meeting-video">
+        <input type="checkbox" name="video" checked={video} onChange={(e) => setVideo(e.target.checked)} />
+        Video meeting
+      </label>
       <label>
-        Location or video link
+        {video ? 'Video link (optional)' : 'Location or video link'}
         <input
+          key={String(video)}
           name="location"
-          defaultValue={row?.location}
-          maxLength={180}
-          required
-          placeholder="Room or meeting link"
+          type={video ? 'url' : 'text'}
+          defaultValue={!!videoHost(row?.location || '') === video ? row?.location : ''}
+          maxLength={1800}
+          required={!video}
+          placeholder={video ? 'https://…' : 'Room or meeting link'}
         />
+        {video && (
+          <small>Leave blank to generate a unique Jitsi room. The host may need to sign in on Jitsi.</small>
+        )}
       </label>
     </>
   )
@@ -81,6 +101,7 @@ function slotFields(data: FormData) {
     startsAt: new Date(String(data.get('startsAt'))).toISOString(),
     minutes: Number(data.get('minutes')),
     location: data.get('location'),
+    video: data.has('video'),
   }
 }
 
@@ -229,6 +250,7 @@ export function Meetings({ school, write }: Actions) {
         {rows.map((r) => {
           const person = contacts.get(key(r))
           const review = r.status === 'Pending' && r.requesterId !== school.user.id
+          const host = videoHost(r.location)
           return (
             <div key={r.id} className="meeting-row">
               <div>
@@ -241,8 +263,13 @@ export function Meetings({ school, write }: Actions) {
               <div>
                 <b>{format.format(new Date(r.startsAt))}</b>
                 <small>
-                  {lengthOf(r)} minutes · {r.location}
+                  {lengthOf(r)} minutes · {host || r.location}
                 </small>
+                {host && r.status === 'Scheduled' && Date.parse(r.endsAt) > Date.now() && (
+                  <a className="meeting-join" href={r.location} rel="noopener noreferrer" target="_blank">
+                    <Video size={15} /> Join video
+                  </a>
+                )}
               </div>
               <span className={'meeting-status ' + r.status}>{r.status}</span>
               <div>

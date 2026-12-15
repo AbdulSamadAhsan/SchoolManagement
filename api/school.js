@@ -1,3 +1,4 @@
+import { commitAlerts } from '../server/care-delivery.mjs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -69,15 +70,17 @@ export function handler({
     let folder
     try {
       if (
-        !/^\/api\/(family\/STU-\d+(?:\/ACY-\d+)?|childfiles\/STU-\d+\/(?:ANS|CWK)-\d+|state|login|logout|account|(?:students|teachers|parents|classes|subjects|vehicles|routes|riders|academics|attendance|fees|payments|periods|exams|adjustments|transactions|staffattendance|payroll|grading|events|books|loans|inventory|stock|register|marks|coursework|files|messages|leave|myfees|submissions|feedback|childleave|updates|quizzes|attempts|chat|meetings|admissions|promotions|notices|certificates|rooms|stays|vacancies|applicants|visitors|online|branding|reminders|workbooks)(?:\/[A-Z]+-\d+)?)$/.test(
+        !/^\/api\/(family\/STU-\d+(?:\/ACY-\d+)?|childfiles\/STU-\d+\/(?:ANS|CWK)-\d+|website|apply|audit|state|login|logout|account|(?:students|teachers|parents|classes|subjects|vehicles|routes|riders|academics|attendance|fees|payments|periods|exams|adjustments|transactions|staffattendance|payroll|grading|events|books|loans|inventory|stock|register|marks|coursework|files|messages|leave|myfees|submissions|site|transfers|alumni|branches|studyplans|portfolios|scholarships|clubs|reservations|badges|lessons|discussions|replies|tracking|questions|papers|syllabus|recommendations|checkin|generate|substitutes|concerns|consents|safety|alerts|accessroles|officers|expenses|expensepolicy|feedback|childleave|updates|quizzes|attempts|chat|meetings|admissions|promotions|notices|certificates|rooms|stays|vacancies|applicants|visitors|online|branding|reminders|workbooks)(?:\/[A-Z]+-\d+)?)$/.test(
           path,
         )
       ) {
         throw new RequestError('Unknown endpoint.', 404)
       }
+      const publicSite =
+        (req.method === 'GET' && path === '/api/website') || (req.method === 'POST' && path === '/api/apply')
       const viewLogin = req.method === 'GET' && path === '/api/state'
       if (!/(?:^|;\s*)classwell_auth=[a-f0-9]{64}(?:;|$)/.test(req.headers.cookie || '')) {
-        if (!viewLogin && path !== '/api/login' && path !== '/api/logout')
+        if (!viewLogin && !publicSite && path !== '/api/login' && path !== '/api/logout')
           throw new RequestError('Please sign in to continue.', 401)
       }
       const key = demo ? 'school/seeded.sqlite.gz' : 'school/live.sqlite.gz'
@@ -104,6 +107,10 @@ export function handler({
         },
       })
       const files = attachments(demo, load, save, remove)
+      let smsJobs = []
+      files.afterAttendance = (jobs) => {
+        smsJobs = jobs
+      }
       let state, changed, rejection
       try {
         const changes = db.prepare('SELECT total_changes() as n')
@@ -128,6 +135,7 @@ export function handler({
           }),
         )
       }
+      if (smsJobs.length) await commitAlerts(smsJobs, { key, load, save, folder, demo })
       if (rejection) throw rejection
       sendJson(res, 200, state)
     } catch (err) {

@@ -1,3 +1,4 @@
+import { SimilarityCheck } from './faculty-similarity'
 import { createContext, useContext, useRef, useState } from 'react'
 import {
   BookOpen,
@@ -509,6 +510,7 @@ function Review({
             />
           </label>
         )}
+        {submissions.length > 0 && <SimilarityCheck submissions={submissions} instructions={entry.details} />}
         {results.map((s) => (
           <ResponseCard response={s} teacher write={write} key={s.id + ':' + s.revision} />
         ))}

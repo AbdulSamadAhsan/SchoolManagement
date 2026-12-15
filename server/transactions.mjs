@@ -24,12 +24,24 @@ export function read(db, sessionId) {
   const entries = db
     .prepare('SELECT * FROM ledger_transactions WHERE sessionId=? ORDER BY date DESC, rowid DESC')
     .all(sessionId)
-  return { transactions: entries.map((entry) => ({ ...entry, voided: Boolean(entry.voided) })) }
+  const locked = new Set(
+    db
+      .prepare('SELECT transactionId FROM expense_requests WHERE sessionId=? AND transactionId IS NOT NULL')
+      .all(sessionId)
+      .map((row) => row.transactionId),
+  )
+  return {
+    transactions: entries.map((entry) => ({
+      ...entry,
+      voided: Boolean(entry.voided),
+      ...(locked.has(entry.id) ? { approved: true } : {}),
+    })),
+  }
 }
 
 const fields = ['type', 'name', 'category', 'date', 'amountMinor', 'reference']
 
-function validate(input, current, session) {
+export function validate(input, current, session) {
   const allowed = current ? [...fields, 'sessionId', 'revision'] : [...fields, 'sessionId']
   if (Object.keys(input).some((key) => !allowed.includes(key))) {
     throw new RequestError('Unexpected transaction fields.')
@@ -80,12 +92,13 @@ export function edit(db, method, collection, id, input) {
        SET type=?, name=?, category=?, date=?, amountMinor=?, reference=?, revision=revision+1 WHERE id=?`,
     ).run(...values, id)
   } else {
+    id = nextId(db, 'transaction')
     db.prepare(
       `INSERT INTO ledger_transactions(id, sessionId, type, name, category, date, amountMinor, reference)
        VALUES (?,?,?,?,?,?,?,?)`,
-    ).run(nextId(db, 'transaction'), session.id, ...values)
+    ).run(id, session.id, ...values)
   }
   const [type, name] = values
   const change = current ? 'was updated' : 'was recorded'
-  return { name, action: change + ' as ' + type + ' (' + session.name + ')' }
+  return { id, name, action: change + ' as ' + type + ' (' + session.name + ')' }
 }

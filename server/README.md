@@ -110,3 +110,13 @@ The default school has sample data and four starter accounts. The local server w
 Keep the database outside the static site. Use HTTPS behind a trusted reverse proxy that sets X-Forwarded-Proto. On Vercel the API uses a shared, private Blob snapshot with a separate storage key for each school mode. Use a dedicated store per deployment environment. Keep all credential material out of client build variables. Only public labels such as `VITE_SCHOOL_NAME` and `VITE_ACADEMIC_YEAR` belong in frontend configuration.
 
 This is a sample application. The short password policy and snapshot storage are intended for limited testing with fictional data.
+
+## Role extensions
+
+The migrations run against the existing school and preserve the four original account types. Custom staff use office accounts with a current grant list. Access is checked per request and responses are projected to the fields needed for those tools. Grant changes revoke existing sessions. Custom roles are school-wide. Public applications and CMS pages use only `POST /api/apply` and `GET /api/website`. Public submissions are rate limited and do not authorize login.
+
+Audit entries record successful changes, identifiable failed credential checks, sign-ins and sign-outs. Logs include a UTC timestamp, actor, module, operation, relevant IDs and selected field names. They omit request bodies, credential values and GPS coordinates. The audit table rejects ordinary updates and deletes. This history lives inside the same database as the school. Protect database access, including the school-held Ed25519 teacher signing keys, as privileged access.
+
+For live absence SMS, provision a separate live school and set server-only `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `TWILIO_FROM_NUMBER` in international E.164 format for the sender. Redeploy, enable school alerts and obtain each parent's opt-in. The shared demo always simulates SMS. Only a new current-day absence creates an eligible event. On Vercel, provider calls occur after the attendance snapshot is committed. Use **Check delivery** for eligible Twilio submissions. Acceptance alone does not confirm delivery. Check the status before manual follow-up to avoid duplicate texts.
+
+Browser passkeys require a secure origin and are bound to the site hostname. GPS sharing requires explicit location permission. Only the latest location is used and expired fixes are hidden. Jitsi and school-provided video hosting are external services. Before handling real student data, check the school's provider terms, identity checks, consent, data retention and account security.

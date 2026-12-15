@@ -1,5 +1,5 @@
 import { Alerts } from './alerts'
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Bell,
@@ -57,8 +57,10 @@ import './transport.css'
 import './management.css'
 import './office.css'
 
-function currentRoute(): { page: Page; feeSessionId?: string } {
+const PublicSite = lazy(() => import('./registry').then((m) => ({ default: m.PublicSite })))
+function currentRoute(): { page: Page; feeSessionId?: string; external?: 'website' | 'apply' } {
   const hash = window.location.hash.slice(1)
+  if (hash === 'website' || hash === 'apply') return { page: 'dashboard', external: hash }
   const financial = hash.match(/^(fees|finance|analytics|myfees)\/(.*)$/)
   if (financial)
     return { page: financial[1] as 'fees' | 'finance' | 'analytics' | 'myfees', feeSessionId: financial[2] }
@@ -162,12 +164,14 @@ function Sidebar({
         <nav ref={navRef} aria-label="Main navigation">
           {link('dashboard')}
           {school.user.role === 'admin' ? (
-            adminGroups.map((group) => (
-              <Fragment key={group.title}>
-                <h3>{group.title}</h3>
-                {group.pages.map(link)}
-              </Fragment>
-            ))
+            adminGroups
+              .filter((group) => group.pages.some((key) => accessible(school.user, key)))
+              .map((group) => (
+                <Fragment key={group.title}>
+                  <h3>{group.title}</h3>
+                  {group.pages.map(link)}
+                </Fragment>
+              ))
           ) : (
             <>
               <h3>Academics</h3>
@@ -175,10 +179,14 @@ function Sidebar({
               {link('subjects')}
               {link('students')}
               {link('family')}
+              {link('comparison')}
               {link('diary')}
               {school.user.role === 'teacher' && <h3>Teaching</h3>}
               {school.user.role === 'student' && <h3>Learning</h3>}
               {link('register')}
+              {link('checkin')}
+              {link('classroom')}
+              {link('forum')}
               {link('myattendance')}
               {link('homework')}
               {link('materials')}
@@ -186,6 +194,12 @@ function Sidebar({
               {link('results')}
               {link('schedule')}
               {link('quizzes')}
+              {link('questions')}
+              {link('papers')}
+              {link('syllabus')}
+              {link('workload')}
+              {link('substitutes')}
+              {link('recommendations')}
               {link('progress')}
               {link('updates')}
               <h3>School</h3>
@@ -194,6 +208,12 @@ function Sidebar({
               {link('mytransport')}
               {link('mystaff')}
               {link('services')}
+              {link('studentlife')}
+              {link('approvals')}
+              {link('tracking')}
+              {link('consents')}
+              {link('alerts')}
+              {link('safety')}
               {link('leave')}
               {link('childleave')}
               <h3>Communication</h3>
@@ -201,6 +221,7 @@ function Sidebar({
               {link('messages')}
               {link('chat')}
               {link('meetings')}
+              {link('concerns')}
             </>
           )}
         </nav>
@@ -248,7 +269,7 @@ function Header({
       </button>
       <div className="spacer" />
       {user.role !== 'admin' && <Alerts school={school} navigate={navigate} />}
-      {user.role === 'admin' && (
+      {user.role === 'admin' && !user.pages && (
         <div
           className="notifications"
           onClick={() => {
@@ -287,7 +308,7 @@ function Header({
             <Avatar person={user} size={40} />
             <span>
               <b>{user.name}</b>
-              <small>{roles[user.role]}</small>
+              <small>{user.customTitle || roles[user.role]}</small>
             </span>
             <ChevronDown size={16} />
           </>
@@ -310,7 +331,7 @@ function Header({
 function App() {
   const [state, setState] = useState<State>()
   const [loadError, setLoadError] = useState('')
-  const [{ page, feeSessionId }, setRoute] = useState(currentRoute)
+  const [{ page, feeSessionId, external }, setRoute] = useState(currentRoute)
   const pendingAttendance = useRef<Page | null>(null)
   const trackPending = useCallback(
     (pending: boolean) => {
@@ -439,6 +460,16 @@ function App() {
         'homework',
         'materials',
         'diary',
+        'approvals',
+        'recommendations',
+        'consents',
+        'concerns',
+        'alerts',
+        'studentlife',
+        'safety',
+        'classroom',
+        'forum',
+        'substitutes',
         'childleave',
         'notices',
         'updates',
@@ -515,7 +546,17 @@ function App() {
   const active = state.user && accessible(state.user, page) ? page : 'dashboard'
   return (
     <BrandContext.Provider value={branding}>
-      {!state.user ? (
+      {external ? (
+        <Suspense
+          fallback={
+            <div className="loading">
+              <Brand />
+            </div>
+          }
+        >
+          <PublicSite page={external} school={state} />
+        </Suspense>
+      ) : !state.user ? (
         <Login write={write} />
       ) : (
         <>

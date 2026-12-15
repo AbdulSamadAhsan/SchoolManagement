@@ -1,0 +1,263 @@
+.sl-tabs,
+.sl-actions,
+.sl-reserve-tools,
+.sl-row,
+.sl-roster > div,
+.sl-status,
+.sl-link {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.sl-tabs {
+  padding: 7px;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 20px;
+}
+.sl-tabs button {
+  flex: auto;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--sub);
+  min-height: 40px;
+  border-radius: 10px;
+  padding: 7px 10px;
+}
+.sl-tabs button:hover,
+.sl-tabs button[aria-pressed='true'] {
+  background: #e0f4eb;
+  color: var(--green);
+}
+.sl-heading {
+  flex-wrap: wrap;
+  gap: 15px;
+}
+.sl-heading small {
+  margin-top: 4px;
+}
+.sl-actions {
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+.sl-actions select,
+.sl-reserve-tools select {
+  max-width: 100%;
+  width: auto;
+  flex: 1;
+  min-width: 120px;
+}
+.sl-actions select {
+  max-width: min(250px, 100%);
+}
+.sl-actions .secondary,
+.sl-actions .primary {
+  padding-inline: 13px;
+}
+.sl-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.sl-pair label {
+  min-width: 0;
+}
+.sl-pair input {
+  padding-inline: 9px;
+}
+.sl-text {
+  display: block;
+  width: 100%;
+  background: white;
+  border-radius: 9px;
+  font:
+    430 14px/1.5 'DM Sans Variable',
+    sans-serif;
+  margin-top: 7px;
+  padding: 9px 12px;
+  resize: vertical;
+  color: inherit;
+  border: 1px solid #dae1e1;
+}
+.sl-progress {
+  display: block;
+  width: calc(100% - 48px);
+  margin: 0 auto 20px;
+  height: 9px;
+  accent-color: var(--green);
+}
+.sl-row,
+.sl-roster > div {
+  padding: 20px 24px;
+  justify-content: space-between;
+  gap: 18px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.sl-row > div:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.sl-row > .sl-actions {
+  max-width: 48%;
+  justify-content: flex-end;
+}
+.sl-row h3 {
+  margin: 6px 0 1px;
+  font-size: 16px;
+}
+.sl-row p,
+.sl-badges p {
+  margin-top: 7px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+.sl-status {
+  width: fit-content;
+  font-size: 12px;
+  font-weight: 650;
+  padding: 5px 9px;
+  border-radius: 9px;
+  gap: 6px;
+}
+.sl-row details {
+  margin-top: 10px;
+}
+.sl-row summary {
+  cursor: pointer;
+  font-weight: 620;
+}
+.sl-link {
+  color: var(--green);
+  font-size: 13px;
+  margin-top: 7px;
+  gap: 5px;
+}
+.sl-roster {
+  background: var(--faint);
+  padding: 9px 20px;
+}
+.sl-roster > div {
+  padding: 10px 5px;
+  border: none;
+}
+.sl-roster > div + div {
+  border-top: 1px solid var(--line);
+}
+.sl-reserve-tools {
+  padding: 0 24px 16px;
+  flex-wrap: wrap;
+}
+.sl-reserve-tools input {
+  flex: 1;
+  min-width: 150px;
+  margin-right: auto;
+  max-width: 390px;
+}
+.sl-reserve-tools select {
+  max-width: 180px;
+}
+.sl-badges {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(255px, 100%), 1fr));
+  gap: 14px;
+  padding: 0 22px 22px;
+}
+.sl-badges article {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 18px;
+  overflow-wrap: anywhere;
+}
+.sl-badges b,
+.sl-score {
+  display: block;
+  margin: 10px 0 2px;
+}
+.sl-badges b {
+  font: 760 16px var(--display);
+}
+.sl-badges p {
+  font-size: 14px;
+  margin-block: 8px;
+}
+.sl-score {
+  font-size: 13px;
+  color: var(--green);
+  font-weight: 640;
+}
+.sl-badges button {
+  margin-top: 14px;
+}
+@media (max-width: 740px) {
+  .sl-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 16px;
+  }
+  .sl-row > .sl-actions {
+    max-width: 100%;
+    justify-content: flex-start;
+  }
+  .sl-row > div:first-child {
+    width: 100%;
+  }
+  .sl-reserve-tools {
+    padding-inline: 16px;
+  }
+  .sl-tabs button {
+    font-size: 13px;
+    padding-inline: 7px;
+  }
+  .sl-tabs {
+    margin-bottom: 14px;
+  }
+  .sl-badges {
+    padding: 0 16px 16px;
+  }
+  .sl-heading .sl-actions:has(select) {
+    width: 100%;
+  }
+  .sl-text {
+    font-size: 16px;
+  }
+}
+@media (max-width: 420px) {
+  .sl-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sl-actions select,
+  .sl-reserve-tools select {
+    width: 100%;
+    max-width: 100%;
+    flex-basis: 100%;
+  }
+  .sl-heading .sl-actions .primary {
+    width: 100%;
+  }
+  .sl-tabs button {
+    flex-basis: 40%;
+  }
+}
+@media print {
+  body:has(.sl-portfolio) {
+    background: #fff;
+  }
+  body:has(.sl-portfolio) :is(aside, .screen, .top, .toast, dialog, .sl-tabs, .page-head, .sl-actions) {
+    display: none !important;
+  }
+  body:has(.sl-portfolio) :is(.workspace, .content) {
+    margin: 0;
+    padding: 0;
+    max-width: none;
+  }
+  .sl-portfolio .sl-row {
+    break-inside: avoid;
+  }
+  .sl-portfolio .sl-row details {
+    display: none;
+  }
+}

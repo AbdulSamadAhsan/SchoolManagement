@@ -1,0 +1,392 @@
+.faculty {
+  --fac-inset: clamp(16px, 2vw, 25px);
+}
+.fac-head,
+.fac-actions,
+.fac-tools,
+.fac-line,
+.fac-ink-head,
+.fac-filters,
+.fac-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.fac-head,
+.fac-actions,
+.fac-filters,
+.fac-line {
+  flex-wrap: wrap;
+}
+.fac-actions button {
+  max-width: 100%;
+}
+.fac-row {
+  padding: var(--fac-inset);
+  border-top: 1px solid var(--line);
+  align-items: start;
+  gap: 16px;
+}
+.fac-flex {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.fac-flex h3 {
+  font: 720 16px/1.45 var(--display);
+  margin-bottom: 6px;
+}
+.fac-flex h3,
+.fac-flex p,
+.fac-paper p {
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+.fac-flex p {
+  color: #45545b;
+  margin-bottom: 7px;
+}
+.fac-flex ol,
+.fac-items ol {
+  padding-left: 1.7em;
+  line-height: 1.7;
+}
+.fac-flex details {
+  margin-top: 9px;
+}
+.fac-flex summary {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--green);
+  cursor: pointer;
+}
+.fac-flex details p {
+  background: var(--faint);
+  padding: 12px;
+  margin-top: 8px;
+  border-radius: 10px;
+}
+.fac-tools {
+  flex: none;
+  gap: 0;
+}
+.fac-line {
+  color: var(--sub);
+  font-size: 13px;
+  gap: 7px;
+  margin-bottom: 8px;
+}
+.fac-line .tone {
+  font-size: 12px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  font-weight: 650;
+}
+.fac-filters {
+  padding: var(--fac-inset);
+  align-items: end;
+  gap: 16px;
+}
+.fac-filters label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--sub);
+  min-width: 0;
+  flex: 1 1 145px;
+}
+.fac-filters select,
+.fac-query .filter-search {
+  color: var(--text);
+  margin-top: 7px;
+}
+.fac-filters .fac-query {
+  flex: 2 1 230px;
+  min-width: 0;
+}
+.fac-summary {
+  color: var(--sub);
+  padding: 0 var(--fac-inset) 17px;
+  font-size: 13px;
+}
+.fac-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 15px;
+}
+.fac-pair select,
+.fac-filters select {
+  text-overflow: ellipsis;
+}
+.fac-text {
+  font:
+    430 14px/1.5 'DM Sans Variable',
+    sans-serif;
+  display: block;
+  resize: vertical;
+  border: 1px solid #dae1e1;
+  width: 100%;
+  margin-top: 7px;
+  border-radius: 9px;
+  padding: 10px 13px;
+}
+.fac-meter {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  width: min(100%, 450px);
+  font-size: 13px;
+  color: var(--sub);
+}
+.faculty progress {
+  width: 100%;
+  height: 9px;
+  border: none;
+  border-radius: 9px;
+  display: block;
+  background: var(--line);
+  accent-color: var(--green);
+  overflow: hidden;
+}
+.faculty progress::-webkit-progress-bar {
+  background: var(--line);
+}
+.faculty progress::-webkit-progress-value {
+  border-radius: 9px;
+  background: var(--green);
+}
+.fac-suggestion,
+.fac-mix {
+  border: 1px solid var(--line);
+  background: var(--faint);
+  padding: 14px;
+  border-radius: 12px;
+  display: grid;
+  gap: 8px;
+}
+.fac-suggestion p {
+  color: var(--sub);
+}
+.fac-mix legend {
+  padding: 2px 5px;
+}
+.fac-mix label {
+  display: grid;
+  grid-template-columns: 1fr 78px 65px;
+  align-items: center;
+  gap: 10px;
+}
+.fac-mix label input {
+  margin: 0;
+}
+.fac-work-body {
+  border-top: 1px solid var(--line);
+  padding: var(--fac-inset);
+}
+.fac-work-body p {
+  margin: 7px 0 14px;
+  overflow-wrap: anywhere;
+  color: var(--sub);
+  line-height: 1.6;
+}
+.fac-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 18px 0;
+}
+.fac-metrics > div {
+  border-radius: 12px;
+  background: #edf7f2;
+  color: var(--green);
+  padding: 15px;
+}
+.fac-metrics strong {
+  font: 750 22px/1.4 var(--display);
+}
+.fac-day {
+  display: grid;
+  grid-template-columns: 90px 1fr 68px;
+  align-items: center;
+  font-size: 13px;
+  gap: 10px;
+  padding: 6px 0;
+}
+.fac-day b {
+  text-align: right;
+}
+.faculty .fac-warning {
+  border-radius: 9px;
+  padding: 12px;
+  color: #855506;
+  background: #fff7dd;
+}
+.fac-ink-head {
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.fac-ink-head button {
+  color: var(--green);
+}
+.fac-ink {
+  cursor: crosshair;
+  width: 100%;
+  background: var(--faint);
+  border: 1px dashed var(--sub);
+  border-radius: 12px;
+  touch-action: none;
+}
+.fac-paper-controls > .fac-actions {
+  padding: 16px var(--fac-inset);
+  border-top: 1px solid var(--line);
+}
+.fac-paper-controls .fac-line {
+  margin: 0 auto 0 0;
+}
+.fac-paper {
+  margin: 22px auto;
+  max-width: 800px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: clamp(18px, 4vw, 48px);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  color: #192330;
+}
+.fac-paper header {
+  text-align: center;
+  padding-bottom: 18px;
+  border-bottom: 2px solid;
+  margin-bottom: 18px;
+}
+.fac-paper header h2 {
+  font-size: 22px;
+  margin: 12px 0;
+}
+.fac-paper header div {
+  font-weight: 700;
+  font-size: 16px;
+}
+.fac-student {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 18px;
+}
+.fac-student span {
+  display: flex;
+  gap: 10px;
+}
+.fac-student span:after {
+  content: '';
+  border-bottom: 1px dotted;
+  flex: 1;
+}
+.fac-paper > p {
+  margin-top: 15px;
+}
+.fac-items {
+  padding-left: 25px;
+}
+.fac-items > li {
+  margin-top: 20px;
+  break-inside: avoid;
+}
+.fac-items > li::marker {
+  font-weight: bold;
+}
+.fac-items > li > b {
+  float: right;
+  padding-left: 10px;
+}
+.fac-answer {
+  padding: 8px 12px;
+  background: #e4f5ee;
+  color: #06644b;
+  border-radius: 7px;
+  margin-top: 8px;
+}
+.fac-paper footer {
+  border-top: 1px solid var(--line);
+  padding-top: 15px;
+  margin-top: 28px;
+  break-inside: avoid;
+}
+@media (max-width: 760px) {
+  .fac-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .fac-row {
+    gap: 8px;
+  }
+  .fac-tools {
+    flex-direction: column;
+  }
+  .fac-row > .entry-icon {
+    display: none;
+  }
+}
+@media (max-width: 540px) {
+  .fac-filters label,
+  .fac-filters .fac-query {
+    flex-basis: 100%;
+  }
+  .fac-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fac-head .fac-actions {
+    width: 100%;
+    justify-content: start;
+  }
+  .fac-head .fac-actions button {
+    flex: 1;
+    padding-inline: 12px;
+  }
+  .fac-metrics > div {
+    padding: 9px;
+  }
+  .fac-metrics strong {
+    font-size: 18px;
+  }
+  .fac-mix label {
+    grid-template-columns: 1fr 67px 42px;
+    gap: 5px;
+  }
+}
+@page faculty-paper {
+  size: A4 portrait;
+  margin: 15mm;
+}
+@media print {
+  body:has(.fac-print) {
+    page: faculty-paper;
+    background: white;
+    overflow: visible;
+  }
+  body:has(.fac-print)
+    :is(aside, .top, .toast, .screen, .page-head, .fac-filters, .fac-paper-controls, dialog) {
+    display: none !important;
+  }
+  body:has(.fac-print) :is(.workspace, .content),
+  .fac-print .panel,
+  .fac-print .fac-paper {
+    padding: 0;
+    margin: 0;
+    max-width: none;
+    width: 100%;
+    border: 0;
+    box-shadow: none;
+  }
+  .fac-print {
+    page: faculty-paper;
+    display: block;
+    --fac-inset: 10px;
+    print-color-adjust: exact;
+  }
+  .fac-row,
+  .fac-work-body {
+    break-inside: avoid;
+  }
+  .fac-print .fac-paper {
+    font-size: 11pt;
+  }
+}

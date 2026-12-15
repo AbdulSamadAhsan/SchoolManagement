@@ -185,15 +185,15 @@ function stay(db, method, id, input, now) {
     .prepare("SELECT id,name FROM users WHERE id=? AND role='student'")
     .get(field(input.studentId, 'Student', true))
   if (!student) throw new RequestError('Student not found.', 404)
+  if (db.prepare('SELECT 1 FROM inactive_students WHERE studentId=?').get(student.id))
+    conflict('Only active students can be assigned a bed.')
   if (db.prepare('SELECT 1 FROM hostel_stays WHERE studentId=? AND departure IS NULL').get(student.id)) {
     conflict('This student already has a bed. Release it before moving them.')
   }
   const bed = count(input.bed, 'Bed number')
   if (bed > room.capacity) throw new RequestError('Choose a bed in this room.')
   if (
-    db
-      .prepare('SELECT 1 FROM hostel_stays WHERE roomId=? AND bed=? AND departure IS NULL')
-      .get(room.id, bed)
+    db.prepare('SELECT 1 FROM hostel_stays WHERE roomId=? AND bed=? AND departure IS NULL').get(room.id, bed)
   ) {
     conflict('This bed is already occupied.')
   }
@@ -226,8 +226,7 @@ function vacancy(db, method, id, input) {
   const type = values.type
   if (!['Teaching', 'Support'].includes(type)) throw new RequestError('Choose a staff type.')
   if (old) {
-    if (used && type !== old.type)
-      conflict('This vacancy already has applications. Keep its staff type.')
+    if (used && type !== old.type) conflict('This vacancy already has applications. Keep its staff type.')
     if (filled(db, id) > openings) conflict('The number of openings must cover all existing hires.')
     db.prepare('UPDATE job_vacancies SET name=?,department=?,type=?,openings=? WHERE id=?').run(
       name,
@@ -289,11 +288,7 @@ function applicant(db, method, id, input, now) {
       conflict('A school account already uses this email.')
     // A hire creates a directory profile only. Admins enable sign-in and assign subjects in Teachers.
     teacherId = nextId(db, 'teacher')
-    db.prepare("INSERT INTO users(id,role,name,email) VALUES(?,'teacher',?,?)").run(
-      teacherId,
-      name,
-      email,
-    )
+    db.prepare("INSERT INTO users(id,role,name,email) VALUES(?,'teacher',?,?)").run(teacherId, name, email)
   }
   db.prepare(
     'UPDATE job_applicants SET name=?,email=?,phone=?,notes=?,stage=?,teacherId=?,updated=? WHERE id=?',
@@ -335,9 +330,15 @@ function visitor(db, method, id, input, now) {
     )
     return [name, 'had their visit details updated']
   }
-  db.prepare(
-    'INSERT INTO campus_visits(id,name,phone,host,purpose,badge,arrival) VALUES(?,?,?,?,?,?,?)',
-  ).run(nextId(db, 'visitor'), name, phone, host, purpose, badge, now)
+  db.prepare('INSERT INTO campus_visits(id,name,phone,host,purpose,badge,arrival) VALUES(?,?,?,?,?,?,?)').run(
+    nextId(db, 'visitor'),
+    name,
+    phone,
+    host,
+    purpose,
+    badge,
+    now,
+  )
   return [name, 'checked in as a visitor']
 }
 
@@ -357,10 +358,6 @@ export function edit(db, user, method, collection, id, input = {}) {
   transaction(db, () => {
     const now = new Date().toISOString()
     const [name, action] = handlers[collection](db, method, id, input, now)
-    db.prepare("INSERT INTO activity(kind,name,action,time) VALUES('campus',?,?,?)").run(
-      name,
-      action,
-      now,
-    )
+    db.prepare("INSERT INTO activity(kind,name,action,time) VALUES('campus',?,?,?)").run(name, action, now)
   })
 }

@@ -9,6 +9,8 @@ import './enrollment.css'
 const statuses = { pending: 'Pending', enrolled: 'Enrolled', declined: 'Declined' }
 interface Applicant {
   id: string
+  receipt: string | null
+  guardianEmail: string | null
   sessionId: string
   classId: string | null
   name: string
@@ -231,6 +233,18 @@ function ApplicationReview({
         {a.id} · Applied {displayTime(a.appliedAt)} · {sessionName(school, a.sessionId)}
       </small>
       <dl>
+        {a.receipt && (
+          <>
+            <dt>Online reference</dt>
+            <dd>{a.receipt}</dd>
+          </>
+        )}
+        {a.guardianEmail && (
+          <>
+            <dt>Guardian email</dt>
+            <dd>{a.guardianEmail}</dd>
+          </>
+        )}
         <dt>{student ? 'Class at entry' : 'Requested class'}</dt>
         <dd>{className(school, a.classId)}</dd>
         {a.birthDate && (
@@ -388,7 +402,17 @@ export function Admissions(actions: Actions) {
   const visible = entries.filter(
     (a) =>
       (!status || a.status === status) &&
-      [a.name, a.id, a.email, a.guardian, a.phone, a.studentId, className(school, a.classId)]
+      [
+        a.name,
+        a.id,
+        a.email,
+        a.guardian,
+        a.phone,
+        a.studentId,
+        a.receipt,
+        a.guardianEmail,
+        className(school, a.classId),
+      ]
         .join(' ')
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
@@ -434,6 +458,7 @@ export function Admissions(actions: Actions) {
               <small>
                 {a.id} · {displayTime(a.appliedAt)}
               </small>
+              {a.receipt && <small>Online · {a.receipt}</small>}
             </div>
             <div>
               <span>{className(school, a.classId)}</span>

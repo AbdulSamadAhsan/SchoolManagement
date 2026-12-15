@@ -1,3 +1,11 @@
+import * as studentlife from './studentlife.mjs'
+import * as connect from './connect.mjs'
+import * as checkin from './checkin.mjs'
+import * as faculty from './faculty.mjs'
+import * as registry from './registry.mjs'
+import * as care from './care.mjs'
+import * as spending from './spending.mjs'
+import * as control from './control.mjs'
 import * as contact from './contact.mjs'
 import * as services from './services.mjs'
 import * as quizzes from './quizzes.mjs'
@@ -60,6 +68,14 @@ export function readState(db, demo, userId, feeSessionId) {
   const teacher = user.role === 'teacher'
   Object.assign(
     result,
+    control.read(db, user),
+    spending.read(db, user),
+    care.read(db, user),
+    registry.read(db, user),
+    faculty.read(db, user),
+    checkin.read(db, user),
+    connect.read(db, user),
+    studentlife.read(db, user),
     planner.read(db, user),
     quizzes.read(db, user),
     services.read(db, user),
@@ -157,5 +173,5 @@ export function readState(db, demo, userId, feeSessionId) {
   } else {
     result.activeSessionName = db.prepare('SELECT name FROM academic_sessions WHERE active=1').get().name
   }
-  return result
+  return control.project(result, control.delegation(db, user))
 }

@@ -1,0 +1,668 @@
+import { useState, useEffect } from 'react'
+import { Download, KeyRound, Pencil, Plus, RefreshCw, Search, Trash2, UserPlus } from 'lucide-react'
+import { request, type Actions } from './model'
+import { SubmitForm } from './forms'
+import { Modal } from './ui'
+import { displayAmount, displayDate, parseAmount } from './billing'
+import { defaultDate } from './attendance'
+import './governance.css'
+
+interface Role {
+  id: string
+  name: string
+  revision: number
+  grants: string[]
+}
+interface Officer {
+  id: string
+  name: string
+  email: string
+  enabled: boolean
+  revision: number
+  roleId: string
+}
+interface Expense {
+  id: string
+  sessionName: string
+  requesterId: string
+  requester: string
+  submitted: string
+  name: string
+  category: string
+  date: string
+  amountMinor: number
+  reference: string
+  status: string
+  note: string
+  reviewer: string | null
+  reviewed: string | null
+  transactionId: string | null
+  voided: number
+}
+export interface GovernanceState {
+  accessControl?: { roles: Role[]; accounts: Officer[]; options: { key: string; label: string }[] }
+  spending?: { submit: boolean; review: boolean; configure: boolean; required: boolean; requests: Expense[] }
+}
+type AccessDialog =
+  { view: 'role'; role?: Role } | { view: 'officer'; officer?: Officer } | { view: 'remove'; role: Role }
+export function Access({ school, write }: Actions) {
+  const { roles, accounts, options } = school.accessControl!
+  const [dialog, show] = useState<AccessDialog>()
+  const close = () => show(undefined)
+  const who = dialog?.view === 'officer' ? dialog.officer : undefined
+  const current = dialog?.view === 'role' ? dialog.role : undefined
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <h1>Roles &amp; permissions</h1>
+          <p className="date">Create staff accounts with access to selected admin tools.</p>
+        </div>
+        <button className="primary" onClick={() => show({ view: 'role' })}>
+          <Plus />
+          New role
+        </button>
+      </div>
+      <section className="panel gov-list">
+        <div className="panel-head">
+          <h2>Custom roles · {roles.length}</h2>
+        </div>
+        {roles.map((role) => (
+          <div key={role.id} className="gov-row">
+            <span className="entry-icon tone mint">
+              <KeyRound size={19} />
+            </span>
+            <div>
+              <b>{role.name}</b>
+              <small>
+                {options
+                  .filter((o) => role.grants.includes(o.key))
+                  .map((o) => o.label)
+                  .join(' · ')}
+              </small>
+            </div>
+            <div className="gov-buttons">
+              <button
+                className="secondary"
+                onClick={() => show({ view: 'role', role })}
+                aria-label={'Edit ' + role.name}
+              >
+                <Pencil />
+                Edit
+              </button>
+              <button
+                className="icon-btn danger"
+                aria-label={'Delete ' + role.name}
+                onClick={() => show({ view: 'remove', role })}
+              >
+                <Trash2 size={17} />
+              </button>
+            </div>
+          </div>
+        ))}
+        {!roles.length && (
+          <p>
+            Create a role for a librarian, accountant or another staff member. The four built-in roles keep
+            their current permissions.
+          </p>
+        )}
+      </section>
+      <section className="panel gov-list">
+        <div className="panel-head">
+          <h2>Staff accounts</h2>
+          <button className="secondary" disabled={!roles.length} onClick={() => show({ view: 'officer' })}>
+            <UserPlus />
+            Add staff
+          </button>
+        </div>
+        {accounts.map((a) => (
+          <div key={a.id} className="gov-row">
+            <div>
+              <b>{a.name}</b>
+              <small>
+                {a.email} · {roles.find((r) => r.id === a.roleId)?.name} · {a.enabled ? 'Active' : 'Paused'}
+              </small>
+            </div>
+            <button
+              className="secondary"
+              onClick={() => show({ view: 'officer', officer: a })}
+              aria-label={'Edit ' + a.name}
+            >
+              <Pencil />
+              Edit
+            </button>
+          </div>
+        ))}
+        {!accounts.length && (
+          <p>Staff sign in with their own email and password. Add a role first to enable staff accounts.</p>
+        )}
+      </section>
+      {dialog?.view === 'role' && (
+        <Modal close={close} title={current ? 'Edit role' : 'New role'} wide>
+          <SubmitForm
+            close={close}
+            submit={current ? 'Save changes' : 'Create role'}
+            onSave={async (d) => {
+              await write(
+                current ? 'accessroles/' + current.id : 'accessroles',
+                { name: d.get('name'), grants: d.getAll('grant'), revision: current?.revision },
+                current ? 'PATCH' : 'POST',
+                'Role saved',
+              )
+              close()
+            }}
+          >
+            <label>
+              Role name
+              <input
+                name="name"
+                defaultValue={current?.name}
+                data-focus
+                required
+                maxLength={55}
+                placeholder="e.g. Librarian"
+              />
+            </label>
+            <div className="gov-options">
+              {options.map((o) => (
+                <label key={o.key}>
+                  <input
+                    type="checkbox"
+                    name="grant"
+                    value={o.key}
+                    defaultChecked={current?.grants.includes(o.key)}
+                  />
+                  {o.label}
+                </label>
+              ))}
+            </div>
+            <p className="muted">
+              Permissions apply across school branches. Directory access includes resetting student, teacher
+              and parent passwords.{current && ' Saving signs affected staff out immediately.'}
+            </p>
+          </SubmitForm>
+        </Modal>
+      )}
+      {dialog?.view === 'remove' && (
+        <Modal close={close} title="Delete role?">
+          <SubmitForm
+            close={close}
+            submit="Delete role"
+            danger
+            onSave={async () => {
+              await write(
+                'accessroles/' + dialog.role.id,
+                { revision: dialog.role.revision },
+                'DELETE',
+                'Role deleted',
+              )
+              close()
+            }}
+          >
+            <p>Remove {dialog.role.name} from this school? Reassign its staff to other roles first.</p>
+          </SubmitForm>
+        </Modal>
+      )}
+      {dialog?.view === 'officer' && (
+        <Modal close={close} title={who ? 'Edit staff account' : 'Add staff account'}>
+          <SubmitForm
+            close={close}
+            submit={who ? 'Save changes' : 'Create account'}
+            onSave={async (d) => {
+              await write(
+                who ? 'officers/' + who.id : 'officers',
+                { ...Object.fromEntries(d), enabled: d.get('enabled') === 'yes', revision: who?.revision },
+                who ? 'PATCH' : 'POST',
+                'Staff account saved',
+              )
+              close()
+            }}
+          >
+            <label>
+              Full name
+              <input data-focus name="name" defaultValue={who?.name} required maxLength={120} />
+            </label>
+            <label>
+              Email address
+              <input
+                type="email"
+                name="email"
+                autoComplete="off"
+                defaultValue={who?.email}
+                required
+                maxLength={254}
+              />
+            </label>
+            <label>
+              {who ? 'New password (optional)' : 'Password'}
+              <input
+                type="password"
+                name="password"
+                required={!who}
+                autoComplete="new-password"
+                pattern="[^\s]{6}"
+                maxLength={6}
+                placeholder={who ? 'Leave blank to keep current password' : 'Six characters without spaces'}
+              />
+            </label>
+            <label>
+              Role
+              <select name="roleId" required defaultValue={who?.roleId || ''}>
+                <option value="" disabled>
+                  Select role
+                </option>
+                {roles.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Account status
+              <select name="enabled" defaultValue={who?.enabled === false ? 'no' : 'yes'}>
+                <option value="yes">Active</option>
+                <option value="no">Paused</option>
+              </select>
+            </label>
+            {who && <small>Saving signs this person out of all devices.</small>}
+          </SubmitForm>
+        </Modal>
+      )}
+    </>
+  )
+}
+
+const decisions = { approve: 'Approve', decline: 'Decline', withdraw: 'Withdraw' }
+type Choice = keyof typeof decisions
+export function Approvals({ school, write }: Actions) {
+  const { submit, review, configure, required, requests } = school.spending!
+  const years = school.academicSessions || (school.teaching ? [school.teaching.session] : [])
+  const [yearId, choose] = useState('')
+  const year = years.find((s) => s.id === yearId) || years.find((s) => s.active) || years[0]
+  const [filter, setFilter] = useState('')
+  const [dialog, show] = useState<'new' | 'policy' | { row: Expense; action: Choice }>()
+  const close = () => show(undefined)
+  const visible = requests.filter((r) => !filter || r.status === filter)
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <h1>Expense approvals</h1>
+          <p className="date">
+            {review ? 'Review staff expenses and track your requests.' : 'Track your own expense requests.'}
+          </p>
+        </div>
+        {submit && (
+          <button className="primary" disabled={!year} onClick={() => show('new')}>
+            <Plus />
+            Request expense
+          </button>
+        )}
+      </div>
+      {configure && (
+        <div className="panel gov-list">
+          <div className="gov-row">
+            <div>
+              <b>Ledger approvals {required ? 'required' : 'optional'}</b>
+              <small>
+                {required
+                  ? 'New expenses require a second reviewer.'
+                  : 'Staff can still add expenses directly in Income & expenses.'}
+              </small>
+            </div>
+            <button className="secondary" onClick={() => show('policy')}>
+              Change policy
+            </button>
+          </div>
+        </div>
+      )}
+      <section className="panel gov-list">
+        <div className="panel-head">
+          <h2>{requests.filter((r) => r.status === 'Pending').length} pending</h2>
+          <select aria-label="Request status" value={filter} onChange={(e) => setFilter(e.target.value)}>
+            <option value="">All requests</option>
+            {['Pending', 'Approved', 'Declined', 'Withdrawn'].map((s) => (
+              <option key={s}>{s}</option>
+            ))}
+          </select>
+        </div>
+        {visible.map((row) => (
+          <div key={row.id} className="gov-row">
+            <div>
+              <b>
+                {row.name} · {displayAmount(row.amountMinor)}
+              </b>
+              <small>
+                {row.id} · {row.category} · {row.requester} · {displayDate(row.date)} · {row.sessionName}
+                {row.reference ? ' · ' + row.reference : ''}
+              </small>
+              <small>
+                {row.status}
+                {row.reviewer ? ' by ' + row.reviewer : ''}
+                {row.transactionId ? ' · ' + row.transactionId : ''}
+                {row.voided ? ' (voided)' : ''}
+                {row.note ? ' · ' + row.note : ''}
+              </small>
+            </div>
+            {row.status === 'Pending' && (
+              <div className="gov-buttons">
+                {(row.requesterId === school.user.id
+                  ? (['withdraw'] as const)
+                  : review
+                    ? (['decline', 'approve'] as const)
+                    : []
+                ).map((action) => (
+                  <button
+                    key={action}
+                    className={action === 'approve' ? 'primary' : 'secondary'}
+                    onClick={() => show({ action, row })}
+                  >
+                    {decisions[action]}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        ))}
+        {!visible.length && <p>No requests here. Approved expenses appear automatically in the ledger.</p>}
+      </section>
+      {dialog === 'policy' && (
+        <Modal close={close} title="Ledger approval policy">
+          <SubmitForm
+            close={close}
+            submit={required ? 'Allow direct expenses' : 'Require approvals'}
+            onSave={async () => {
+              await write(
+                'expensepolicy',
+                { required: !required, previous: required },
+                'POST',
+                'Approval policy updated',
+              )
+              close()
+            }}
+          >
+            <p>
+              {required
+                ? 'Staff with ledger access will be able to post expenses directly again.'
+                : 'All new expenses will require approval from someone other than the requester. Give another staff member review permission before submitting your own expenses.'}
+            </p>
+            <p className="muted">
+              Existing requests, payments and payslips stay unchanged. Approved entries can be voided for
+              corrections.
+            </p>
+          </SubmitForm>
+        </Modal>
+      )}
+      {dialog === 'new' && year && (
+        <Modal close={close} title="Request expense">
+          <SubmitForm
+            close={close}
+            submit="Submit request"
+            onSave={async (d) => {
+              await write(
+                'expenses',
+                {
+                  name: d.get('name'),
+                  category: d.get('category'),
+                  reference: d.get('reference'),
+                  date: d.get('date'),
+                  type: 'expense',
+                  sessionId: year.id,
+                  amountMinor: parseAmount(d.get('amount')),
+                },
+                'POST',
+                'Expense submitted',
+              )
+              close()
+            }}
+          >
+            <label>
+              Academic session
+              <select value={year.id} onChange={(e) => choose(e.target.value)}>
+                {years.map((s) => (
+                  <option value={s.id} key={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Description
+              <input data-focus required name="name" maxLength={100} />
+            </label>
+            <label>
+              Category
+              <input name="category" required placeholder="e.g. Supplies" maxLength={50} />
+            </label>
+            <label>
+              Amount
+              <input type="number" name="amount" step="0.01" min="0.01" max="999999999.99" required />
+            </label>
+            <label>
+              Transaction date
+              <input
+                key={year.id}
+                name="date"
+                type="date"
+                min={year.startDate}
+                max={year.endDate}
+                required
+                defaultValue={defaultDate(year)}
+              />
+            </label>
+            <label>
+              Reference (optional)
+              <input name="reference" maxLength={100} />
+            </label>
+          </SubmitForm>
+        </Modal>
+      )}
+      {typeof dialog === 'object' && (
+        <Modal title={decisions[dialog.action] + ' expense?'} close={close}>
+          <SubmitForm
+            close={close}
+            submit={decisions[dialog.action] + ' expense'}
+            danger={dialog.action !== 'approve'}
+            onSave={async (d) => {
+              await write(
+                'expenses/' + dialog.row.id,
+                { action: dialog.action, note: d.get('note') },
+                'PATCH',
+                dialog.action === 'approve' ? 'Expense posted to the ledger' : 'Request updated',
+              )
+              close()
+            }}
+          >
+            <p>
+              {dialog.row.name} · {displayAmount(dialog.row.amountMinor)} · {dialog.row.sessionName}
+            </p>
+            {dialog.action === 'approve' && (
+              <small>This will add the expense to the ledger immediately.</small>
+            )}
+            <label>
+              {dialog.action === 'decline' ? 'Reason' : 'Note (optional)'}
+              <input name="note" required={dialog.action === 'decline'} maxLength={350} />
+            </label>
+          </SubmitForm>
+        </Modal>
+      )}
+    </>
+  )
+}
+
+interface AuditEvent {
+  number: number
+  time: string
+  actorId: string
+  actor: string
+  role: string
+  resource: string
+  operation: string
+  target: string
+  changes: string
+  outcome: string
+}
+interface AuditPage {
+  events: AuditEvent[]
+  resources: string[]
+  more: boolean
+}
+function download(events: AuditEvent[]) {
+  const escape = (raw: string | number) => {
+    const v = String(raw)
+    return '"' + (/^[\s]*[=+@-]/.test(v) ? "'" : '') + v.replaceAll('"', '""') + '"'
+  }
+  const rows = [
+    ['Event', 'UTC', 'Actor ID', 'Name', 'Role', 'Module', 'Action', 'Record IDs', 'Fields', 'Outcome'],
+    ...events.map((e) => [
+      e.number,
+      e.time,
+      e.actorId,
+      e.actor,
+      e.role,
+      e.resource,
+      e.operation,
+      e.target,
+      e.changes,
+      e.outcome,
+    ]),
+  ]
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(
+    new Blob([rows.map((r) => r.map(escape).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' }),
+  )
+  link.download = 'audit-' + events[0].number + '.csv'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
+export function Audit() {
+  const [filters, apply] = useState<Record<string, FormDataEntryValue>>({})
+  const [history, move] = useState<number[]>([])
+  const [result, set] = useState<AuditPage>()
+  const [error, report] = useState('')
+  const [busy, wait] = useState(true)
+  useEffect(() => {
+    let ended = false
+    wait(true)
+    report('')
+    request<AuditPage>('audit', { ...filters, before: history.at(-1) }, 'POST')
+      .then((data) => {
+        if (!ended) set(data)
+      })
+      .catch((e) => {
+        if (!ended) report(e.message)
+      })
+      .finally(() => {
+        if (!ended) wait(false)
+      })
+    return () => {
+      ended = true
+    }
+  }, [filters, history])
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <h1>Audit logs</h1>
+          <p className="date">Account activity and school changes in UTC</p>
+        </div>
+        <button
+          className="secondary"
+          disabled={busy || !!error || !result?.events.length}
+          onClick={() => download(result!.events)}
+        >
+          <Download />
+          Export page
+        </button>
+      </div>
+      <section className="panel gov-list">
+        <form
+          className="gov-search"
+          onSubmit={(e) => {
+            e.preventDefault()
+            apply(Object.fromEntries(new FormData(e.currentTarget)))
+            move([])
+          }}
+        >
+          <label>
+            Find activity
+            <input name="search" type="search" placeholder="Name, action or ID" maxLength={100} />
+          </label>
+          <label>
+            Module
+            <select name="resource">
+              <option value="">All modules</option>
+              {result?.resources.map((v) => (
+                <option key={v}>{v}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            From
+            <input type="date" name="from" />
+          </label>
+          <label>
+            To
+            <input type="date" name="to" />
+          </label>
+          <button className="primary" disabled={busy}>
+            <Search />
+            Search
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            aria-label="Refresh audit logs"
+            disabled={busy}
+            onClick={() => move([])}
+          >
+            <RefreshCw />
+          </button>
+        </form>
+        {error ? (
+          <p role="alert">{error}</p>
+        ) : busy ? (
+          <p role="status">Loading activity…</p>
+        ) : result?.events.length ? (
+          result.events.map((event) => (
+            <div key={event.number} className="gov-row">
+              <div>
+                <b>
+                  {event.operation} · {event.resource} · {event.outcome}
+                </b>
+                <small>
+                  {event.actor} {event.actorId} · {event.role}
+                  {event.target ? ' · ' + event.target : ''}
+                </small>
+                {event.changes && <small>Fields · {event.changes}</small>}
+              </div>
+              <small>
+                #{event.number} · {event.time.slice(0, 19).replace('T', ' ')}
+              </small>
+            </div>
+          ))
+        ) : (
+          <p>No matching activity.</p>
+        )}
+        <div className="gov-buttons gov-pagination">
+          <button
+            className="secondary"
+            disabled={!history.length || busy}
+            onClick={() => move(history.slice(0, -1))}
+          >
+            Newer
+          </button>
+          <span>Page {history.length + 1}</span>
+          <button
+            className="secondary"
+            disabled={!result?.more || busy || !!error}
+            onClick={() => move([...history, result!.events.at(-1)!.number])}
+          >
+            Older
+          </button>
+        </div>
+      </section>
+    </>
+  )
+}

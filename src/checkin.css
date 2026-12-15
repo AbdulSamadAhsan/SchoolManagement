@@ -1,0 +1,196 @@
+.ci-stack {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.ci-box {
+  padding: clamp(15px, 2vw, 24px);
+}
+.ci-box p {
+  margin: 7px 0 16px;
+  color: var(--sub);
+  line-height: 1.55;
+}
+.ci-fields,
+.ci-actions,
+.ci-title,
+.ci-line,
+.ci-week,
+.ci-week label,
+.ci-display {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.ci-fields {
+  align-items: end;
+  margin: 16px 0;
+}
+.ci-fields label {
+  flex: 1 1 156px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.ci-fields label.ci-wide {
+  flex: 2 1 310px;
+}
+.ci-fields :is(select, input) {
+  margin-top: 6px;
+  text-overflow: ellipsis;
+}
+.ci-actions,
+.ci-box .error {
+  margin-top: 14px;
+}
+.ci-actions select,
+.ci-title select {
+  width: auto;
+  max-width: min(100%, 280px);
+  text-overflow: ellipsis;
+}
+.ci-title,
+.ci-line {
+  justify-content: space-between;
+}
+.ci-line {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.ci-line:last-child {
+  padding-bottom: 0;
+}
+.ci-line > div {
+  min-width: 0;
+}
+.ci-box h2 + .ci-line,
+.ci-title + .ci-line {
+  margin-top: 16px;
+}
+.ci-display {
+  justify-content: center;
+  gap: 26px;
+}
+.ci-display > div:last-child {
+  max-width: 370px;
+}
+.ci-display h2 {
+  margin-top: 14px;
+}
+.ci-pill {
+  display: inline-block;
+  border-radius: 18px;
+  padding: 5px 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.ci-qr {
+  text-align: center;
+  width: 245px;
+  max-width: 100%;
+}
+.ci-qr svg {
+  width: 100%;
+  height: auto;
+}
+.ci-qr b {
+  font: 650 16px monospace;
+  letter-spacing: 1px;
+}
+.checkin-scanner {
+  display: grid;
+  max-width: 320px;
+  gap: 12px;
+  margin-bottom: 15px;
+}
+.checkin-scanner video {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 12px;
+}
+.ci-week {
+  border: 0;
+  margin: 22px 0;
+  gap: 9px;
+}
+.ci-week legend {
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.ci-week label {
+  align-items: center;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  padding: 8px 11px;
+  gap: 7px;
+  cursor: pointer;
+  font-weight: 550;
+}
+.ci-week label:has(:checked) {
+  border-color: #b6dbcf;
+  background: #eff9f6;
+  color: var(--green);
+}
+.ci-week input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--green);
+}
+.ci-warning {
+  background: #fff8e6;
+  border-radius: 12px;
+  padding: 15px;
+  margin: 16px 0;
+  color: #765413;
+}
+.ci-warning summary {
+  font-weight: 650;
+  cursor: pointer;
+}
+.ci-warning p {
+  margin-bottom: 0;
+  color: inherit;
+}
+@media (max-width: 520px) {
+  .ci-fields label,
+  .ci-fields button,
+  .ci-actions select {
+    flex-basis: 100%;
+    max-width: 100%;
+  }
+  .ci-week label {
+    font-size: 13px;
+  }
+  .ci-actions button,
+  .ci-title button {
+    padding-inline: 10px;
+    font-size: 13px;
+  }
+  .ci-line {
+    font-size: 13px;
+  }
+}
+
+dialog:has(.ci-project)::backdrop {
+  background: #f0f5f4;
+}
+dialog:has(.ci-project) {
+  width: min(740px, 95vw);
+}
+.ci-project {
+  text-align: center;
+  padding: 20px;
+}
+.ci-project .ci-qr {
+  width: min(62dvh, 80vw);
+  margin: auto;
+}
+.ci-project p {
+  color: var(--sub);
+  margin-top: 16px;
+}

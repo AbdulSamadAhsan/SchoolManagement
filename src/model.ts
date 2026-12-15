@@ -1,3 +1,31 @@
+import type { RegistryState } from './registry'
+import type { ConnectState } from './connect'
+import type { StudentlifeState } from './studentlife'
+import type { CheckinState } from './checkin'
+import type { FacultyState } from './faculty'
+import type { CareState } from './care'
+import type { GovernanceState } from './governance'
+import {
+  ArrowRightLeft,
+  Building2,
+  CalendarCog,
+  FileCheck2,
+  FileSignature,
+  Globe2,
+  KeyRound,
+  Lightbulb,
+  ListChecks,
+  ListTodo,
+  MapPin,
+  Medal,
+  MessageSquareMore,
+  ReceiptText,
+  ScanLine,
+  ScrollText,
+  ShieldCheck,
+  UserRoundCheck,
+  Video,
+} from 'lucide-react'
 import type { EnrollmentState } from './enrollment'
 import type { CampusState } from './campus'
 import type { PublicationsState } from './publications'
@@ -110,6 +138,152 @@ export const portalPages = {
 export type PortalPage = keyof typeof portalPages
 export const isPortalPage = (page: string): page is PortalPage => Object.hasOwn(portalPages, page)
 export const officePages = {
+  site: {
+    title: 'School website',
+    icon: Globe2,
+    roles: ['admin'],
+    keywords: 'cms website home content public publish application portal online admission',
+  },
+  transfers: {
+    title: 'Transfers & withdrawals',
+    icon: ArrowRightLeft,
+    roles: ['admin'],
+    keywords: 'transfer withdrawal graduate rejoin student status',
+  },
+  alumni: {
+    title: 'Alumni',
+    icon: GraduationCap,
+    roles: ['admin'],
+    keywords: 'graduate alumni network contact',
+  },
+  branches: {
+    title: 'Branches',
+    icon: Building2,
+    roles: ['admin'],
+    keywords: 'campuses branch multi school location roster',
+  },
+  studentlife: {
+    title: 'Student life',
+    icon: Medal,
+    roles: ['admin', 'student', 'teacher'],
+    keywords:
+      'personal study planner digital portfolio scholarship application extracurricular activity registration clubs achievement badges rewards library book reservations',
+  },
+  classroom: {
+    title: 'Online classes',
+    icon: Video,
+    roles: ['teacher', 'student'],
+    keywords: 'live video virtual classes recorded lectures recording',
+  },
+  forum: {
+    title: 'Discussion forum',
+    icon: MessagesSquare,
+    roles: ['teacher', 'student'],
+    keywords: 'student posts discussions questions replies',
+  },
+  tracking: {
+    title: 'Bus tracking',
+    icon: MapPin,
+    roles: ['admin', 'parent'],
+    keywords: 'live school bus gps transport tracking location map',
+  },
+  questions: {
+    title: 'Question bank',
+    icon: ListChecks,
+    roles: ['teacher'],
+    keywords: 'exam questions management answers',
+  },
+  papers: {
+    title: 'Question papers',
+    icon: FileSignature,
+    roles: ['teacher'],
+    keywords: 'automatic generation exam digital signature signed print answers',
+  },
+  syllabus: {
+    title: 'Syllabus tracker',
+    icon: ListTodo,
+    roles: ['teacher'],
+    keywords: 'syllabus progress learning outcomes completion topics',
+  },
+  workload: {
+    title: 'Teaching workload',
+    icon: ChartNoAxesCombined,
+    roles: ['teacher'],
+    keywords: 'teaching workload reports periods',
+  },
+  recommendations: {
+    title: 'Learning recommendations',
+    icon: Lightbulb,
+    roles: ['teacher', 'student', 'parent'],
+    keywords: 'progress student performance recommendations guidance',
+  },
+  concerns: {
+    title: 'Complaints & feedback',
+    icon: MessageSquareMore,
+    roles: ['admin', 'student', 'parent'],
+    keywords: 'issues suggestions complaint tracking feedback rating online',
+  },
+  consents: {
+    title: 'Consent forms',
+    icon: FileCheck2,
+    roles: ['admin', 'parent'],
+    keywords: 'digital parental consent forms approve permission slips',
+  },
+  safety: {
+    title: 'Contacts & pickup',
+    icon: ShieldCheck,
+    roles: ['admin', 'parent'],
+    keywords: 'emergency contact numbers pickup authorization child guardian',
+  },
+  alerts: {
+    title: 'Absence alerts',
+    icon: BellRing,
+    roles: ['admin', 'parent'],
+    keywords: 'attendance absent automatic sms text parent alerts',
+  },
+  checkin: {
+    title: 'Attendance check-in',
+    icon: ScanLine,
+    roles: ['admin', 'teacher', 'student'],
+    keywords: 'qr code biometric fingerprint passkey attendance check in',
+  },
+  generate: {
+    title: 'Timetable generator',
+    icon: CalendarCog,
+    roles: ['admin'],
+    keywords: 'automatic class timetable generation schedule',
+  },
+  substitutes: {
+    title: 'Substitutes',
+    icon: UserRoundCheck,
+    roles: ['admin', 'teacher'],
+    keywords: 'substitute teacher coverage requests timetable',
+  },
+  access: {
+    title: 'Roles & permissions',
+    icon: KeyRound,
+    roles: ['admin'],
+    keywords: 'custom user roles staff permissions access control accounts',
+  },
+  approvals: {
+    title: 'Expense approvals',
+    icon: ReceiptText,
+    roles: ['admin', 'teacher'],
+    keywords: 'finance expenditure expense requests approval workflow',
+  },
+  audit: {
+    title: 'Audit logs',
+    icon: ScrollText,
+    roles: ['admin'],
+    keywords: 'detailed action history activity audit log actions',
+  },
+  comparison: {
+    title: 'Performance comparison',
+    icon: ChartNoAxesCombined,
+    roles: ['parent'],
+    keywords: 'child progress history session grades performance attendance compare',
+  },
+
   admissions: {
     title: 'Admissions',
     icon: UserRoundPlus,
@@ -240,16 +414,44 @@ export type Page = Collection | 'dashboard' | 'activity' | ManagementPage | Port
 export const adminGroups: { title: string; pages: Exclude<Page, 'activity'>[] }[] = [
   {
     title: 'Academics',
-    pages: ['classes', 'subjects', 'attendance', 'timetable', 'exams', 'reports', 'calendar', 'academics'],
+    pages: [
+      'classes',
+      'subjects',
+      'attendance',
+      'timetable',
+      'exams',
+      'reports',
+      'calendar',
+      'academics',
+      'generate',
+      'checkin',
+    ],
   },
   {
     title: 'People',
-    pages: ['students', 'teachers', 'parents', 'admissions', 'promotions', 'idcards', 'certificates'],
+    pages: [
+      'students',
+      'teachers',
+      'parents',
+      'admissions',
+      'promotions',
+      'transfers',
+      'alumni',
+      'idcards',
+      'certificates',
+    ],
   },
-  { title: 'Staff', pages: ['staffattendance', 'payroll', 'leave', 'recruitment'] },
-  { title: 'Finance', pages: ['fees', 'online', 'reminders', 'finance'] },
-  { title: 'Campus', pages: ['transport', 'library', 'inventory', 'hostel', 'visitors'] },
-  { title: 'Administration', pages: ['notices', 'analytics', 'excel', 'branding'] },
+  { title: 'Staff', pages: ['staffattendance', 'payroll', 'leave', 'recruitment', 'substitutes'] },
+  { title: 'Finance', pages: ['fees', 'online', 'reminders', 'finance', 'approvals'] },
+  {
+    title: 'Campus',
+    pages: ['branches', 'transport', 'tracking', 'library', 'inventory', 'hostel', 'visitors', 'studentlife'],
+  },
+  { title: 'Family support', pages: ['concerns', 'consents', 'alerts', 'safety'] },
+  {
+    title: 'Administration',
+    pages: ['notices', 'analytics', 'excel', 'branding', 'site', 'access', 'audit'],
+  },
 ]
 
 export interface AcademicSession {
@@ -274,6 +476,8 @@ export interface Person extends Entry {
 }
 export interface User extends Person {
   role: Role
+  customTitle?: string
+  pages?: string[]
 }
 export interface Classroom extends Entry {
   room: string
@@ -348,7 +552,14 @@ export interface State
     PlannerState,
     QuizzesState,
     ServicesState,
-    ContactState {
+    ContactState,
+    RegistryState,
+    ConnectState,
+    StudentlifeState,
+    CheckinState,
+    FacultyState,
+    CareState,
+    GovernanceState {
   branding?: Branding
   familyWork?: { studentId: string; coursework: Coursework[]; submissions: Submission[] }[]
   demo: boolean
@@ -453,6 +664,7 @@ export function schoolYear(school: School) {
   return school.academicSessions?.find((s) => s.active)?.name || school.activeSessionName || academicYear
 }
 export function accessible(user: User, kind: Page) {
+  if (user.pages) return kind === 'dashboard' || user.pages.includes(kind)
   if (isOfficePage(kind)) return officePages[kind].roles.includes(user.role)
   if (isPortalPage(kind)) return portalPages[kind].roles.includes(user.role)
   if (isManagementPage(kind) || kind === 'activity' || kind === 'parents' || kind === 'teachers')

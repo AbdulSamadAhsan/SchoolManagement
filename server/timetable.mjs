@@ -48,6 +48,18 @@ export function edit(db, method, collection, id, input) {
   if (collection !== 'periods') throw new RequestError('Unknown timetable record.', 404)
   const previous = id && db.prepare('SELECT * FROM periods WHERE id=?').get(id)
   if (id && !previous) throw new RequestError('Period not found.', 404)
+  const today = new Date().toISOString().slice(0, 10)
+  if (
+    previous &&
+    db
+      .prepare(
+        `SELECT 1 FROM cover_requests WHERE periodId=? AND date>=?
+        AND status IN ('Requested','Offered','Accepted')`,
+      )
+      .get(id, today)
+  ) {
+    throw new RequestError('Cancel the upcoming substitute arrangement before changing this period.', 409)
+  }
   if (method === 'DELETE') {
     const name = periodName(db, previous.classId, previous.subjectId)
     db.prepare('DELETE FROM periods WHERE id=?').run(id)
@@ -93,6 +105,18 @@ export function edit(db, method, collection, id, input) {
       409,
     )
   }
+  const cover = db
+    .prepare(
+      `
+    SELECT 1 FROM cover_requests c JOIN teacher_subjects t ON c.substituteId=t.teacherId
+    JOIN periods p ON c.periodId=p.id
+    WHERE c.sessionId=? AND c.date>=? AND c.status IN ('Offered','Accepted')
+      AND t.subjectId=? AND p.day=? AND c.startTime<? AND c.endTime>?
+  `,
+    )
+    .get(sessionId, today, subjectId, day, endTime, startTime)
+  if (cover)
+    throw new RequestError('This subject has a teacher scheduled for substitute duty at this time.', 409)
   const fields = [classId, subjectId, day, startTime, endTime, room]
   if (previous) {
     db.prepare('UPDATE periods SET classId=?,subjectId=?,day=?,startTime=?,endTime=?,room=? WHERE id=?').run(

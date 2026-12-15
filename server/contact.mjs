@@ -1,4 +1,6 @@
+import { randomUUID } from 'node:crypto'
 import { nextId, transaction } from './database.mjs'
+import { secureLink } from './connect.mjs'
 import { field, RequestError } from './validation.mjs'
 
 export const schema = `
@@ -193,7 +195,12 @@ function proposal(input) {
   }
   if (![15, 20, 30, 45, 60].includes(minutes)) throw new RequestError('Choose a meeting length.')
   const endsAt = new Date(Date.parse(startsAt) + minutes * 60000).toISOString()
-  const location = field(input.location, 'Location', true, 180)
+  const value = field(input.location, 'Location', !input.video, 1800)
+  const location = !value
+    ? 'https://meet.jit.si/Classwell-' + randomUUID()
+    : input.video || /^\w+:\/\//i.test(value)
+      ? secureLink(value)
+      : field(value, 'Location', true, 180)
   return { startsAt, endsAt, location }
 }
 

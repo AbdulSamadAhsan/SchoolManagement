@@ -147,6 +147,24 @@ export function PortalTools({ school, navigate }: Actions) {
   if (!teaching && !student) return null
   const unread = school.conversations?.reduce((n, c) => n + c.unread, 0) || 0
   const extra = {
+    classroom: { tone: 'blue', description: 'Live classes and video lectures' },
+    forum: { tone: 'lilac', description: 'Ask and discuss class questions' },
+    studentlife: {
+      tone: 'yellow',
+      description: student ? 'Planner, portfolio, clubs and more' : 'Award badges and points',
+    },
+    questions: { tone: 'mint', description: 'Create and organize questions' },
+    papers: { tone: 'blue', description: 'Generate and sign exam papers' },
+    checkin: { tone: 'peach', description: 'QR and device attendance' },
+    workload: { tone: 'peach', description: 'Review your scheduled hours' },
+    recommendations: {
+      tone: 'lilac',
+      description: student ? 'Read teacher guidance' : 'Share next steps with students',
+    },
+    syllabus: { tone: 'mint', description: 'Track completed topics' },
+    substitutes: { tone: 'yellow', description: 'Request or review cover' },
+    approvals: { tone: 'blue', description: 'Submit and track expenses' },
+    concerns: { tone: 'pink', description: 'Submit a concern and track replies' },
     quizzes: {
       tone: 'yellow',
       description: student ? 'Take quizzes and view scores' : 'Publish quizzes and release scores',
@@ -165,15 +183,25 @@ export function PortalTools({ school, navigate }: Actions) {
   }
   const order: (PortalPage | keyof typeof extra)[] = [
     'register',
+    'checkin',
+    'classroom',
+    'forum',
     'homework',
     'materials',
     'quizzes',
+    'questions',
+    'papers',
+    'syllabus',
+    'studentlife',
     'updates',
     'marks',
     'myattendance',
     'results',
     'progress',
+    'recommendations',
+    'workload',
     'schedule',
+    'substitutes',
     'myfees',
     'online',
     'mytransport',
@@ -184,6 +212,8 @@ export function PortalTools({ school, navigate }: Actions) {
     'leave',
     'notices',
     'services',
+    'approvals',
+    'concerns',
   ]
   const details: Record<PortalPage, string> = {
     myattendance: 'Review your daily record',

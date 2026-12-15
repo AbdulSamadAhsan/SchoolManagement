@@ -330,3 +330,63 @@ aside.admin-menu nav button.nav-btn {
   margin-top: 4px;
   font-weight: 400;
 }
+
+dialog:has(.tools-index) {
+  width: min(850px, 94vw);
+}
+.school-public-links {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  color: var(--sub);
+  margin-top: 16px;
+  font-size: 13px;
+}
+.school-public-links a {
+  color: var(--green);
+  font-weight: 650;
+  text-decoration: none;
+}
+.school-public-links a:hover {
+  text-decoration: underline;
+}
+.assigned-office {
+  margin-bottom: 18px;
+}
+.assigned-office .tool-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  padding: 14px;
+  gap: 8px;
+}
+.assigned-office .tool-grid button {
+  padding: 8px;
+  border-radius: 10px;
+  text-align: left;
+  justify-content: start;
+}
+.assigned-office .tool-grid button:hover {
+  background: var(--faint);
+}
+.assigned-office .tool-grid button > svg {
+  margin-left: auto;
+}
+
+@media (min-width: 840px) {
+  /* Keep each group together as the list grows, in the same reading order as the sidebar. */
+  .tools-index {
+    display: block;
+    columns: 3;
+    column-gap: 14px;
+    padding: 14px 20px;
+  }
+  .tools-index section {
+    break-inside: avoid;
+    padding-block: 6px;
+  }
+  .tools-index button {
+    padding: 7px 9px;
+  }
+}

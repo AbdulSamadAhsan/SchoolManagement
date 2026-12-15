@@ -1,3 +1,14 @@
+import { transaction } from './sqlite.mjs'
+export { transaction }
+import * as care from './care.mjs'
+import * as spending from './spending.mjs'
+import * as control from './control.mjs'
+import * as audit from './audit.mjs'
+import * as checkin from './checkin.mjs'
+import * as connect from './connect.mjs'
+import * as faculty from './faculty.mjs'
+import * as studentlife from './studentlife.mjs'
+import * as registry from './registry.mjs'
 import * as contact from './contact.mjs'
 import * as quizzes from './quizzes.mjs'
 import * as planner from './planner.mjs'
@@ -116,18 +127,6 @@ const schema = `
   );
 `
 
-export function transaction(db, callback) {
-  db.exec('BEGIN IMMEDIATE')
-  try {
-    const result = callback()
-    db.exec('COMMIT')
-    return result
-  } catch (error) {
-    db.exec('ROLLBACK')
-    throw error
-  }
-}
-
 const prefixes = {
   admin: 'ADM',
   class: 'CLS',
@@ -171,6 +170,30 @@ const prefixes = {
   update: 'UPD',
   chat: 'CHT',
   meeting: 'MTG',
+  branch: 'BRN',
+  movement: 'MOV',
+  alumnus: 'ALM',
+  studyplan: 'PLN',
+  portfolio: 'PRT',
+  scholarship: 'SHP',
+  club: 'CLB',
+  badge: 'BDG',
+  reservation: 'RSV',
+  lesson: 'VID',
+  discussion: 'DSC',
+  reply: 'RPL',
+  trip: 'TRP',
+  question: 'FBQ',
+  paper: 'FPP',
+  topic: 'FTP',
+  recommendation: 'FRC',
+  concern: 'CNC',
+  consent: 'CNS',
+  contactperson: 'ECT',
+  substitute: 'COV',
+  accessrole: 'ACL',
+  officer: 'OFC',
+  expense: 'EXP',
 }
 
 export function nextId(db, kind) {
@@ -183,7 +206,9 @@ export function nextId(db, kind) {
   `,
     )
     .get(kind)
-  return `${prefixes[kind]}-${String(number).padStart(3, '0')}`
+  const id = `${prefixes[kind]}-${String(number).padStart(3, '0')}`
+  audit.trackCreated(id)
+  return id
 }
 
 function initializeAccounts(db, bootstrap) {
@@ -245,6 +270,15 @@ export function openDatabase({ dbPath, demo, admin, onMigrate, bootstrap }) {
         campus,
         publications,
         enrollment,
+        care,
+        spending,
+        control,
+        audit,
+        checkin,
+        connect,
+        faculty,
+        studentlife,
+        registry,
       ])
         db.exec(module.schema)
       academics.initialize(db)

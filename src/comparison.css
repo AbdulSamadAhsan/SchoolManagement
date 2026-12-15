@@ -1,0 +1,133 @@
+.comparison-pickers,
+.comparison-metrics,
+.comparison-rate {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 20px;
+  overflow-wrap: anywhere;
+}
+.comparison-pickers {
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: end;
+}
+.comparison-pickers label {
+  font-weight: 610;
+  font-size: 13px;
+}
+.comparison-pickers select {
+  margin-top: 6px;
+  text-overflow: ellipsis;
+}
+.comparison-pickers .secondary {
+  padding-inline: 10px;
+}
+.comparison-metrics .panel {
+  padding: clamp(15px, 2vw, 24px);
+}
+.comparison-title {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.comparison-title svg {
+  color: var(--green);
+}
+.comparison-shift {
+  margin-left: auto;
+  border-radius: 9px;
+  padding: 4px 8px;
+  font-weight: 640;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.comparison-rate {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  margin: 18px 0 0;
+}
+.comparison-rate strong {
+  font: 740 20px var(--display);
+}
+.comparison-rate div:last-child {
+  grid-column: 1/-1;
+  height: 8px;
+  background: var(--faint);
+  border-radius: 8px;
+}
+.comparison-rate span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #94aec6;
+}
+.comparison-rate:last-child span {
+  background: var(--green);
+}
+.comparison-marks th,
+.comparison-marks td {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  padding-block: 14px;
+  cursor: default;
+}
+.comparison-marks tr {
+  cursor: default;
+}
+.comparison-marks th:last-child,
+.comparison-marks td:last-child {
+  text-align: right;
+}
+.comparison-marks p {
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.6;
+  padding: 14px 22px 20px;
+}
+@media (max-width: 760px), (min-width: 901px) and (max-width: 1050px) {
+  .comparison-metrics {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+}
+@media (max-width: 650px) {
+  .comparison-head {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .comparison-head select {
+    width: 100%;
+    max-width: none;
+  }
+  .comparison-pickers {
+    gap: 6px;
+  }
+  .comparison-pickers select {
+    font-size: 13px;
+    padding-inline: 6px;
+  }
+  .comparison-marks tr :is(td, th) {
+    padding-inline: 5px;
+    font-size: 12px;
+  }
+  .comparison-marks small {
+    font-size: 11px;
+  }
+  .comparison-marks tr :is(td, th):last-child {
+    width: 27%;
+    padding-right: 10px;
+  }
+  .comparison-marks tr :is(td, th):first-child {
+    padding-left: 10px;
+  }
+  .comparison-marks .comparison-shift {
+    white-space: normal;
+    font-size: 11px;
+    padding: 3px;
+    display: inline-block;
+  }
+  .comparison-marks p {
+    padding-inline: 14px;
+  }
+}

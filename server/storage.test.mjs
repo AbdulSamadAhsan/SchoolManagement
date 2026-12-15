@@ -1227,3 +1227,135 @@ test('grading locks a submission until reopened and family attachment access fol
   assert.deepEqual((await parent()).familyWork, [])
   await parent(path + task.id, undefined, 403)
 })
+
+test('custom staff see only granted data and lose access immediately when permissions change', async () => {
+  const { visitor } = snapshotStore()
+  const admin = visitor(),
+    staff = visitor(),
+    teacher = visitor()
+  await admin('login', accounts.admin)
+  await teacher('login', accounts.teacher)
+  await teacher('accessroles', { name: 'Fake role', grants: ['people'] }, 403)
+  await admin('accessroles', { name: 'Unrestricted', grants: ['unknown'] }, 400)
+  const role = (await admin('accessroles', { name: 'Purchasing', grants: ['approve'] })).accessControl
+    .roles[0]
+  const officer = {
+    roleId: role.id,
+    name: 'Test purchaser',
+    email: 'officer@example.org',
+    password: 'purch1',
+    enabled: true,
+  }
+  const member = (await admin('officers', officer)).accessControl.accounts[0]
+  const before = await staff('login', officer)
+  assert.equal(before.user.customTitle, role.name)
+  assert.deepEqual(before.user.pages, ['approvals'])
+  assert.equal(before.accessControl, undefined)
+  assert.equal(before.fees, undefined)
+  assert.equal(before.care, undefined)
+  assert.equal(before.students.length, 0)
+  assert.equal(before.spending.submit, false)
+  for (const path of [
+    'audit',
+    'officers',
+    'accessroles',
+    'transactions',
+    'expenses',
+    'expensepolicy',
+    'students',
+    'fees',
+    'workbooks',
+  ])
+    await staff(path, {}, 403)
+  await admin('accessroles/' + role.id, { revision: role.revision }, 409, 'DELETE')
+  await admin('accessroles/' + role.id, { ...role, grants: ['library', 'audit'] }, 200, 'PATCH')
+  assert.equal((await staff()).user, null)
+  await staff('audit', {}, 401)
+  const after = await staff('login', officer)
+  assert.ok(after.students.length > 0 && after.students.every((s) => !s.email))
+  assert.ok(Array.isArray(after.studentlife.reservations))
+  assert.equal(after.studentlife.applications, undefined)
+  const audit = await staff('audit', { search: 'Purchasing' })
+  assert.ok(audit.events.some((r) => r.role === 'Purchasing' && r.actorId === member.id))
+  assert.ok(!JSON.stringify(audit).includes(officer.password))
+  await admin('officers/' + member.id, { ...member, enabled: false }, 200, 'PATCH')
+  assert.equal((await staff()).user, null)
+  await staff('login', officer, 401)
+})
+
+test('expense approvals post exactly once, disallow self review, survive snapshot conflicts and lock the ledger', async () => {
+  const { visitor, storage } = snapshotStore()
+  const admin = visitor(),
+    teacher = visitor(),
+    student = visitor()
+  const original = await admin('login', accounts.admin)
+  const session = original.academicSessions.find((v) => v.active)
+  await teacher('login', accounts.teacher)
+  await student('login', accounts.student)
+  const expense = {
+    sessionId: session.id,
+    name: 'Equipment',
+    type: 'expense',
+    category: 'Supplies',
+    amountMinor: 2560,
+    reference: 'A001',
+    date: session.startDate,
+  }
+  await admin('expensepolicy', { required: true, previous: false })
+  await admin('transactions', expense, 409)
+  await student('expenses', expense, 403)
+  const own = (await admin('expenses', expense)).spending.requests[0]
+  await admin('expenses/' + own.id, { action: 'approve' }, 403, 'PATCH')
+  const sent = await teacher('expenses', expense)
+  assert.equal(sent.spending.requests.length, 1)
+  const request = sent.spending.requests[0]
+  await teacher('expenses/' + request.id, { action: 'approve' }, 403, 'PATCH')
+  await admin('expenses/' + request.id, { action: 'withdraw' }, 403, 'PATCH')
+  await admin('expenses/' + request.id, { action: 'decline' }, 400, 'PATCH')
+  storage.conflict = true
+  await admin('expenses/' + request.id, { action: 'approve' }, 409, 'PATCH')
+  storage.conflict = false
+  assert.equal((await admin()).transactions.length, original.transactions.length)
+  const update = await admin('expenses/' + request.id, { action: 'approve', note: 'Cleared' }, 200, 'PATCH')
+  const approved = update.spending.requests.find((r) => r.id === request.id)
+  assert.equal(approved.status, 'Approved')
+  const tx = update.transactions.find((r) => r.id === approved.transactionId)
+  assert.equal(tx.amountMinor, expense.amountMinor)
+  assert.ok(tx.approved)
+  await admin('expenses/' + request.id, { action: 'approve' }, 409, 'PATCH')
+  await admin('expensepolicy', { required: false, previous: true })
+  await admin('transactions/' + tx.id, { ...expense, revision: tx.revision }, 409, 'PATCH')
+  await admin(
+    'transactions/' + tx.id,
+    { sessionId: session.id, voided: true, revision: tx.revision },
+    200,
+    'PATCH',
+  )
+  assert.ok((await teacher()).spending.requests[0].voided)
+  await admin('expenses/' + own.id, { action: 'withdraw' }, 200, 'PATCH')
+  const logs = await admin('audit', { resource: 'expenses', search: request.id })
+  assert.equal(logs.events.filter((e) => e.operation === 'approve').length, 1)
+  assert.ok(logs.events.find((e) => e.operation === 'approve').target.includes(tx.id))
+})
+
+test('audit filters are admin-only, ordered, and omit secrets and request bodies', async () => {
+  const { visitor, storage } = snapshotStore()
+  const admin = visitor(),
+    student = visitor()
+  await student('login', { ...accounts.student, password: 'missed' }, 401)
+  await student('login', accounts.student)
+  await admin('login', accounts.admin)
+  await student('audit', {}, 403)
+  const writes = storage.writes
+  const log = await admin('audit', { resource: 'login' })
+  assert.equal(storage.writes, writes)
+  assert.deepEqual(
+    log.events.map((r) => r.outcome),
+    ['Success', 'Success', 'Rejected'],
+  )
+  assert.ok(!JSON.stringify(log).includes('missed'))
+  assert.ok(!JSON.stringify(log).includes(accounts.admin.password))
+  const last = await admin('audit', { before: log.events[1].number, search: 'Rejected' })
+  assert.deepEqual(last.events, [log.events[2]])
+  await admin('audit', { from: '2028-10-01', to: '2027-10-01' }, 400)
+})

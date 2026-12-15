@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import {
   Archive,
   ArchiveRestore,
@@ -22,6 +22,8 @@ import { compare, matches, type Actions, type Entry, type School } from './model
 import { Avatar, Empty, Modal, Popup } from './ui'
 import { SubmitForm } from './forms'
 import './resources.css'
+
+const ReservationDesk = lazy(() => import('./studentlife').then((m) => ({ default: m.ReservationDesk })))
 
 export interface LibraryBook extends Entry {
   author: string
@@ -70,7 +72,8 @@ const dateLabel = (date: string) =>
     year: 'numeric',
   })
 const isBook = (row: CatalogRow): row is LibraryBook => 'copies' in row
-const statusOf = (l: BookLoan) => (l.returnedDate ? 'Returned' : l.dueDate < dateAt() ? 'Overdue' : 'On loan')
+const statusOf = (l: BookLoan) =>
+  l.returnedDate ? 'Returned' : l.dueDate < dateAt() ? 'Overdue' : 'On loan'
 const stockStatus = (item: InventoryItem) =>
   item.archived
     ? 'Archived'
@@ -478,12 +481,17 @@ function ResourceModal({
           close={close}
           submit="Return book"
           onSave={(data) =>
-            save('loans/' + loan.id, { returnedDate: data.get('returnedDate') }, 'PATCH', 'Book returned')
+            save(
+              'loans/' + loan.id,
+              { returnedDate: data.get('returnedDate') },
+              'PATCH',
+              'Book returned',
+            )
           }
         >
           <p>
-            Record the return of <strong>{school.books!.find((b) => b.id === loan.bookId)?.name}</strong> from{' '}
-            {person.name} ({person.id}).
+            Record the return of <strong>{school.books!.find((b) => b.id === loan.bookId)?.name}</strong>{' '}
+            from {person.name} ({person.id}).
           </p>
           <label>
             Return date
@@ -645,7 +653,10 @@ function RowMenu({ record, school, show }: { record: CatalogRow; school: School;
             </button>
           </>
         ))}
-      <button className={record.archived ? '' : 'danger'} onClick={() => show({ mode: 'retire', record })}>
+      <button
+        className={record.archived ? '' : 'danger'}
+        onClick={() => show({ mode: 'retire', record })}
+      >
         {record.archived ? (
           <ArchiveRestore />
         ) : retireLabel(school, record).startsWith('Delete') ? (
@@ -751,6 +762,7 @@ function Resources({
   library: boolean
 }) {
   const [view, setView] = useState<View>(library ? 'books' : 'inventory')
+  const [holds, setHolds] = useState(false)
   const [screen, show] = useState<Screen>()
   const [filter, setFilter] = useState('')
   const [query, setQuery] = useState('')
@@ -768,6 +780,7 @@ function Resources({
   const from = current * pageSize
   const close = () => show(undefined)
   function select(section: View) {
+    setHolds(false)
     setView(section)
     setFilter('')
     setQuery('')
@@ -787,7 +800,7 @@ function Resources({
     <>
       <div className="page-head">
         <h1>{library ? 'Library' : 'Inventory'}</h1>
-        {view === 'loans' ? (
+        {holds ? null : view === 'loans' ? (
           <button className="primary" disabled={!canIssue} onClick={() => show({ mode: 'issue' })}>
             <BookPlus />
             Issue book
@@ -801,13 +814,18 @@ function Resources({
       </div>
       <section className="panel resources">
         {library && (
-          <div className="res-tabs">
-            <button aria-pressed={view === 'books'} onClick={() => select('books')}>
+          <div className="res-tabs" style={{ flexWrap: 'wrap', rowGap: 0 }}>
+            <button aria-pressed={!holds && view === 'books'} onClick={() => select('books')}>
               Catalog
             </button>
-            <button aria-pressed={view === 'loans'} onClick={() => select('loans')}>
+            <button aria-pressed={!holds && view === 'loans'} onClick={() => select('loans')}>
               Loans
             </button>
+            {school.studentlife && (
+              <button aria-pressed={holds} onClick={() => setHolds(true)}>
+                Reservations
+              </button>
+            )}
             {overdue > 0 && (
               <button
                 className="res-flag"
@@ -821,153 +839,162 @@ function Resources({
             )}
           </div>
         )}
-        <div className="toolbar">
-          <label className="filter-search">
-            <Search size={18} />
-            <input
-              value={query}
-              type="search"
-              aria-label={'Search ' + data.label}
-              placeholder={
-                view === 'books'
-                  ? 'Search titles, authors or ISBNs…'
-                  : view === 'loans'
-                    ? 'Search books or borrowers…'
-                    : 'Search items or locations…'
-              }
-              onChange={(e) => {
-                setQuery(e.target.value)
-                setPage(0)
-              }}
-            />
-          </label>
-          {!library && flagged > 0 && (
-            <small>
-              {flagged} {flagged === 1 ? 'item needs' : 'items need'} restocking
-            </small>
-          )}
-          <select
-            value={filter}
-            aria-label={'Filter ' + data.label}
-            onChange={(e) => {
-              setFilter(e.target.value)
-              setPage(0)
-            }}
-          >
-            <option value="">{view === 'loans' ? 'All loans' : 'Active ' + data.label}</option>
-            {data.filters.map((label) => (
-              <option key={label}>{label}</option>
-            ))}
-          </select>
-        </div>
-        {rows.length ? (
+        {holds ? (
+          <Suspense fallback={<div className="empty">Loading reservations…</div>}>
+            <ReservationDesk school={school} write={write} />
+          </Suspense>
+        ) : (
           <>
-            <table className={'res-table ' + view}>
-              <thead>
-                <tr>
-                  {data.headings.map((heading) => (
-                    <th key={heading}>{heading}</th>
-                  ))}
-                  <th>Status</th>
-                  <th className="res-actions">
-                    <span className="sr-only">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.slice(from, from + pageSize).map((row) => (
-                  <tr key={row.id} onClick={() => show({ mode: 'history', record: row.item })}>
-                    <td>
-                      <button
-                        className="item-link"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          show({ mode: 'history', record: row.item })
-                        }}
-                      >
-                        <span className={'entry-icon tone ' + (library ? 'lilac' : 'yellow')}>
-                          <Icon size={18} />
-                        </span>
-                        <span>
-                          {row.title}
-                          <small>{row.subtitle}</small>
-                        </span>
-                      </button>
-                      <small className="res-mobile">{row.amount}</small>
-                    </td>
-                    <td>{row.detail}</td>
-                    <td>{row.amount}</td>
-                    <td>
-                      <Badge label={row.status} />
-                    </td>
-                    <td className="res-actions" onClick={(e) => e.stopPropagation()}>
-                      {row.loan ? (
-                        row.loan.returnedDate ? (
-                          <Check size={18} aria-label="Returned" />
-                        ) : (
-                          <button
-                            className="text-btn"
-                            onClick={() => show({ mode: 'return', loan: row.loan! })}
-                          >
-                            Return book
-                          </button>
-                        )
-                      ) : (
-                        <RowMenu record={row.item} school={school} show={show} />
-                      )}
-                    </td>
-                  </tr>
+            <div className="toolbar">
+              <label className="filter-search">
+                <Search size={18} />
+                <input
+                  value={query}
+                  type="search"
+                  aria-label={'Search ' + data.label}
+                  placeholder={
+                    view === 'books'
+                      ? 'Search titles, authors or ISBNs…'
+                      : view === 'loans'
+                        ? 'Search books or borrowers…'
+                        : 'Search items or locations…'
+                  }
+                  onChange={(e) => {
+                    setQuery(e.target.value)
+                    setPage(0)
+                  }}
+                />
+              </label>
+              {!library && flagged > 0 && (
+                <small>
+                  {flagged} {flagged === 1 ? 'item needs' : 'items need'} restocking
+                </small>
+              )}
+              <select
+                value={filter}
+                aria-label={'Filter ' + data.label}
+                onChange={(e) => {
+                  setFilter(e.target.value)
+                  setPage(0)
+                }}
+              >
+                <option value="">{view === 'loans' ? 'All loans' : 'Active ' + data.label}</option>
+                {data.filters.map((label) => (
+                  <option key={label}>{label}</option>
                 ))}
-              </tbody>
-            </table>
-            {pagesCount > 1 && (
-              <div className="pagination">
-                <span>
-                  Showing {from + 1}–{from + rows.slice(from, from + pageSize).length} of {rows.length}
-                </span>
-                <button
-                  className="icon-btn"
-                  aria-label="Previous page"
-                  disabled={!current}
-                  onClick={() => setPage(current - 1)}
-                >
-                  <ChevronLeft />
+              </select>
+            </div>
+            {rows.length ? (
+              <>
+                <table className={'res-table ' + view}>
+                  <thead>
+                    <tr>
+                      {data.headings.map((heading) => (
+                        <th key={heading}>{heading}</th>
+                      ))}
+                      <th>Status</th>
+                      <th className="res-actions">
+                        <span className="sr-only">Actions</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.slice(from, from + pageSize).map((row) => (
+                      <tr key={row.id} onClick={() => show({ mode: 'history', record: row.item })}>
+                        <td>
+                          <button
+                            className="item-link"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              show({ mode: 'history', record: row.item })
+                            }}
+                          >
+                            <span className={'entry-icon tone ' + (library ? 'lilac' : 'yellow')}>
+                              <Icon size={18} />
+                            </span>
+                            <span>
+                              {row.title}
+                              <small>{row.subtitle}</small>
+                            </span>
+                          </button>
+                          <small className="res-mobile">{row.amount}</small>
+                        </td>
+                        <td>{row.detail}</td>
+                        <td>{row.amount}</td>
+                        <td>
+                          <Badge label={row.status} />
+                        </td>
+                        <td className="res-actions" onClick={(e) => e.stopPropagation()}>
+                          {row.loan ? (
+                            row.loan.returnedDate ? (
+                              <Check size={18} aria-label="Returned" />
+                            ) : (
+                              <button
+                                className="text-btn"
+                                onClick={() => show({ mode: 'return', loan: row.loan! })}
+                              >
+                                Return book
+                              </button>
+                            )
+                          ) : (
+                            <RowMenu record={row.item} school={school} show={show} />
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {pagesCount > 1 && (
+                  <div className="pagination">
+                    <span>
+                      Showing {from + 1}–{from + rows.slice(from, from + pageSize).length} of{' '}
+                      {rows.length}
+                    </span>
+                    <button
+                      className="icon-btn"
+                      aria-label="Previous page"
+                      disabled={!current}
+                      onClick={() => setPage(current - 1)}
+                    >
+                      <ChevronLeft />
+                    </button>
+                    <span>
+                      {current + 1} / {pagesCount}
+                    </span>
+                    <button
+                      className="icon-btn"
+                      aria-label="Next page"
+                      disabled={current + 1 === pagesCount}
+                      onClick={() => setPage(current + 1)}
+                    >
+                      <ChevronRight />
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : filter || query ? (
+              <Empty title={'No matching ' + data.label}>
+                <button className="text-btn" onClick={() => select(view)}>
+                  Clear filters
                 </button>
-                <span>
-                  {current + 1} / {pagesCount}
+              </Empty>
+            ) : (
+              <div className="empty">
+                <span className={'entry-icon tone ' + (library ? 'lilac' : 'yellow')}>
+                  <Icon size={20} />
                 </span>
-                <button
-                  className="icon-btn"
-                  aria-label="Next page"
-                  disabled={current + 1 === pagesCount}
-                  onClick={() => setPage(current + 1)}
-                >
-                  <ChevronRight />
-                </button>
+                <b>{all.length ? 'No active ' + data.label : data.empty}</b>
+                {all.length ? (
+                  <button className="text-btn" onClick={() => setFilter('Archived')}>
+                    View archived {data.label}
+                    <ArrowRight />
+                  </button>
+                ) : (
+                  <span>{data.tip}</span>
+                )}
               </div>
             )}
           </>
-        ) : filter || query ? (
-          <Empty title={'No matching ' + data.label}>
-            <button className="text-btn" onClick={() => select(view)}>
-              Clear filters
-            </button>
-          </Empty>
-        ) : (
-          <div className="empty">
-            <span className={'entry-icon tone ' + (library ? 'lilac' : 'yellow')}>
-              <Icon size={20} />
-            </span>
-            <b>{all.length ? 'No active ' + data.label : data.empty}</b>
-            {all.length ? (
-              <button className="text-btn" onClick={() => setFilter('Archived')}>
-                View archived {data.label}
-                <ArrowRight />
-              </button>
-            ) : (
-              <span>{data.tip}</span>
-            )}
-          </div>
         )}
       </section>
       {screen && (

@@ -51,6 +51,13 @@ export function read(db) {
 
 // Scheduled periods occupy a session but do not have an individual calendar date.
 const dependencies = [
+  ['live_lessons', null, 'online classes or recordings'],
+  ['discussions', null, 'discussion threads'],
+  ['expense_requests', 'date', 'expense requests'],
+  ['cover_requests', 'date', 'substitute requests'],
+  ['faculty_papers', null, 'question papers'],
+  ['faculty_topics', null, 'syllabus topics'],
+  ['faculty_recommendations', null, 'progress recommendations'],
   ['admissions', null, 'admissions'],
   ['promotions', null, 'promotions'],
   ['attendance', 'date', 'attendance records'],

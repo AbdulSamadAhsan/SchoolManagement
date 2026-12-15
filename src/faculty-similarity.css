@@ -1,0 +1,25 @@
+.similarity-report {
+  background: var(--faint);
+  margin-top: 10px;
+  border: 1px solid var(--line);
+  padding: 14px;
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.similarity-report summary {
+  color: var(--green);
+  font-weight: 650;
+  cursor: pointer;
+}
+.similarity-report details {
+  padding: 10px;
+  background: white;
+  border-radius: 8px;
+}
+.similarity-report details p {
+  white-space: pre-wrap;
+  margin: 8px 0 12px;
+}

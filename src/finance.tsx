@@ -27,7 +27,7 @@ import {
   type Direction,
   type LedgerRow,
 } from './ledger'
-import type { ManagementProps } from './model'
+import { accessible, type ManagementProps, type School } from './model'
 import { Modal, Popup } from './ui'
 import './finance.css'
 
@@ -101,6 +101,13 @@ function EntryDetails({ row }: { row: LedgerRow }) {
   )
 }
 
+function editable(school: School, row: LedgerRow) {
+  return (
+    row.type !== 'expense' ||
+    (!school.spending?.required && !school.transactions?.find((t) => t.id === row.id)?.approved)
+  )
+}
+
 interface EditorProps extends ManagementProps {
   dialog: Dialog
   show: (next?: Dialog) => void
@@ -140,14 +147,16 @@ function EntryDialog({ dialog, show, school, session, write, reset }: EditorProp
               <button className="secondary danger" onClick={() => show({ view: 'void', row })}>
                 Void entry
               </button>
-              <button className="primary" onClick={() => show({ view: 'edit', row })}>
-                <Pencil />
-                Edit entry
-              </button>
+              {editable(school, row) && (
+                <button className="primary" onClick={() => show({ view: 'edit', row })}>
+                  <Pencil />
+                  Edit entry
+                </button>
+              )}
             </>
           ) : (
             <>
-              {row.source === 'Fees' && (
+              {row.source === 'Fees' && accessible(school.user, 'fees') && (
                 <a className="text-btn" href={'#fees/' + session.id}>
                   Open fees
                 </a>
@@ -190,6 +199,7 @@ function EntryDialog({ dialog, show, school, session, write, reset }: EditorProp
     )
   }
   const row = dialog.view === 'edit' ? dialog.row : undefined
+  const approval = !row && type === 'expense' && school.spending?.required
   const categories = new Set([
     ...suggestions[type],
     ...(school.transactions || []).filter((e) => e.type === type && !e.voided).map((e) => e.category),
@@ -198,7 +208,7 @@ function EntryDialog({ dialog, show, school, session, write, reset }: EditorProp
     <Modal title={row ? 'Edit entry' : 'Add ' + type} close={close}>
       <SubmitForm
         close={close}
-        submit={row ? 'Save changes' : 'Save ' + type}
+        submit={row ? 'Save changes' : approval ? 'Submit for approval' : 'Save ' + type}
         onSave={async (data) => {
           const amountMinor = parseAmount(data.get('amount'))
           if (!Number.isSafeInteger(amountMinor) || amountMinor < 1 || amountMinor > 99999999999)
@@ -221,10 +231,14 @@ function EntryDialog({ dialog, show, school, session, write, reset }: EditorProp
             )
           } else {
             await write(
-              'transactions',
+              approval ? 'expenses' : 'transactions',
               entry,
               'POST',
-              type === 'income' ? 'Income recorded' : 'Expense recorded',
+              type === 'income'
+                ? 'Income recorded'
+                : approval
+                  ? 'Submitted for approval'
+                  : 'Expense recorded',
             )
             reset()
           }
@@ -232,12 +246,17 @@ function EntryDialog({ dialog, show, school, session, write, reset }: EditorProp
         }}
       >
         {year}
+        {approval && (
+          <small>A different reviewer must approve this request before it appears in the ledger.</small>
+        )}
         {row && (
           <label>
             Entry type
             <select value={type} onChange={(e) => setType(e.target.value as Direction)}>
               <option value="income">Income</option>
-              <option value="expense">Expense</option>
+              <option value="expense" disabled={school.spending?.required}>
+                Expense
+              </option>
             </select>
           </label>
         )}
@@ -343,6 +362,11 @@ export function Finance(props: ManagementProps) {
           <div>
             <h2>Transactions</h2>
             <small>Fee receipts and paid payslips appear automatically.</small>
+            {accessible(school.user, 'approvals') && (
+              <a className="text-btn" href="#approvals">
+                Expense approvals
+              </a>
+            )}
           </div>
           <div className="finance-actions">
             <button className="primary" onClick={() => show({ view: 'add', type: 'income' })}>
@@ -518,10 +542,12 @@ export function Finance(props: ManagementProps) {
                             <ReceiptText />
                             View details
                           </button>
-                          <button onClick={() => show({ view: 'edit', row })}>
-                            <Pencil />
-                            Edit entry
-                          </button>
+                          {editable(school, row) && (
+                            <button onClick={() => show({ view: 'edit', row })}>
+                              <Pencil />
+                              Edit entry
+                            </button>
+                          )}
                           <button className="danger" onClick={() => show({ view: 'void', row })}>
                             <CircleMinus />
                             Void entry

@@ -22,6 +22,11 @@ export const schema = `
     CHECK ((studentId IS NOT NULL) = (status = 'enrolled'))
   );
   CREATE INDEX IF NOT EXISTS admissions_by_session ON admissions(sessionId, name);
+  CREATE TABLE IF NOT EXISTS web_applications (
+    admissionId TEXT PRIMARY KEY REFERENCES admissions(id) ON DELETE CASCADE,
+    receipt TEXT UNIQUE NOT NULL,
+    guardianEmail TEXT NOT NULL
+  );
 
   CREATE TABLE IF NOT EXISTS promotions (
     id TEXT PRIMARY KEY,
@@ -40,7 +45,11 @@ export const schema = `
 export function read(db, user) {
   if (user?.role !== 'admin') return {}
   return {
-    admissions: db.prepare('SELECT * FROM admissions ORDER BY rowid DESC').all(),
+    admissions: db
+      .prepare(
+        'SELECT a.*, w.receipt, w.guardianEmail FROM admissions a LEFT JOIN web_applications w ON w.admissionId=a.id ORDER BY a.rowid DESC',
+      )
+      .all(),
     promotions: db.prepare('SELECT * FROM promotions ORDER BY rowid DESC').all(),
   }
 }
@@ -52,7 +61,7 @@ function classroom(db, value) {
   return row
 }
 
-function saveApplication(db, current, input, now) {
+export function saveApplication(db, current, input, now) {
   const values = { ...current, ...input }
   const { name, email } = accountFields({ name: values.name, email: values.email })
   const sessionId = schoolSession(db, values.sessionId).id
@@ -82,6 +91,7 @@ function saveApplication(db, current, input, now) {
     throw new RequestError('This applicant already has an application in this session.', 409)
   }
   const fields = [sessionId, classId, name, birthDate, guardian, phone, email, notes]
+  const id = current?.id || nextId(db, 'admission')
   if (current) {
     db.prepare(
       `UPDATE admissions SET sessionId=?,classId=?,name=?,birthDate=?,guardian=?,phone=?,
@@ -92,9 +102,9 @@ function saveApplication(db, current, input, now) {
       `INSERT INTO admissions
       (sessionId,classId,name,birthDate,guardian,phone,email,notes,appliedAt,id)
       VALUES (?,?,?,?,?,?,?,?,?,?)`,
-    ).run(...fields, now, nextId(db, 'admission'))
+    ).run(...fields, now, id)
   }
-  return { name, action: current ? 'had an application updated' : 'applied for admission' }
+  return { id, name, action: current ? 'had an application updated' : 'applied for admission' }
 }
 
 function admission(db, method, id, input, now) {

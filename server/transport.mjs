@@ -179,6 +179,8 @@ function editRider(db, method, id, input) {
   }
 
   const data = { ...current, ...input }
+  if (db.prepare('SELECT 1 FROM inactive_students WHERE studentId=?').get(studentId))
+    throw new RequestError('Only active students can ride the bus.', 409)
   const route = findRoute(db, field(data.routeId, 'Route ID', true))
   const stopId = field(data.stopId, 'Stop ID', true)
   const stop = db.prepare('SELECT name FROM stops WHERE id=? AND routeId=?').get(stopId, route.id)

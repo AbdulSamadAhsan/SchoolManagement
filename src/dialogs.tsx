@@ -176,7 +176,10 @@ function SearchDialog({ school, open, navigate }: Actions) {
             payroll: 'payroll salaries payslips salary allowances deductions',
           }
           const term = query.toLowerCase().trim()
-          return managementPages[key].title.toLowerCase().includes(term) || keywords[key].includes(term)
+          return (
+            accessible(school.user, key) &&
+            (managementPages[key].title.toLowerCase().includes(term) || keywords[key].includes(term))
+          )
         })
       : []
   const extras = query.trim()
@@ -186,7 +189,7 @@ function SearchDialog({ school, open, navigate }: Actions) {
           messages: 'parent teacher conversations chat messages',
           marks: 'exam grades scores marks',
           materials: 'study materials download upload files',
-          homework: 'homework and assignments submit upload work',
+          homework: 'homework and assignments submit upload work comparison plagiarism detection',
           myattendance: 'attendance history',
           register: 'mark student attendance register',
           schedule: 'class timetable schedule',
@@ -287,7 +290,7 @@ function Information({ school, open, navigate, about }: { about: boolean } & Act
             <h2>{schoolName}</h2>
             {tagline && <p>{tagline}</p>}
             <p>Academic session {schoolYear(school)}</p>
-            {school.user.role === 'admin' && (
+            {accessible(school.user, 'branding') && (
               <button className="text-btn" onClick={() => navigate('branding')}>
                 Edit school branding
               </button>
@@ -559,27 +562,29 @@ export function Dialogs({ overlay, ...actions }: { overlay: Overlay } & Actions)
         school.user.role === 'admin' && (
           <Modal title="School tools" wide close={() => actions.open(null)}>
             <div className="tools-index">
-              {adminGroups.map((group) => (
-                <section key={group.title}>
-                  <h3>{group.title}</h3>
-                  {group.pages.map((page) => {
-                    if (page === 'dashboard') return null
-                    const { icon: Icon, title } = isManagementPage(page)
-                      ? managementPages[page]
-                      : isOfficePage(page)
-                        ? officePages[page]
-                        : isPortalPage(page)
-                          ? portalPages[page]
-                          : types[page]
-                    return (
-                      <button key={page} onClick={() => actions.navigate(page)}>
-                        <Icon size={17} />
-                        {title}
-                      </button>
-                    )
-                  })}
-                </section>
-              ))}
+              {adminGroups
+                .filter((g) => g.pages.some((key) => accessible(school.user, key)))
+                .map((group) => (
+                  <section key={group.title}>
+                    <h3>{group.title}</h3>
+                    {group.pages.map((page) => {
+                      if (page === 'dashboard' || !accessible(school.user, page)) return null
+                      const { icon: Icon, title } = isManagementPage(page)
+                        ? managementPages[page]
+                        : isOfficePage(page)
+                          ? officePages[page]
+                          : isPortalPage(page)
+                            ? portalPages[page]
+                            : types[page]
+                      return (
+                        <button key={page} onClick={() => actions.navigate(page)}>
+                          <Icon size={17} />
+                          {title}
+                        </button>
+                      )
+                    })}
+                  </section>
+                ))}
             </div>
           </Modal>
         )

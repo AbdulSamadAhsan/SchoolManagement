@@ -28,6 +28,37 @@ Use **Search school** or press **Ctrl K** (**⌘ K** on Mac) to find an authoriz
 
 Teachers, students and parents can open **Notice board** and review the notification bell. **School services** includes the calendar, book availability, personal loan history, printable ID cards and issued certificates. Students and parents can also see current hostel assignments. School information is limited to the authorized person or linked child.
 
+## Admissions and school operations
+
+The [school website](https://classwell-school-manager.vercel.app/#website) and [application form](https://classwell-school-manager.vercel.app/#apply) are public. Sign-in is required for all school records. Use only fictional details on the shared demo.
+
+| Tool | How to use it |
+| --- | --- |
+| School website | Save a private draft and preview the public page. Publish the introduction, sections, contact details, application instructions and chosen class labels together. Pause applications separately. |
+| Admissions | Review public applications along with office applications. A submission gives the applicant a receipt. Staff decide whether to accept and enroll the student. |
+| Branches | Group classes and staff by location within the shared school. Students follow their class. Administrative permissions apply across branches. |
+| Transfers & withdrawals, Alumni | Change a class, record a departure, return a former student or graduate a class member into the alumni directory. Departures end student sessions and preserve academic history. |
+| Timetable generator, Substitutes | Preview proposed periods before adding them. The generator accounts for rooms, existing lessons and teachers linked through subjects. A substitute covers a specific dated period after accepting the offer. |
+| Roles & permissions | Create a custom role with selected tools, then an account with its own email and password. Changes end affected sessions. Only a full administrator can allocate roles or change the expense policy. |
+| Expense approvals | Teachers and authorized staff can request expenses. A different reviewer can approve or decline. Approval posts one locked expense to the selected session. Direct ledger entries remain available by default. To require approval, choose **Change policy**. Assign a second reviewer before requesting your own expenses. |
+| Audit logs | Search by actor, action or record ID. Filter by module or UTC date, page through results and export the current page to CSV. Logging starts with this version. |
+| Complaints & feedback | Review submissions, provide a response and update the status. Students and parents can follow their own cases. |
+
+### Attendance, transport and family safety
+
+- In **Attendance check-in**, an administrator opens a timed window for students or staff. Choose a rotating QR code, passkey verification or both. Students and teachers check in through their own accounts. QR codes rotate every 45 seconds. A passkey uses the device's biometric sensor or PIN. Classwell stores a public credential and no biometric scans. Use HTTPS or localhost and grant camera access to scan a code. The existing register remains available.
+- Open **Absence alerts** to enable alerts at school level. Parents opt in with their own international phone number. A new absence recorded for the current UTC day triggers one alert per linked child and parent per day. Demo alerts are simulated. Live delivery requires a separate live school and Twilio configuration described in the [server guide](server/README.md).
+- In **Bus tracking**, an administrator on the bus starts sharing from an authorized location-enabled device. Keep the page open and stop sharing at the end of the trip. Linked parents can view a current position for their child's route. A fix expires after 75 seconds and a trip lasts at most two hours.
+- **Consent forms** lets the school issue a request and a linked parent record a decision. In **Contacts & pickup**, parents manage emergency contacts and ask for pickup permission. Staff check identity and verify the authorization before use. A listing alone grants no pickup rights.
+- In **Performance comparison**, choose a linked child and two sessions. The report compares recorded marks against total possible marks and includes subject breakdowns. Attendance counts late arrivals as present and excludes excused days. Pending grades remain unscored.
+
+### Learning and student life
+
+- In **Online classes**, teachers schedule a live period or publish an HTTPS recording. Leave the meeting URL blank to generate a Jitsi room or supply a school meeting link. The host may need to sign in. Student join links open ten minutes before the scheduled start. Video meetings with parents also use external meeting rooms. Hosts manage access to video and recordings.
+- **Discussion forum** supports class discussions, replies and teacher moderation. In **Homework & assignments → Submissions**, compare typed answers from the same assignment for similarities. Review the matches yourself. The checker excludes attachments and external sources.
+- Teachers maintain their **Question bank**, generate printable **Question papers** and answer keys, and sign or revoke a paper. The school stores a per-teacher signing key. Verification covers the saved paper, answer key and approval details. The signature is for internal verification. **Syllabus tracker**, **Learning recommendations** and **Teaching workload** cover topic completion, individual guidance and estimated scheduled hours.
+- Students use **Student life** to plan study tasks, build a private printable portfolio, request scholarships, register for activities, see badges and reward points, and reserve library books. Administrators manage applications, activities and awards. Scholarship approval adjusts the relevant session's fee. Librarians can fulfill reservations from **Library**. Teachers can award badges to eligible students.
+
 ## Teacher guide
 
 **Teaching tools** uses the active academic session. A class becomes available when the administrator links one of your subjects to it. The class and subject catalogs remain available for reference.
@@ -161,6 +192,8 @@ To update an existing deployment, link its Vercel project and run `vercel deploy
 See the [server guide](server/README.md) for configuration, sessions and local storage. Sample portraits are credited in [AVATARS.md](AVATARS.md).
 
 ## Checks
+
+- After building, run `npm run test:extended` for admissions, permissions, approvals, QR and passkey check-in, online lessons, the student and teacher tools, and family services. GPS, cameras, passkeys and SMS use test devices or simulated providers.
 
 - Run `npm run test:browser` after building for the full set of browser suites. `npm run test:office` runs the new office and role workflows. The Stripe browser test simulates the provider and uses disposable data.
 

@@ -19,6 +19,11 @@ import {
   labelFor,
   managementPages,
   officePages,
+  adminGroups,
+  isOfficePage,
+  isManagementPage,
+  isPortalPage,
+  accessible,
   portalPages,
   serverTime,
   stats,
@@ -221,6 +226,49 @@ function Welcome({ school, open }: Actions) {
 export function Dashboard(actions: Actions) {
   const { school, navigate, open } = actions
   const { role } = school.user
+  if (school.user.pages)
+    return (
+      <>
+        <div className="page-head">
+          <div>
+            <h1>{school.user.customTitle}</h1>
+            <p className="date">Signed in as {school.user.name}</p>
+          </div>
+        </div>
+        {adminGroups
+          .filter((g) => g.pages.some((k) => accessible(school.user, k)))
+          .map((g) => (
+            <section className="panel assigned-office" key={g.title}>
+              <div className="panel-head">
+                <h2>{g.title}</h2>
+              </div>
+              <div className="tool-grid">
+                {g.pages
+                  .filter((k) => accessible(school.user, k))
+                  .map((k) => {
+                    if (k === 'dashboard') return null
+                    const { icon: Icon, title } = isOfficePage(k)
+                      ? officePages[k]
+                      : isManagementPage(k)
+                        ? managementPages[k]
+                        : isPortalPage(k)
+                          ? portalPages[k]
+                          : types[k]
+                    return (
+                      <button key={k} onClick={() => navigate(k)}>
+                        <span className="entry-icon tone mint">
+                          <Icon size={20} />
+                        </span>
+                        <b>{title}</b>
+                        <ChevronRight size={17} />
+                      </button>
+                    )
+                  })}
+              </div>
+            </section>
+          ))}
+      </>
+    )
   const published = school.notices?.filter((n) => n.status === 'Published') || []
   const due = school.online?.balances.filter((b) => school.feeReminders?.feeIds.includes(b.feeId)) || []
   const admin = role === 'admin'
@@ -261,6 +309,8 @@ export function Dashboard(actions: Actions) {
           {(
             [
               'family',
+              'comparison',
+              'recommendations',
               'diary',
               'quizzes',
               'updates',
@@ -270,6 +320,11 @@ export function Dashboard(actions: Actions) {
               'messages',
               'notices',
               'services',
+              'tracking',
+              'alerts',
+              'consents',
+              'safety',
+              'concerns',
             ] as const
           ).map((key) => {
             const { title, icon: Icon } = key === 'messages' ? portalPages.messages : officePages[key]

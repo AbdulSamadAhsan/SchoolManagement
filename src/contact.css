@@ -86,3 +86,26 @@
     justify-self: end;
   }
 }
+
+.form-body .meeting-video,
+.meeting-join {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.form-body label.meeting-video > input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--green);
+  margin: 0;
+}
+.meeting-join {
+  font-weight: 650;
+  color: var(--green);
+  width: fit-content;
+  margin-top: 8px;
+  text-decoration: none;
+}
+.meeting-join:hover {
+  text-decoration: underline;
+}

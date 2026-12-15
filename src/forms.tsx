@@ -295,7 +295,7 @@ export function AccountDialog({ school, open, write }: Actions) {
           <Avatar person={school.user} size={44} />
           <div>
             <b>{school.user.name}</b>
-            <small>{roles[school.user.role]}</small>
+            <small>{school.user.customTitle || roles[school.user.role]}</small>
           </div>
         </div>
         <ProfileFields person={school.user} account />
@@ -375,6 +375,11 @@ export function Login({ write }: { write: Write }) {
               </div>
             </div>
           </SubmitForm>
+          <div className="school-public-links">
+            <a href="#website">School website</a>
+            <span aria-hidden>·</span>
+            <a href="#apply">Apply for admission</a>
+          </div>
           <details className="login-help">
             <summary>
               <CircleHelp size={16} /> Need help signing in?

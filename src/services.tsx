@@ -5,6 +5,7 @@ import type { BookLoan, LibraryBook } from './resources'
 import { CalendarPage, type SchoolEvent } from './calendar'
 import { PersonalCard } from './id-cards'
 import { IssuedCertificates } from './publications'
+import { ReservationDesk } from './studentlife'
 import { Empty } from './ui'
 import './services.css'
 
@@ -32,7 +33,12 @@ type Tab = keyof typeof tabs
 const displayDate = (s: string) =>
   new Date(s + 'T12:00:00').toLocaleDateString('en-GB', { dateStyle: 'medium' })
 
-function Reading({ services, personId }: { services: ServicesData; personId: string }) {
+function Reading({
+  services,
+  personId,
+  school,
+  write,
+}: { services: ServicesData; personId: string } & Pick<Actions, 'school' | 'write'>) {
   const [query, search] = useState('')
   const [view, choose] = useState('Loans')
   const today = new Date(serverTime()).toISOString().slice(0, 10)
@@ -44,72 +50,87 @@ function Reading({ services, personId }: { services: ServicesData; personId: str
   )
   const results = view === 'Loans' ? loans.filter(matches) : available
   return (
-    <section className="panel service-library">
+    <section className={view === 'Reservations' ? 'panel' : 'panel service-library'}>
       <div className="toolbar">
-        <label className="filter-search">
-          <Search size={16} />
-          <input
-            type="search"
-            aria-label="Search books"
-            placeholder="Title, author or ISBN"
-            value={query}
-            onChange={(e) => search(e.target.value)}
-          />
-        </label>
+        {view !== 'Reservations' ? (
+          <label className="filter-search">
+            <Search size={16} />
+            <input
+              type="search"
+              aria-label="Search books"
+              placeholder="Title, author or ISBN"
+              value={query}
+              onChange={(e) => search(e.target.value)}
+            />
+          </label>
+        ) : (
+          <b>Library</b>
+        )}
         <select aria-label="Library view" value={view} onChange={(e) => choose(e.target.value)}>
           <option value="Loans">Loans ({loans.length})</option>
           <option value="Catalog">Library catalog</option>
           <option value="Available">Available books</option>
+          {school.user.role === 'student' && <option value="Reservations">Reservations</option>}
         </select>
       </div>
-      {!results.length && (
-        <Empty
-          title={
-            query
-              ? 'No matching books'
-              : view === 'Loans'
-                ? 'No borrowing history'
-                : 'No books available'
-          }
-          hint={
-            query
-              ? 'Try another title or author.'
-              : view === 'Loans'
-                ? 'Choose Library catalog to browse school books.'
-                : 'Check back later for new titles.'
-          }
-        />
-      )}
-      {results.map((record) => {
-        const loan = 'dueDate' in record
-        const overdue = loan && !record.returnedDate && record.dueDate < today
-        return (
-          <article key={record.id}>
-            <span className="entry-icon tone blue">
-              <BookOpen size={18} />
-            </span>
-            <div>
-              <b>{record.name}</b>
-              <small>{[record.author, record.isbn].filter(Boolean).join(' · ')}</small>
-              {loan && <small>Borrowed {displayDate(record.issuedDate)}</small>}
-            </div>
-            <span
-              className={
-                'tone service-badge ' +
-                (overdue ? 'pink' : (loan ? record.returnedDate : !record.available) ? 'lilac' : 'mint')
+      {view === 'Reservations' ? (
+        <ReservationDesk school={school} write={write} />
+      ) : (
+        <>
+          {!results.length && (
+            <Empty
+              title={
+                query
+                  ? 'No matching books'
+                  : view === 'Loans'
+                    ? 'No borrowing history'
+                    : 'No books available'
               }
-            >
-              {loan
-                ? record.returnedDate
-                  ? 'Returned ' + displayDate(record.returnedDate)
-                  : (overdue ? 'Overdue · ' : 'Due ') + displayDate(record.dueDate)
-                : record.available
-                  ? record.available + ' available'
-                  : 'On loan'}
-            </span>
-          </article>
-        )
-      })}
+              hint={
+                query
+                  ? 'Try another title or author.'
+                  : view === 'Loans'
+                    ? 'Choose Library catalog to browse school books.'
+                    : 'Check back later for new titles.'
+              }
+            />
+          )}
+          {results.map((record) => {
+            const loan = 'dueDate' in record
+            const overdue = loan && !record.returnedDate && record.dueDate < today
+            return (
+              <article key={record.id}>
+                <span className="entry-icon tone blue">
+                  <BookOpen size={18} />
+                </span>
+                <div>
+                  <b>{record.name}</b>
+                  <small>{[record.author, record.isbn].filter(Boolean).join(' · ')}</small>
+                  {loan && <small>Borrowed {displayDate(record.issuedDate)}</small>}
+                </div>
+                <span
+                  className={
+                    'tone service-badge ' +
+                    (overdue
+                      ? 'pink'
+                      : (loan ? record.returnedDate : !record.available)
+                        ? 'lilac'
+                        : 'mint')
+                  }
+                >
+                  {loan
+                    ? record.returnedDate
+                      ? 'Returned ' + displayDate(record.returnedDate)
+                      : (overdue ? 'Overdue · ' : 'Due ') + displayDate(record.dueDate)
+                    : record.available
+                      ? record.available + ' available'
+                      : 'On loan'}
+                </span>
+              </article>
+            )
+          })}
+        </>
+      )}
     </section>
   )
 }
@@ -179,7 +200,13 @@ export function Services(actions: Actions) {
       ) : !personId ? (
         <Empty title="No linked student" hint="Ask your school to link a student to your account." />
       ) : tab === 'Library' ? (
-        <Reading key={personId} personId={personId} services={services} />
+        <Reading
+          key={personId}
+          personId={personId}
+          services={services}
+          school={school}
+          write={actions.write}
+        />
       ) : tab === 'ID card' ? (
         <PersonalCard school={school} personId={personId} />
       ) : tab === 'Certificates' ? (

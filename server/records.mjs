@@ -75,6 +75,12 @@ function findRecord(db, kind, id) {
 
 const protectedRecords = {
   teacher: [
+    ['live_lessons', 'online classes or recordings'],
+    ['faculty_topics', 'syllabus topics'],
+    ['faculty_papers', 'question papers'],
+    ['faculty_recommendations', 'progress recommendations'],
+    ['faculty_questions', 'question bank entries'],
+    ['cover_requests', 'substitute duties'],
     ['job_applicants', 'a recruitment record'],
     ['leave_requests', 'leave requests'],
     ['coursework', 'published coursework'],
@@ -84,6 +90,14 @@ const protectedRecords = {
     ['payroll', 'payslips'],
   ],
   student: [
+    ['portfolio_projects', 'portfolio entries'],
+    ['study_plans', 'study plans'],
+    ['faculty_recommendations', 'progress recommendations'],
+    ['student_movements', 'enrollment history'],
+    ['alumni', 'an alumni record'],
+    ['scholarship_requests', 'scholarship applications'],
+    ['student_badges', 'achievement badges'],
+    ['book_reservations', 'book reservations'],
     ['admissions', 'an admission record'],
     ['promotions', 'promotion history'],
     ['hostel_stays', 'hostel history'],
@@ -96,6 +110,11 @@ const protectedRecords = {
     ['exam_results', 'exam results'],
   ],
   class: [
+    ['live_lessons', 'online classes or recordings'],
+    ['discussions', 'discussion threads'],
+    ['faculty_topics', 'syllabus topics'],
+    ['faculty_papers', 'question papers'],
+    ['faculty_recommendations', 'progress recommendations'],
     ['admissions', 'admissions'],
     ['coursework', 'published coursework'],
     ['quizzes', 'online quizzes'],
@@ -105,6 +124,11 @@ const protectedRecords = {
     ['exams', 'exams'],
   ],
   subject: [
+    ['live_lessons', 'online classes or recordings'],
+    ['discussions', 'discussion threads'],
+    ['faculty_topics', 'syllabus topics'],
+    ['faculty_papers', 'question papers'],
+    ['faculty_recommendations', 'progress recommendations'],
     ['coursework', 'published coursework'],
     ['quizzes', 'online quizzes'],
     ['class_updates', 'class updates'],
@@ -114,6 +138,19 @@ const protectedRecords = {
 }
 
 function checkDeletion(db, kind, id) {
+  if (
+    ['student', 'teacher'].includes(kind) &&
+    db
+      .prepare(
+        'SELECT 1 FROM discussions WHERE authorId=? UNION ALL SELECT 1 FROM discussion_replies WHERE authorId=? LIMIT 1',
+      )
+      .get(id, id)
+  )
+    throw new RequestError('This account has discussion history and cannot be deleted.', 409)
+  if (kind === 'teacher' && db.prepare('SELECT 1 FROM cover_requests WHERE substituteId=?').get(id))
+    throw new RequestError('This teacher has substitute duties and cannot be deleted.', 409)
+  if (kind === 'subject' && db.prepare('SELECT 1 FROM faculty_questions WHERE subjectId=?').get(id))
+    throw new RequestError('This subject is used in a question bank.', 409)
   if (
     ['student', 'teacher'].includes(kind) &&
     db.prepare('SELECT 1 FROM loans WHERE borrowerId=? LIMIT 1').get(id)
@@ -175,7 +212,11 @@ function savePerson(db, kind, id, input, previous) {
   let classId = previous?.classId || null
   if (kind === 'student' && input.classId !== undefined) {
     classId = input.classId === '' ? null : input.classId
-    if (classId !== null) findRecord(db, 'class', classId)
+    if (classId !== null) {
+      if (db.prepare('SELECT 1 FROM inactive_students WHERE studentId=?').get(id))
+        throw new RequestError('Use Transfers & withdrawals to re-enroll this student first.', 409)
+      findRecord(db, 'class', classId)
+    }
   }
   if (previous) {
     db.prepare('UPDATE users SET name=?,email=?,password=?,classId=? WHERE id=?').run(
