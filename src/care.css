@@ -25,6 +25,21 @@
 .care-summary:hover {
   background: var(--faint);
 }
+.care-contact-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.care-edit {
+  min-height: 42px;
+  min-width: 42px;
+  margin-right: 18px;
+  padding: 0 8px;
+  border-radius: 8px;
+}
+.care-edit:hover {
+  background: var(--faint);
+}
 .care-line {
   display: grid;
   gap: 3px;
@@ -155,6 +170,12 @@
   }
 }
 @media (max-width: 740px) {
+  .care-edit {
+    margin-right: 6px;
+  }
+  .care-edit span {
+    display: none;
+  }
   .care-summary {
     padding: 14px;
     gap: 10px;

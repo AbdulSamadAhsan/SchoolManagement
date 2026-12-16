@@ -3,6 +3,7 @@ import {
   ChevronRight,
   ClipboardCheck,
   MessageSquare,
+  Pencil,
   Phone,
   Plus,
   Search,
@@ -207,11 +208,25 @@ function Summary({
     </button>
   )
 }
-function Child({ school, optional = false }: { school: School; optional?: boolean }) {
+function Child({
+  school,
+  optional = false,
+  onSelect,
+}: {
+  school: School
+  optional?: boolean
+  onSelect?: (id: string) => void
+}) {
   return (
     <label>
       Student
-      <select name="studentId" required={!optional} defaultValue="" aria-label="Student">
+      <select
+        name="studentId"
+        required={!optional}
+        defaultValue=""
+        aria-label="Student"
+        onChange={(event) => onSelect?.(event.target.value)}
+      >
         <option value="" disabled={!optional}>
           {optional ? 'General school matter' : 'Choose a student'}
         </option>
@@ -621,7 +636,11 @@ function ContactForm({
   entry,
   close,
 }: Pick<Actions, 'school' | 'write'> & { entry?: Contact; close: () => void }) {
-  const [pickup, request] = useState(!!entry?.untilDate)
+  const admin = school.user.role === 'admin'
+  const [studentId, selectStudent] = useState('')
+  const parents =
+    admin && studentId ? school.parents.filter((p) => p.studentIds.includes(studentId)).sort(compare) : []
+  const [pickup, request] = useState(entry?.status === 'Pending' || entry?.status === 'Verified')
   const [remove, confirm] = useState(false)
   if (remove && entry)
     return (
@@ -651,6 +670,7 @@ function ContactForm({
       <SubmitForm
         close={close}
         submit="Save contact"
+        disabled={admin && !entry && !parents.length}
         onSave={async (data) => {
           await write(
             entry ? 'safety/' + entry.id : 'safety',
@@ -661,7 +681,48 @@ function ContactForm({
           close()
         }}
       >
-        {entry ? <Family record={entry} /> : <Child school={school} />}
+        {entry ? (
+          <Family record={entry} />
+        ) : (
+          <>
+            <Child school={school} onSelect={selectStudent} />
+            {admin && (
+              <label>
+                Linked parent
+                <select
+                  key={studentId}
+                  name="parentId"
+                  aria-label="Linked parent"
+                  required
+                  disabled={!parents.length}
+                  defaultValue={parents.length === 1 ? parents[0].id : ''}
+                >
+                  <option value="" disabled>
+                    {!studentId
+                      ? 'Choose a student first'
+                      : parents.length
+                        ? 'Choose a parent'
+                        : 'No linked parent'}
+                  </option>
+                  {parents.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} · {p.id}
+                    </option>
+                  ))}
+                </select>
+                <small>
+                  {studentId && !parents.length ? (
+                    <>
+                      Link this student to a parent in <a href="#parents">Parents</a> before adding a contact.
+                    </>
+                  ) : (
+                    'The selected parent can view and update this contact.'
+                  )}
+                </small>
+              </label>
+            )}
+          </>
+        )}
         {entry?.note && <p>School review · {entry.note}</p>}
         <label>
           Full name
@@ -697,7 +758,7 @@ function ContactForm({
             any new request for review.
           </small>
         )}
-        {entry && (
+        {entry && !admin && (
           <button type="button" className="text-btn danger" onClick={() => confirm(true)}>
             Remove contact
           </button>
@@ -707,7 +768,17 @@ function ContactForm({
   )
 }
 
-function Review({ entry, write, close }: { entry: Contact; write: Actions['write']; close: () => void }) {
+function Review({
+  entry,
+  write,
+  close,
+  edit,
+}: {
+  entry: Contact
+  write: Actions['write']
+  close: () => void
+  edit: () => void
+}) {
   const pending = entry.status === 'Pending'
   const [action, select] = useState(pending ? 'Verified' : 'Revoked')
   const info = (
@@ -733,6 +804,11 @@ function Review({ entry, write, close }: { entry: Contact; write: Actions['write
         )}
         {entry.note && <p>{entry.note}</p>}
       </div>
+      {entry.status !== 'Removed' && (
+        <button type="button" className="text-btn" onClick={edit}>
+          <Pencil /> Edit contact
+        </button>
+      )}
     </>
   )
   return (
@@ -783,7 +859,7 @@ function Review({ entry, write, close }: { entry: Contact; write: Actions['write
 
 export function Safety({ school, write }: Actions) {
   const admin = school.user.role === 'admin'
-  const [entry, show] = useState<Contact | 'new' | null>(null)
+  const [dialog, show] = useState<'new' | { entry: Contact; review: boolean } | null>(null)
   const close = () => show(null)
   const rows = (school.care?.contacts || []).filter((c) => admin || c.status !== 'Removed')
   return (
@@ -792,41 +868,64 @@ export function Safety({ school, write }: Actions) {
         title="Contacts & pickup"
         hint={
           admin
-            ? 'Only verified contacts may collect a student. Check identity each time.'
+            ? 'Manage emergency contacts and review pickup requests. Check identity at every pickup.'
             : 'Add emergency contacts and request permission for someone to collect your child.'
         }
-        action={!admin && school.students.length ? 'Add contact' : undefined}
+        action={school.students.length ? 'Add contact' : undefined}
         click={() => show('new')}
       />
       <Records
         rows={rows}
         match={(r) => [r.name, r.phone, r.studentId, r.studentName, r.parentName, r.relationship].join(' ')}
-        empty={!admin && !school.students.length ? 'No linked students' : 'No emergency contacts yet'}
+        empty={
+          !school.students.length
+            ? admin
+              ? 'Add a student first'
+              : 'No linked students'
+            : 'No emergency contacts yet'
+        }
       >
         {(r) => (
-          <Summary
-            title={r.name + ' · ' + r.relationship}
-            byline={[r.studentName, r.studentId, admin && r.parentName].filter(Boolean).join(' · ')}
-            description={
-              r.phone +
-              (r.untilDate && ['Pending', 'Verified'].includes(r.status)
-                ? ' · Until ' + date(r.untilDate)
-                : '')
-            }
-            status={r.status}
-            icon={r.status === 'Verified' ? <ShieldCheck size={19} /> : <Phone size={18} />}
-            open={() => show(r)}
-          />
+          <div className="care-contact-row">
+            <Summary
+              title={r.name + ' · ' + r.relationship}
+              byline={[r.studentName, r.studentId, admin && r.parentName].filter(Boolean).join(' · ')}
+              description={
+                r.phone +
+                (r.untilDate && ['Pending', 'Verified'].includes(r.status)
+                  ? ' · Until ' + date(r.untilDate)
+                  : '')
+              }
+              status={r.status}
+              icon={r.status === 'Verified' ? <ShieldCheck size={19} /> : <Phone size={18} />}
+              open={() => show({ entry: r, review: admin })}
+            />
+            {admin && r.status !== 'Removed' && (
+              <button
+                className="text-btn care-edit"
+                aria-label={'Edit contact for ' + r.name}
+                onClick={() => show({ entry: r, review: false })}
+              >
+                <Pencil />
+                <span>Edit</span>
+              </button>
+            )}
+          </div>
         )}
       </Records>
-      {entry &&
-        (admin && entry !== 'new' ? (
-          <Review entry={entry} write={write} close={close} />
+      {dialog &&
+        (dialog !== 'new' && dialog.review ? (
+          <Review
+            entry={dialog.entry}
+            write={write}
+            close={close}
+            edit={() => show({ ...dialog, review: false })}
+          />
         ) : (
           <ContactForm
             school={school}
             write={write}
-            entry={entry === 'new' ? undefined : entry}
+            entry={dialog === 'new' ? undefined : dialog.entry}
             close={close}
           />
         ))}

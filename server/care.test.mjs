@@ -144,6 +144,74 @@ test('pickup authorization requires verification and ends after contact edits or
   assert.deepEqual(view(parent).contacts, [])
 })
 
+test('admins create contacts for a specific linked family without granting pickup', (t) => {
+  const { db, post, update, view } = setup(t)
+  const input = { ...contact, parentId: parent.id, phone: '+1 (202) 555-0104' }
+  assert.throws(() => post(teacher, 'safety', input), { status: 403 })
+  assert.throws(() => post(admin, 'safety', contact), { status: 400 })
+  assert.throws(() => post(admin, 'safety', { ...input, parentId: other.id }), { status: 403 })
+  assert.throws(() => post(admin, 'safety', { ...input, action: 'Verified', checked: true }), { status: 403 })
+  assert.throws(() => post(admin, 'safety', { ...input, status: 'Verified' }), { status: 400 })
+  assert.deepEqual(view(admin).contacts, [])
+
+  // Two parents share the same student, but only one owns this contact.
+  editRecord(db, 'PATCH', 'parents', other.id, { studentIds: [student.id, 'STU-002'] })
+  post(admin, 'safety', input)
+  const [entry] = view(parent).contacts
+  assert.equal(entry.parentId, parent.id)
+  assert.equal(entry.parentName, 'Pat')
+  assert.equal(entry.studentName, 'Morgan')
+  assert.equal(entry.phone, contact.phone)
+  assert.equal(entry.status, 'Pending')
+  assert.equal(entry.reviewed, null)
+  assert.deepEqual(view(other).contacts, [])
+  assert.equal(view(student).contacts, undefined)
+  assert.throws(() => update(other, 'safety', entry.id, { ...contact, revision: 1 }), { status: 404 })
+  const editContact = (fields) => update(admin, 'safety', entry.id, { ...input, revision: 1, ...fields })
+  assert.throws(() => editContact({ parentId: other.id }), { status: 403 })
+  assert.throws(() => editContact({ studentId: 'STU-002' }), { status: 403 })
+  assert.throws(() => editContact({ action: 'Verified', checked: true }), { status: 400 })
+  update(parent, 'safety', entry.id, { ...contact, pickup: false, revision: 1 })
+  assert.equal(view(admin).contacts[0].status, 'Emergency only')
+})
+
+test('admin edits to a parent contact reset pickup review and respect revisions and removals', (t) => {
+  const { post, update, view } = setup(t)
+  post(parent, 'safety', contact)
+  const { id } = view(parent).contacts[0]
+  const editContact = (data) => update(admin, 'safety', id, data)
+  editContact({ revision: 1, action: 'Verified', checked: true, note: 'Identity checked' })
+  const changes = {
+    revision: 2,
+    name: 'Alex',
+    relationship: 'Aunt',
+    phone: '+12025550105',
+    pickup: true,
+    untilDate: '2099-02-05',
+  }
+  assert.throws(() => editContact({ ...changes, phone: 'bad' }), { status: 400 })
+  assert.equal(view(parent).contacts[0].status, 'Verified')
+  editContact(changes)
+  const [edited] = view(parent).contacts
+  assert.equal(edited.name, changes.name)
+  assert.equal(edited.relationship, changes.relationship)
+  assert.equal(edited.phone, changes.phone)
+  assert.equal(edited.untilDate, changes.untilDate)
+  assert.equal(edited.status, 'Pending')
+  assert.equal(edited.reviewed, null)
+  assert.equal(edited.reviewer, null)
+  assert.equal(edited.note, null)
+  assert.throws(() => editContact(changes), { status: 409 })
+  assert.throws(() => editContact({ action: 'remove', revision: 3 }), { status: 403 })
+  editContact({ ...changes, revision: 3, pickup: false })
+  const [emergency] = view(parent).contacts
+  assert.equal(emergency.status, 'Emergency only')
+  assert.equal(emergency.untilDate, null)
+  update(parent, 'safety', id, { revision: 4, action: 'remove' })
+  assert.throws(() => editContact({ ...changes, revision: 5 }), { status: 409 })
+  assert.equal(view(admin).contacts[0].status, 'Removed')
+})
+
 function mockConfig(t) {
   const values = {
     TWILIO_ACCOUNT_SID: 'AC' + '0'.repeat(32),

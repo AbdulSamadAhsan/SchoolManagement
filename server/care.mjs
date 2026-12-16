@@ -241,15 +241,32 @@ function contactEdit(db, user, id, data) {
   const entry = id && db.prepare('SELECT * FROM family_contacts WHERE id=?').get(id)
   if (id && (!entry || (!admin && entry.parentId !== user.id))) missing()
   if (entry && (entry.revision !== data.revision || entry.status === 'Removed')) changed()
-  const name = db.prepare('SELECT name FROM users WHERE id=?').get(user.id).name
-  if (admin) {
-    if (!entry || !['Verified', 'Declined', 'Revoked'].includes(data.action)) denied()
-    child(db, entry.parentId, entry.studentId)
+  // Contacts stay with the same family, even when the school edits their details.
+  const parentId = entry?.parentId ?? (admin ? field(data.parentId, 'Linked parent', true) : user.id)
+  const studentId = entry?.studentId ?? field(data.studentId, 'Student', true)
+  if (
+    (data.parentId !== undefined && data.parentId !== parentId) ||
+    (data.studentId !== undefined && data.studentId !== studentId)
+  )
+    denied()
+  const studentName = child(db, parentId, studentId)
+  if (data.action === 'remove' && entry && !admin) {
+    db.prepare("UPDATE family_contacts SET status='Removed',revision=revision+1,updated=? WHERE id=?").run(
+      now(),
+      id,
+    )
+    return
+  }
+  if (data.action !== undefined) {
+    if (!admin || !entry || !['Verified', 'Declined', 'Revoked'].includes(data.action)) denied()
+    if (['name', 'phone', 'relationship', 'pickup', 'untilDate'].some((key) => key in data))
+      throw new RequestError('Save the contact details before reviewing pickup.')
     if (entry.status !== (data.action === 'Revoked' ? 'Verified' : 'Pending') || entry.untilDate < today())
       changed()
     if (data.action === 'Verified' && data.checked !== true)
       throw new RequestError('Confirm that you verified the pickup authorization.')
     const note = field(data.note, 'Review note', data.action !== 'Verified', 300)
+    const name = db.prepare('SELECT name FROM users WHERE id=?').get(user.id).name
     db.prepare(
       `
       UPDATE family_contacts SET status=?,reviewed=?,reviewer=?,note=?,revision=revision+1,updated=? WHERE id=?
@@ -257,18 +274,8 @@ function contactEdit(db, user, id, data) {
     ).run(data.action, now(), name, note, now(), id)
     return
   }
-  if (entry) {
-    child(db, user.id, entry.studentId)
-    if (data.action === 'remove') {
-      db.prepare("UPDATE family_contacts SET status='Removed',revision=revision+1,updated=? WHERE id=?").run(
-        now(),
-        id,
-      )
-      return
-    }
-  }
-  const studentId = entry?.studentId || field(data.studentId, 'Student', true)
-  const studentName = child(db, user.id, studentId)
+  if (['status', 'checked', 'reviewed', 'reviewer', 'note'].some((key) => key in data))
+    throw new RequestError('Pickup decisions require a separate review.')
   const contact = field(data.name, 'Full name', true)
   const relationship = field(data.relationship, 'Relationship', true, 60)
   const phone = field(data.phone, 'Phone number', true, 32).replace(/[() \-]/g, '')
@@ -286,12 +293,14 @@ function contactEdit(db, user, id, data) {
     `,
     ).run(...values, id)
   } else {
+    const parentName = db.prepare("SELECT name FROM users WHERE id=? AND role='parent'").get(parentId)?.name
+    if (!parentName) denied()
     db.prepare(
       `
       INSERT INTO family_contacts (id,parentId,parentName,studentId,studentName,name,relationship,phone,status,untilDate,updated)
       VALUES(?,?,?,?,?,?,?,?,?,?,?)
     `,
-    ).run(nextId(db, 'contactperson'), user.id, name, studentId, studentName, ...values)
+    ).run(nextId(db, 'contactperson'), parentId, parentName, studentId, studentName, ...values)
   }
 }
 
