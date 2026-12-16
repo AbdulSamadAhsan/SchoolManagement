@@ -14,13 +14,16 @@ export function read(db, user) {
   const slips = db
     .prepare(
       `
-    SELECT id, sessionId, month, baseMinor, allowancesMinor, deductionsMinor, paidOn, reference, paidName, attendanceSnapshot
-    FROM payroll WHERE teacherId=? ORDER BY month DESC
+    SELECT id, sessionId, month, baseMinor, allowancesMinor, deductionsMinor, paidOn, reference,
+           paidName, attendanceSnapshot, m.paymentMethod
+    FROM payroll p LEFT JOIN payroll_payment_methods m ON m.slipId=p.id
+    WHERE p.teacherId=? ORDER BY month DESC
   `,
     )
     .all(user.id)
-    .map(({ attendanceSnapshot, ...row }) => ({
+    .map(({ attendanceSnapshot, paymentMethod, ...row }) => ({
       ...row,
+      ...(paymentMethod && { paymentMethod }),
       teacherId: user.id,
       status: row.paidOn ? 'paid' : 'pending',
       netMinor: row.baseMinor + row.allowancesMinor - row.deductionsMinor,

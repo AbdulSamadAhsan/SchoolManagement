@@ -54,6 +54,12 @@ export const schema = `
     UNIQUE(month, teacherId)
   );
   CREATE INDEX IF NOT EXISTS support_payroll_by_teacher ON support_payroll(teacherId);
+  -- Both payroll tables use the same payslip ID sequence. Older payments and
+  -- scheduled transfers have no manual method and need no backfill.
+  CREATE TABLE IF NOT EXISTS payroll_payment_methods (
+    slipId TEXT PRIMARY KEY,
+    paymentMethod TEXT NOT NULL CHECK (paymentMethod IN ('cash','bank','cheque','other'))
+  );
 `
 
 // Support hires retain their applicant ID. Neither salaries nor attendance
@@ -61,10 +67,17 @@ export const schema = `
 // payslip shape to reuse the payroll review and printing components.
 function payrollRows(db, table) {
   return db
-    .prepare('SELECT * FROM ' + table + ' ORDER BY month DESC, rowid DESC')
+    .prepare(
+      `SELECT p.*, m.paymentMethod,
+         p.id IN (SELECT slipId FROM payroll_payouts WHERE status IN ('Scheduled','Review')) AS paymentReserved
+       FROM ${table} p
+       LEFT JOIN payroll_payment_methods m ON m.slipId=p.id ORDER BY p.month DESC, p.rowid DESC`,
+    )
     .all()
-    .map(({ attendanceSnapshot, ...row }) => ({
+    .map(({ attendanceSnapshot, paymentMethod, paymentReserved, ...row }) => ({
       ...row,
+      ...(paymentMethod && { paymentMethod }),
+      ...(paymentReserved && { paymentReserved: true }),
       status: row.paidOn ? 'paid' : 'pending',
       netMinor: row.baseMinor + row.allowancesMinor - row.deductionsMinor,
       attendanceSnapshot: attendanceSnapshot ? JSON.parse(attendanceSnapshot) : null,
@@ -213,10 +226,19 @@ function createSlip(db, session, input) {
 // Payment is a manual confirmation, not a transfer. Preserve the teacher's
 // name and attendance at payment even if the live register is corrected.
 function recordPayment(db, current, input, table) {
-  allowOnly(input, [...revisionFields, 'status', 'paidOn', 'reference'])
+  allowOnly(input, [...revisionFields, 'status', 'paidOn', 'reference', 'paymentMethod'])
   if (input.status !== 'paid') throw new RequestError('Choose Paid to confirm a payment.')
   const paidOn = schoolDate(input.paidOn, 'Payment date')
-  const reference = field(input.reference, 'Payment reference')
+  const { paymentMethod } = input
+  if (paymentMethod !== undefined && !['cash', 'bank', 'cheque', 'other'].includes(paymentMethod))
+    throw new RequestError('Choose a valid salary payment method.')
+  if (paymentMethod && paidOn > new Date().toISOString().slice(0, 10))
+    throw new RequestError('A salary payment date cannot be in the future.')
+  const reference = field(
+    input.reference,
+    'Payment reference',
+    paymentMethod === 'bank' || paymentMethod === 'cheque',
+  )
   const stats = { present: 0, absent: 0, late: 0, excused: 0 }
   const marks = db
     .prepare(
@@ -232,6 +254,11 @@ function recordPayment(db, current, input, table) {
     UPDATE ${table} SET paidOn=?,reference=?,paidName=?,attendanceSnapshot=?,revision=revision+1 WHERE id=?
   `,
   ).run(paidOn, reference, current.name, JSON.stringify(stats), current.id)
+  if (paymentMethod)
+    db.prepare('INSERT INTO payroll_payment_methods(slipId,paymentMethod) VALUES (?,?)').run(
+      current.id,
+      paymentMethod,
+    )
   return { name: current.name, action: 'had a payment recorded for ' + current.month }
 }
 

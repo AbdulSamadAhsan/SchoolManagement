@@ -28,7 +28,10 @@ export function ActivityPage({ school, navigate }: Actions) {
         <select aria-label="Filter activity" value={filter} onChange={(e) => setFilter(e.target.value)}>
           <option value="">All activity</option>
           {Object.values(managementPages)
-            .filter((page) => page.log !== 'idcard')
+            .filter(
+              (page, index, pages) =>
+                page.log !== 'idcard' && pages.findIndex((entry) => entry.log === page.log) === index,
+            )
             .map(({ log, title }) => (
               <option key={log} value={log}>
                 {title}

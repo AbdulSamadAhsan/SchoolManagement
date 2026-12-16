@@ -175,6 +175,7 @@ function SearchDialog({ school, open, navigate }: Actions) {
             inventory: 'inventory management supplies stock items',
             staffattendance: 'teacher attendance staff register support staff attendance employee attendance',
             payroll: 'payroll salaries payslips salary allowances deductions support staff payroll',
+            salaries: 'salary payment pay staff employees teachers salaries payroll wages cash bank cheque payslips',
           }
           const term = query.toLowerCase().trim()
           return (
@@ -388,8 +389,9 @@ function Information({ school, open, navigate, about }: { about: boolean } & Act
                   <h3>How do I prepare payroll?</h3>
                   <p>
                     In Payroll, choose a month and create a payslip. Review the attendance counts and enter
-                    salary, allowances and deductions. Mark it paid after paying the employee separately. This
-                    locks the payslip.
+                    salary, allowances and deductions. After paying an employee, open Finance → Salary payments,
+                    choose Record payment and enter the payment details. This locks the payslip and adds the
+                    net amount to expenses. Use Payroll transfers to schedule a transfer instead.
                   </p>
                 </div>
                 <div>

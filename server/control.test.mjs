@@ -232,6 +232,8 @@ test('payroll preparation, manual payment, transport review and hostel access do
   }
   const editor = staff(['payroll'], 'BRN-001')
   const reviewer = staff(['salaryReview'], 'BRN-001')
+  assert.ok(state(reviewer).user.pages.includes('salaries'))
+  assert.ok(!state(editor).user.pages.includes('salaries'))
   const [slip] = state(editor).payroll
   const other = state().payroll.find((p) => p.id !== slip.id)
   assert.equal(state(editor).payroll.length, 1)

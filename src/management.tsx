@@ -36,6 +36,7 @@ const modules = {
   calendar: CalendarPage,
   staffattendance: TeacherAttendance,
   payroll: Payroll,
+  salaries: lazy(() => import('./salary-payments')),
 }
 
 function dateLabel(date: string) {
@@ -410,7 +411,15 @@ export function Management({
         </div>
       )}
       {View ? (
-        <View key={session.id} session={session} onPendingChange={onPendingChange} {...actions} />
+        <Suspense
+          fallback={
+            <div className="panel empty" role="status">
+              Loading {managementPages[page].title.toLowerCase()}…
+            </div>
+          }
+        >
+          <View key={session.id} session={session} onPendingChange={onPendingChange} {...actions} />
+        </Suspense>
       ) : (
         <FinancialRecords
           page={page === 'analytics' ? page : page === 'fees' ? 'fees' : 'finance'}

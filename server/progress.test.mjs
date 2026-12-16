@@ -63,6 +63,7 @@ test('teacher self-service scopes attendance, payslips and payment snapshots to 
     revision: 1,
     status: 'paid',
     paidOn: date,
+    paymentMethod: 'bank',
     reference: 'Private transfer',
   })
   add('staffattendance', { sessionId, date, records: [{ teacherId: a.id, status: 'excused' }] })
@@ -72,9 +73,11 @@ test('teacher self-service scopes attendance, payslips and payment snapshots to 
   assert.equal(paid.slips[0].paidName, a.name)
   assert.equal(paid.slips[0].attendanceSnapshot.late, 1)
   assert.equal(paid.slips[0].status, 'paid')
+  assert.equal(paid.slips[0].paymentMethod, 'bank')
   assert.equal(paid.slips[0].reference, 'Private transfer')
   const other = read(db, b).myStaff
   assert.equal(other.slips.length, 1)
+  assert.equal(Object.hasOwn(other.slips[0], 'paymentMethod'), false)
   assert.equal(other.slips[0].teacherId, b.id)
   assert.equal(other.attendance.length, 1)
   assert.equal(other.attendance[0].status, 'absent')

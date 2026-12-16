@@ -36,7 +36,16 @@ export interface TeacherAttendanceRecord {
   status: Status
 }
 
+export const salaryMethods = {
+  cash: 'Cash',
+  bank: 'Bank transfer',
+  cheque: 'Cheque',
+  other: 'Other',
+} as const
+
 export interface PayrollRecord {
+  paymentMethod?: keyof typeof salaryMethods
+  paymentReserved?: boolean
   id: string
   teacherId: string
   sessionId: string
@@ -390,11 +399,11 @@ export const monthName = (month: string) =>
   new Date(month + '-01T12:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
 const amount = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const display = (minor: number) => amount.format(minor / 100)
-const blankCounts = (): Counts => ({ present: 0, absent: 0, late: 0, excused: 0 })
-type Slip = PayrollRecord & { teacher: Teacher; counts: Counts }
+export const blankCounts = (): Counts => ({ present: 0, absent: 0, late: 0, excused: 0 })
+export type Slip = PayrollRecord & { teacher: Teacher; counts: Counts }
 type PayDialog = { view: 'create' } | { view: 'edit' | 'view' | 'pay' | 'delete'; slip: Slip }
 
-function monthAttendance(records: TeacherAttendanceRecord[], sessionId: string, month: string) {
+export function monthAttendance(records: TeacherAttendanceRecord[], sessionId: string, month: string) {
   const counts = new Map<string, Counts>()
   for (const r of records) {
     if (r.sessionId !== sessionId || r.date.slice(0, 7) !== month) continue
@@ -405,7 +414,7 @@ function monthAttendance(records: TeacherAttendanceRecord[], sessionId: string, 
   return counts
 }
 
-function MonthSummary({ slips }: { slips: Slip[] }) {
+export function MonthSummary({ slips }: { slips: PayrollRecord[] }) {
   const total = slips.reduce((sum, row) => sum + row.netMinor, 0)
   const paid = slips.reduce((sum, row) => sum + (row.paidOn ? row.netMinor : 0), 0)
   const items = [
@@ -434,7 +443,7 @@ export function Payroll(props: ManagementProps) {
   return <MonthlyPayroll key={props.session.id} {...props} />
 }
 
-function MonthlyPayroll({ school, session, write, open, navigate }: ManagementProps) {
+function MonthlyPayroll({ school, session, write, open, navigate, refresh }: ManagementProps) {
   const transfers: TransferState | undefined = school.treasury?.payouts ?? school.extras?.paytools
   const prepare = !school.officeAccess || school.officeAccess.grants.includes('payroll')
   const confirmPayment = !school.officeAccess || school.officeAccess.grants.includes('salaryReview')
@@ -443,6 +452,8 @@ function MonthlyPayroll({ school, session, write, open, navigate }: ManagementPr
       .filter((s) => s.status === 'Scheduled' || s.status === 'Review')
       .map((s) => s.slipId),
   )
+  for (const row of [...(school.payroll || []), ...(school.supportPayroll || [])])
+    if (row.paymentReserved) reserved.add(row.id)
   const [month, setMonth] = useState(() => defaultDate(session).slice(0, 7))
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('')
@@ -515,6 +526,11 @@ function MonthlyPayroll({ school, session, write, open, navigate }: ManagementPr
           <span>
             {slips.length} of {teachers.length} payslips created
           </span>
+        )}
+        {accessible(school.user, 'salaries') && (
+          <button className="secondary" onClick={() => navigate('salaries')}>
+            Salary payments
+          </button>
         )}
         {transfers && (
           <button
@@ -640,7 +656,7 @@ function MonthlyPayroll({ school, session, write, open, navigate }: ManagementPr
         ) : (
           <PayDetails
             key={dialog.view}
-            {...{ session, write, close, reset }}
+            {...{ session, write, close, reset, refresh }}
             view={dialog.view}
             slip={dialog.slip}
             pay={
@@ -679,7 +695,7 @@ function minor(value: string) {
 
 type DialogProps = Pick<ManagementProps, 'session' | 'write'> & { close: () => void; reset: () => void }
 
-function PayEditor({
+export function PayEditor({
   session,
   write,
   close,
@@ -688,13 +704,20 @@ function PayEditor({
   available,
   attendance,
   slip,
+  period,
 }: DialogProps & {
+  period?: { months: string[]; change: (month: string) => void }
   month: string
   available: Teacher[]
   attendance: Map<string, Counts>
   slip?: Slip
 }) {
   const [teacherId, setTeacherId] = useState(slip?.teacherId ?? '')
+  const employeeLabel = period
+    ? 'Employee'
+    : available[0]?.id.startsWith('APL-')
+      ? 'Support employee'
+      : 'Teacher'
   const [base, setBase] = useState(slip ? (slip.baseMinor / 100).toFixed(2) : '')
   const [allowances, setAllowances] = useState(
     slip?.allowancesMinor ? (slip.allowancesMinor / 100).toFixed(2) : '',
@@ -722,24 +745,53 @@ function PayEditor({
   }
   return (
     <Modal title={slip ? 'Edit payslip' : 'Create payslip'} close={close}>
-      <SubmitForm submit={slip ? 'Save changes' : 'Create payslip'} onSave={submit} close={close}>
-        <div className="staff-period">
-          {monthName(month)} · {session.name}
-        </div>
+      <SubmitForm
+        submit={slip ? 'Save changes' : 'Create payslip'}
+        disabled={!slip && !available.length}
+        onSave={submit}
+        close={close}
+      >
+        {period ? (
+          <label>
+            Pay month
+            <select
+              aria-label="Pay month"
+              value={month}
+              onChange={(e) => {
+                setTeacherId('')
+                period.change(e.target.value)
+              }}
+            >
+              {period.months.map((m) => (
+                <option value={m} key={m}>
+                  {monthName(m)}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <div className="staff-period">
+            {monthName(month)} · {session.name}
+          </div>
+        )}
         {slip ? (
           <TeacherName teacher={slip.teacher} />
         ) : (
           <label>
-            {available[0]?.id.startsWith('APL-') ? 'Support employee' : 'Teacher'}
+            {employeeLabel}
             <select
-              aria-label={available[0]?.id.startsWith('APL-') ? 'Support employee' : 'Teacher'}
+              aria-label={employeeLabel}
               value={teacherId}
               required
               onChange={(e) => setTeacherId(e.target.value)}
               data-focus
             >
               <option value="">
-                {available[0]?.id.startsWith('APL-') ? 'Select employee' : 'Select a teacher'}
+                {!available.length
+                  ? 'All employees have a payslip for this month'
+                  : employeeLabel === 'Teacher'
+                    ? 'Select a teacher'
+                    : 'Select employee'}
               </option>
               {available.map((t) => (
                 <option key={t.id} value={t.id}>
@@ -796,7 +848,7 @@ function today() {
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10)
 }
 
-function PayDetails({
+export function PayDetails({
   session,
   write,
   close,
@@ -804,7 +856,19 @@ function PayDetails({
   slip,
   view,
   pay,
-}: DialogProps & { slip: Slip; view: 'view' | 'pay' | 'delete'; pay?: () => void }) {
+  salary = false,
+  refresh,
+}: DialogProps & {
+  refresh?: () => Promise<void>
+  slip: Slip
+  view: 'view' | 'pay' | 'delete'
+  pay?: () => void
+  salary?: boolean
+}) {
+  const [method, setMethod] = useState('')
+  const [stale, setStale] = useState(false)
+  const needsReference = method === 'bank' || method === 'cheque'
+  const todayUTC = new Date().toISOString().slice(0, 10)
   const data = { sessionId: session.id, revision: slip.revision }
   const path = 'payroll/' + slip.id
   const month = monthName(slip.month)
@@ -829,17 +893,33 @@ function PayDetails({
     )
   if (view === 'pay')
     return (
-      <Modal title="Mark paid" close={close}>
+      <Modal title={salary ? 'Record salary payment' : 'Mark paid'} close={close}>
         <SubmitForm
-          submit="Mark paid"
+          submit={salary ? 'Record payment' : 'Mark paid'}
           close={close}
+          disabled={stale}
           onSave={async (form) => {
-            await write(
-              path,
-              { ...data, status: 'paid', paidOn: form.get('paidOn'), reference: form.get('reference') },
-              'PATCH',
-              'Payment recorded',
-            )
+            try {
+              await write(
+                path,
+                {
+                  ...data,
+                  status: 'paid',
+                  paidOn: form.get('paidOn'),
+                  reference: form.get('reference'),
+                  ...(method && { paymentMethod: method }),
+                },
+                'PATCH',
+                'Payment recorded',
+              )
+            } catch (err) {
+              const code = (err as { status?: number }).status
+              if (refresh && (code === 409 || code === 404)) {
+                setStale(true)
+                await refresh()
+              }
+              throw err
+            }
             reset()
             close()
           }}
@@ -852,12 +932,42 @@ function PayDetails({
           <Days counts={slip.counts} />
           <label>
             Payment date
-            <input type="date" name="paidOn" required defaultValue={today()} />
+            <input
+              type="date"
+              name="paidOn"
+              required
+              max={salary || method ? todayUTC : undefined}
+              defaultValue={salary ? todayUTC : today()}
+            />
+          </label>
+          <label>
+            Payment method
+            <select
+              aria-label="Payment method"
+              required={salary}
+              value={method}
+              onChange={(e) => setMethod(e.target.value)}
+            >
+              <option value="">{salary ? 'Choose a payment method' : 'Not specified'}</option>
+              {Object.entries(salaryMethods).map(([code, label]) => (
+                <option key={code} value={code}>
+                  {label}
+                </option>
+              ))}
+            </select>
           </label>
           <label>
             Payment reference
-            <input name="reference" maxLength={120} placeholder="Optional" />
+            <input
+              name="reference"
+              required={needsReference}
+              maxLength={120}
+              placeholder={
+                method === 'bank' ? 'Transaction ID' : method === 'cheque' ? 'Cheque number' : 'Optional'
+              }
+            />
           </label>
+          {stale && <p className="hint">Close this window to review the latest payroll records.</p>}
           <p className="staff-confirm">
             Confirm only after paying the employee. This records the payment and locks the payslip. No money
             will be sent.
@@ -865,7 +975,7 @@ function PayDetails({
         </SubmitForm>
       </Modal>
     )
-  return <Payslip session={session} slip={slip} close={close} pay={pay} />
+  return <Payslip session={session} slip={slip} close={close} pay={pay} salary={salary} />
 }
 
 export function Payslip({
@@ -873,9 +983,11 @@ export function Payslip({
   slip,
   close,
   pay,
+  salary,
 }: Pick<DialogProps, 'session' | 'close'> & {
   slip: Omit<PayrollRecord, 'revision'> & { teacher: { name: string }; counts: Counts }
   pay?: () => void
+  salary?: boolean
 }) {
   const { name: schoolName, logo } = useBranding()
   const month = monthName(slip.month)
@@ -920,6 +1032,7 @@ export function Payslip({
         {slip.paidOn && (
           <div>
             <b>Paid on {slip.paidOn}</b>
+            {slip.paymentMethod && <small>Payment method · {salaryMethods[slip.paymentMethod]}</small>}
             {slip.reference && <small>Reference · {slip.reference}</small>}
           </div>
         )}
@@ -932,7 +1045,7 @@ export function Payslip({
         {pay && !slip.paidOn && (
           <button className="primary" onClick={pay}>
             <Banknote />
-            Mark paid
+            {salary ? 'Record payment' : 'Mark paid'}
           </button>
         )}
       </div>

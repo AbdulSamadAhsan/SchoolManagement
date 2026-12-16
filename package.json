@@ -21,7 +21,7 @@
     "test:billing": "node tests/billing.mjs && node tests/transfer-receipts.mjs",
     "test:finance": "node tests/finance.mjs",
     "test:calendar": "node tests/calendar.mjs",
-    "test:staff": "node tests/staff.mjs",
+    "test:staff": "node tests/staff.mjs && node tests/salary-payments.mjs",
     "test:resources": "node tests/resources.mjs",
     "test:id-cards": "node tests/id-cards.mjs",
     "test:teaching": "node tests/teaching.mjs && node tests/academic-review.mjs",

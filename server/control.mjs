@@ -126,7 +126,7 @@ const grants = {
   salaryTransfer: ['Authorize salary transfers with payroll preparation and payment approval', '', '', ''],
   salaryReview: [
     'Confirm manual salary payments',
-    'payroll',
+    'payroll salaries',
     'payroll',
     'teachers teacherAttendance payroll supportStaff supportAttendance supportPayroll',
   ],

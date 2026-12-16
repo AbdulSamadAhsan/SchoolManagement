@@ -102,7 +102,7 @@ import type { Period } from './timetable'
 import type { TeacherAttendanceRecord, PayrollRecord } from './staff'
 import type { SchoolEvent } from './calendar'
 import type { LibraryBook, BookLoan, InventoryItem } from './resources'
-import { BadgeCheck, Banknote, Boxes, FileChartColumn, IdCard, LibraryBig } from 'lucide-react'
+import { BadgeCheck, Banknote, HandCoins, Boxes, FileChartColumn, IdCard, LibraryBig } from 'lucide-react'
 import {
   ArrowLeftRight,
   CalendarClock,
@@ -131,6 +131,7 @@ export const managementPages = {
   calendar: { title: 'School calendar', icon: CalendarCheck, log: 'event' },
   staffattendance: { title: 'Teacher attendance', icon: BadgeCheck, log: 'staffattendance' },
   payroll: { title: 'Payroll', icon: Banknote, log: 'payroll' },
+  salaries: { title: 'Salary payments', icon: HandCoins, log: 'payroll' },
   library: { title: 'Library', icon: LibraryBig, log: 'library' },
   inventory: { title: 'Inventory', icon: Boxes, log: 'inventory' },
   idcards: { title: 'ID cards', icon: IdCard, log: 'idcard' },
@@ -751,6 +752,7 @@ export const adminGroups: { title: string; pages: Exclude<Page, 'activity'>[] }[
       'online',
       'reminders',
       'finance',
+      'salaries',
       'approvals',
       'budgets',
       'wallet',
