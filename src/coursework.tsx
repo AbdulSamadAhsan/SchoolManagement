@@ -1,21 +1,17 @@
-import { schoolHeaders } from './school-code'
+import { FileLink, useUpload, workFiles, type WorkItem } from './work-files'
 import { Rubrics, RubricManager, RubricResult, RubricScore, rubricInput, type Assessment } from './studio'
 import { SimilarityCheck } from './faculty-similarity'
-import { createContext, useContext, useRef, useState } from 'react'
+import { createContext, useContext, useState } from 'react'
 import {
   BookOpen,
   CalendarDays,
   ClipboardList,
-  Download,
   Ellipsis,
   FileText,
-  Paperclip,
   Pencil,
   Plus,
   Search,
   Trash2,
-  Upload,
-  X,
 } from 'lucide-react'
 import { displayDate } from './billing'
 import { SubmitForm } from './forms'
@@ -23,7 +19,7 @@ import { compare, serverTime, type Actions, type School, type Write } from './mo
 import { Modal, Popup } from './ui'
 import './coursework.css'
 
-export interface Coursework {
+export interface Coursework extends WorkItem {
   id: string
   teacherId: string
   teacherName: string
@@ -37,7 +33,6 @@ export interface Coursework {
   dueDate: string | null
   createdAt: string
   revision: number
-  file: { name: string; size: number } | null
 }
 
 const ChildContext = createContext('')
@@ -47,16 +42,15 @@ interface ReviewNote {
   comment: string
   reviewedAt: string
 }
-interface Version {
+interface Version extends WorkItem {
   id: string
   action: 'revised' | 'reopened' | 'regraded'
   changedAt: string
   submittedAt: string
   details: string | null
-  file: Coursework['file']
   feedback?: ReviewNote
 }
-export interface Submission {
+export interface Submission extends WorkItem {
   feedback?: ReviewNote
   history: Version[]
   id: string
@@ -67,7 +61,6 @@ export interface Submission {
   submittedAt: string
   late: boolean
   revision: number
-  file: { name: string; size: number } | null
 }
 
 const kinds = {
@@ -81,143 +74,15 @@ type Dialog =
   | { view: 'read' | 'delete' | 'submissions'; entry: Coursework }
   | { view: 'submit'; entry: Coursework; response?: Submission }
 
-const accepted = '.pdf,.jpg,.jpeg,.png,.docx,.xlsx,.pptx,.txt,.csv'
-const sizeLabel = (size: number) =>
-  size < 1024 * 1024 ? Math.ceil(size / 1024) + ' KB' : (size / 1024 / 1024).toFixed(1) + ' MB'
-
-function encode(file: File) {
-  return new Promise<{ name: string; data: string }>((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onerror = () => reject(new Error('Unable to read this file. Choose it again.'))
-    reader.onload = () => resolve({ name: file.name, data: String(reader.result).split(',')[1] })
-    reader.readAsDataURL(file)
-  })
-}
-
-function Attachment({ entry }: { entry: Pick<Coursework, 'id' | 'file'> }) {
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(false)
+function Attachment({ entry }: { entry: WorkItem }) {
   const child = useContext(ChildContext)
-  if (!entry.file) return null
-  async function download() {
-    setError('')
-    setLoading(true)
-    try {
-      const response = await fetch((child ? '/api/childfiles/' + child + '/' : '/api/files/') + entry.id, {
-        cache: 'no-store',
-        headers: schoolHeaders,
-      })
-      if (response.status === 401) {
-        window.location.reload()
-        return
-      }
-      if (!response.ok) throw new Error('Attachment unavailable')
-      const { name, data } = await response.json()
-      const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
-      const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }))
-      const link = document.createElement('a')
-      link.href = url
-      link.download = name
-      link.click()
-      setTimeout(() => URL.revokeObjectURL(url), 10000)
-    } catch {
-      setError('Unable to download the file. Refresh the page and try again.')
-    } finally {
-      setLoading(false)
-    }
-  }
   return (
-    <div>
-      <button
-        className="cw-file"
-        aria-label={'Download ' + entry.file.name}
-        disabled={loading}
-        onClick={download}
-      >
-        <Paperclip size={15} />
-        <span>{loading ? 'Downloading…' : entry.file.name}</span>
-        <small>{sizeLabel(entry.file.size)}</small>
-        <Download size={15} />
-      </button>
-      {error && (
-        <small role="alert" className="danger">
-          {error}
-        </small>
-      )}
-    </div>
+    <>
+      {workFiles(entry).map((file) => (
+        <FileLink file={file} key={file.id} child={child} />
+      ))}
+    </>
   )
-}
-
-function useUpload(entry?: Coursework | Submission) {
-  // Undefined keeps an existing attachment. Null explicitly removes it.
-  const [upload, setUpload] = useState<File | null>()
-  const [fileError, setFileError] = useState('')
-  const input = useRef<HTMLInputElement>(null)
-  const attachment = upload === undefined ? entry?.file : upload
-  function choose(file?: File) {
-    if (!file) return
-    if (input.current) input.current.value = ''
-    let error = ''
-    if (!file.size || file.size > 3 * 1024 * 1024) error = 'Choose a non-empty file up to 3 MB.'
-    else if (file.name.length > 180) error = 'Use a file name of 180 characters or fewer.'
-    else if (!accepted.split(',').some((ext) => file.name.toLowerCase().endsWith(ext)))
-      error = 'Choose a supported file type.'
-    setFileError(error)
-    if (!error) setUpload(file)
-  }
-  return {
-    attachment,
-    fileError,
-    encodeFile: () => (upload ? encode(upload) : upload),
-    field: (
-      <div className="cw-attachment">
-        <input
-          type="file"
-          hidden
-          ref={input}
-          aria-label="Attachment"
-          accept={accepted}
-          onChange={(e) => choose(e.target.files?.[0])}
-        />
-        {attachment && (
-          <div className="cw-current">
-            <Paperclip size={16} />
-            <span>{attachment.name}</span>
-            <small>{sizeLabel(attachment.size)}</small>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Remove attachment"
-              onClick={() => {
-                setUpload(null)
-                setFileError('')
-              }}
-            >
-              <X size={16} />
-            </button>
-          </div>
-        )}
-        <button type="button" className="secondary" onClick={() => input.current?.click()}>
-          <Upload />
-          {attachment ? 'Replace file' : 'Attach file'}
-        </button>
-        <small>PDF, JPG, PNG, DOCX, XLSX, PPTX, TXT or CSV up to 3 MB.</small>
-        {fileError && (
-          <div role="alert" className="error">
-            {fileError}
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Dismiss file error"
-              onClick={() => setFileError('')}
-            >
-              <X size={15} />
-            </button>
-          </div>
-        )}
-      </div>
-    ),
-  }
 }
 
 function Editor({
@@ -252,7 +117,7 @@ function Editor({
     entry?.classId || (subject?.classIds.includes(initialClass) ? initialClass : ''),
   )
   const instructions = type !== 'material'
-  const { attachment, fileError, encodeFile, field } = useUpload(entry)
+  const { attachment, fileError, encodeFiles, field } = useUpload(entry, instructions)
   const locked = !!entry?.hasSubmissions
   async function save(data: FormData) {
     const details = String(data.get('details')).trim()
@@ -267,7 +132,7 @@ function Editor({
         title: data.get('title'),
         details,
         dueDate: data.get('dueDate'),
-        file: await encodeFile(),
+        files: await encodeFiles(),
         revision: entry?.revision,
       },
       entry ? 'PATCH' : 'POST',
@@ -601,12 +466,12 @@ function SubmitWork({
   write: Write
   close: () => void
 }) {
-  const { attachment, fileError, encodeFile, field } = useUpload(response)
+  const { attachment, fileError, encodeFiles, field } = useUpload(response)
   const late = entry.dueDate && currentDay() > entry.dueDate
   async function submit(data: FormData) {
     const details = String(data.get('details')).trim()
     if (!details && !attachment) throw new Error('Write your answer or attach a file.')
-    const body = { details, file: await encodeFile() }
+    const body = { details, files: await encodeFiles() }
     if (response) {
       await write(
         'submissions/' + response.id,
@@ -730,7 +595,14 @@ function Feed({ school, write, materials }: Actions & { materials: boolean }) {
         (e.type === 'material') === materials &&
         (!subject || e.subjectId === subject) &&
         (!group || e.classId === group) &&
-        [e.title, e.details, e.teacherName, e.file?.name, kinds[e.type].label, describe(e)]
+        [
+          e.title,
+          e.details,
+          e.teacherName,
+          ...workFiles(e).map((file) => file.name),
+          kinds[e.type].label,
+          describe(e),
+        ]
           .join(' ')
           .toLowerCase()
           .includes(query.trim().toLowerCase()),
@@ -859,7 +731,7 @@ function Feed({ school, write, materials }: Actions & { materials: boolean }) {
               </small>
               {entry.dueDate && <Due date={entry.dueDate} />}
               {entry.details && <p>{entry.details}</p>}
-              {entry.file && <Attachment entry={entry} />}
+              <Attachment entry={entry} />
               {(student || child) && submissions(entry)[0] && (
                 <SubmissionTime response={submissions(entry)[0]} />
               )}

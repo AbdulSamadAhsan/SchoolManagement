@@ -466,8 +466,7 @@ export function Personnel({ school, write, navigate }: Actions) {
                     <small>Leave counts approved calendar days in Leave requests.</small>
                   ) : (
                     <small>
-                      Approved leave for support employees is recorded here. Teacher payroll requires a
-                      teacher profile.
+                      Manage support attendance in the staff register. Confirm salary payments in Payroll.
                     </small>
                   )}
                   {leave
@@ -507,12 +506,12 @@ export function Personnel({ school, write, navigate }: Actions) {
                         Record approved leave
                       </button>
                     )}
-                    {c.type === 'Teaching' && preparePay && (
+                    {preparePay && (
                       <button className="secondary" onClick={() => show({ action: 'payslip', contract: c })}>
                         Prepare payslip
                       </button>
                     )}
-                    {c.type === 'Teaching' && accessible(school.user, 'payroll') && (
+                    {accessible(school.user, 'payroll') && (
                       <button className="text-btn" onClick={() => navigate('payroll')}>
                         Payroll <ArrowRight />
                       </button>

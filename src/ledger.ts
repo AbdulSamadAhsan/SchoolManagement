@@ -13,6 +13,7 @@ interface Entry {
 }
 
 export interface Transaction extends Entry {
+  branchId?: string | null
   sessionId: string
   revision: number
   approved?: boolean
@@ -44,7 +45,7 @@ export function buildLedger(school: School, sessionId: string): LedgerRow[] {
       })
     }
   }
-  for (const slip of school.payroll || []) {
+  for (const slip of [...(school.payroll || []), ...(school.supportPayroll || [])]) {
     if (slip.sessionId !== sessionId || slip.status !== 'paid' || !slip.paidOn) continue
     rows.push({
       id: slip.id,

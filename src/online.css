@@ -53,6 +53,15 @@
 .online-row p {
   margin-top: 5px;
 }
+.online-row .refund-list {
+  margin-top: 8px;
+  font-size: 13px;
+}
+.online-row .refund-list summary {
+  color: var(--green);
+  cursor: pointer;
+  font-weight: 650;
+}
 .online-actions {
   flex-wrap: wrap;
   justify-content: flex-end;

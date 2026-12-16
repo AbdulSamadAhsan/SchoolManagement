@@ -1,4 +1,5 @@
-import { edit as editAttendance, readApprovedLeave } from './attendance.mjs'
+import { verifyOffline } from './teacher-sync.mjs'
+import { edit as editAttendance, readApprovedLeave, lessonHistory } from './attendance.mjs'
 import { transaction } from './database.mjs'
 import { edit as editExam } from './exams.mjs'
 import { field, RequestError } from './validation.mjs'
@@ -98,6 +99,7 @@ export function readTeaching(db, teacherId) {
     attendance,
     approvedLeave: students.length ? readApprovedLeave(db, teacherId) : [],
     lockedDates,
+    periodAttendance: lessonHistory(db, teacherId),
     exams,
     periods,
   }
@@ -141,7 +143,7 @@ export function editTeaching(db, teacherId, method, collection, id, input) {
     const { teacher, session } = context(db, teacherId)
     let change
     if (method === 'POST' && collection === 'register' && !id) {
-      onlyFields(input, ['sessionId', 'classId', 'date', 'records'])
+      onlyFields(input, ['sessionId', 'classId', 'date', 'records', 'slot', 'periodId', 'sync'])
       const classId = field(input.classId, 'Class', true)
       if (
         input.sessionId !== session.id ||
@@ -149,20 +151,32 @@ export function editTeaching(db, teacherId, method, collection, id, input) {
       ) {
         throw new RequestError('This class is unavailable to you in the active session.', 403)
       }
+      if (
+        input.periodId !== undefined &&
+        !db
+          .prepare(
+            `SELECT 1 FROM periods p JOIN teacher_subjects ts USING(subjectId)
+        WHERE p.id=? AND p.classId=? AND p.sessionId=? AND ts.teacherId=?`,
+          )
+          .get(field(input.periodId, 'Period', true), classId, session.id, teacherId)
+      )
+        throw new RequestError('Choose a period for one of your assigned subjects.', 403)
       checkRoster(db, classId, input.records)
+      verifyOffline(db, teacherId, input)
       change = editAttendance(db, method, 'attendance', null, input)
     } else if (method === 'PATCH' && collection === 'marks' && id) {
-      onlyFields(input, ['results'])
+      onlyFields(input, ['results', 'sync'])
       const exam = db
         .prepare(
           `
-        SELECT e.classId FROM exams e JOIN teacher_subjects ts ON ts.subjectId=e.subjectId
+        SELECT e.* FROM exams e JOIN teacher_subjects ts ON ts.subjectId=e.subjectId
         WHERE ts.teacherId=? AND e.sessionId=? AND e.id=?
       `,
         )
         .get(teacherId, session.id, id)
       if (!exam) throw new RequestError('This exam is unavailable to you in the active session.', 403)
       checkRoster(db, exam.classId, input.results, id)
+      verifyOffline(db, teacherId, input, exam)
       change = editExam(db, method, 'exams', id, { results: input.results })
     } else {
       throw new RequestError('Teachers may only save attendance and enter marks here.', 405)

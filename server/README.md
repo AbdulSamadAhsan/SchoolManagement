@@ -14,10 +14,11 @@ A signed-out state request returns the public login branding and empty directori
 
 | Endpoint | Access and behavior |
 | --- | --- |
-| `/api/register` | Teachers post a daily class register for the active session. A live subject link is required. |
+| `/api/register` | Teachers post a daily or scheduled lesson register for the active session. A live subject link is required. For a period, include its `periodId`, `slot` formatted as `subjectId/startTime/endTime` and a `previous` value for each student. See [teacher drafts](TEACHER-DRAFTS.md). |
 | `/api/marks/<examId>` | Teachers patch results for an assigned subject, scheduled exam and current roster. Only result changes are accepted. |
 | `/api/coursework` | Teachers post homework, assignments and materials for a subject and class. The author can patch or delete by ID with the current revision. Existing submissions protect the task from deletion or reassignment. |
 | `/api/submissions` | Enrolled students can create one response per task and patch their own response by ID with the current revision. |
+| `/api/assessment/EVD-<number>` | A student or parent can attach one supporting document or image to their own review request. Downloads require current access to the request as the requester, assigned teacher or authorized examination office. A guardian cannot download a student's separate appeal evidence. |
 | `/api/files/<id>` | Students can retrieve coursework for their class and their own responses. The publishing teacher can retrieve the post and its current students' responses. The API returns the file name and base64 data. |
 | `/api/myfees/<sessionId>` | Students get their own selected year's fees, adjustments and payments in `learning`. This endpoint is read-only. Authorized wallet payments use `/api/wallets`. |
 | `/api/messages` | Linked teachers and parents can send messages for a particular child. Get a thread by message ID, or patch it with a read acknowledgment. |
@@ -27,13 +28,13 @@ A signed-out state request returns the public login branding and empty directori
 | `/api/childleave` | Parents can submit for a linked child and withdraw only their own pending requests. |
 | `/api/feedback/<submissionId>` | The publishing teacher can set a score and comment or reopen a graded submission using its current revision. |
 | `/api/updates` | Teachers manage class lessons, announcements and student-specific remarks. Only published records are shared with the applicable students and families. |
-| `/api/quizzes` and `/api/attempts` | Teachers publish quizzes and release results. Students can save a draft and submit up to the configured number of attempts. Answers are graded on the server. |
+| `/api/quizzes` and `/api/attempts` | Teachers publish quizzes and release results. Student answers save automatically after a short pause while connected. Save and exit remains available. Each write verifies the draft revision and attempt number. Students can submit up to the configured number of attempts. Answers are graded on the server. |
 | `/api/chat` and `/api/meetings` | Teacher–student messages and parent–teacher meeting proposals use live class and subject relationships. |
 | `/api/online` | The administrator configures payments, reconciles checkouts and approves or declines transfers. Students and linked parents can initiate payment and check their own card requests. |
 
 The `teaching` object is scoped to subjects, linked classes, current students and the active session. The `learning` object includes only the signed-in student's history and timetable, and the student's assigned transport details. Students switching classes retain their earlier marks, attendance and fees. Conversations are hidden when family or teaching links no longer apply.
 
-Coursework and admission attachments use a 3 MiB limit before base64 encoding. Lecture videos use 2 MiB parts with a 128 MiB total limit. Local installations keep bytes in private SQLite tables. Vercel stores bytes in separate private Blob objects. The snapshot contains metadata and server-only object keys. New objects are written before committing the snapshot, and replaced files are retired after the conditional write succeeds. Back up the private objects along with the snapshot. The server validates file types and sizes. It has no antivirus scanner.
+Homework, assignments and submissions support up to five attachments with a combined size of 3 MiB before base64 encoding. Send `files` as an array of new uploads with `name` and `data` or retained attachments with `id`. The original file uses the publication or response ID. Additional files have `AUX-` IDs in `extraFiles`. Omit the field on edits to retain the current set. The original single `file` payload still replaces the set. Earlier submission versions preserve all their attachments. Study materials, admission documents and exam review evidence accept one file per upload up to 3 MiB. Lecture videos use 2 MiB parts with a 128 MiB total limit. Local installations keep bytes in private SQLite tables. Vercel stores bytes in separate private Blob objects. The snapshot contains metadata and server-only object keys. New objects are written before committing the snapshot, and replaced files are retired after the conditional write succeeds. Back up the private objects along with the snapshot. The server validates file types and sizes. It has no antivirus scanner.
 
 ## School administration
 
@@ -48,7 +49,7 @@ The server creates the first academic session when opening a school without one.
 | Endpoint | Behavior |
 | --- | --- |
 | `/api/academics` | Create a session with a name, start date and end date. Patch a session with `active: true` to activate it. Exactly one session remains active. |
-| `/api/attendance` | Post a session, class, date and array of student marks in `records`. Omitted students keep their marks. A null status clears a mark. |
+| `/api/attendance` | Post a session, class, date and array of student marks in `records`. For a lesson include the same period fields as `/api/register`. Omitted students keep their marks. A null status clears a mark. |
 | `/api/staffattendance` | Post a session, date and teacher register in `records`. Each entry has a teacher ID, status and optional previous status for conflict detection. |
 | `/api/payroll` | Post `sessionId`, `teacherId`, `month` (YYYY-MM), `baseMinor` and optional `allowancesMinor` and `deductionsMinor`. Include the session and revision when editing or deleting a pending payslip. Patching with `status: "paid"` and `paidOn` locks the record with the teacher name and attendance counts. |
 | `/api/fees` | Create a charge for a student and session. Store amounts as integer hundredths in `amountMinor`. The due date must fall within the session. |

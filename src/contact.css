@@ -19,7 +19,7 @@
 }
 .meeting-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 95px 65px;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 95px 114px;
   gap: 12px;
   align-items: center;
   overflow-wrap: anywhere;
@@ -60,6 +60,13 @@
 }
 .meeting-row .text-btn {
   margin-left: auto;
+}
+.meeting-actions {
+  display: grid;
+  gap: 8px;
+}
+.meeting-actions .text-btn {
+  white-space: normal;
 }
 @media (max-width: 720px), (min-width: 901px) and (max-width: 1000px) {
   .meetings-head,

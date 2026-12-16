@@ -83,7 +83,7 @@ export function handler({
     let folder
     try {
       if (
-        !/^\/api\/(family\/STU-\d+(?:\/ACY-\d+)?|childfiles\/STU-\d+\/(?:ANS|CWK|HST)-\d+|exhibit|showcase|daily|security|recovery|intake|stripehook|lectures|webcheck|assistant|coach|website|apply|audit|state|login|logout|account|(?:transporters|transportreports|intakefile|goals|counseling|rubrics|dispatch|budgets|transferspay|wallets|students|teachers|parents|classes|subjects|vehicles|routes|riders|academics|attendance|fees|payments|periods|exams|adjustments|transactions|staffattendance|payroll|grading|events|books|loans|inventory|stock|register|marks|coursework|files|messages|leave|myfees|submissions|site|transfers|alumni|branches|studyplans|portfolios|scholarships|clubs|reservations|badges|lessons|discussions|replies|tracking|questions|papers|syllabus|recommendations|checkin|generate|substitutes|concerns|consents|safety|alerts|accessroles|officers|expenses|expensepolicy|feedback|childleave|updates|quizzes|attempts|chat|meetings|admissions|promotions|notices|certificates|rooms|stays|vacancies|applicants|visitors|online|branding|reminders|workbooks|fleet|assessment|wellbeing|personnel|purchasing|carry|graduates|network|policy|terminal)(?:\/[A-Z]+-\d+)?)$/.test(
+        !/^\/api\/(family\/STU-\d+(?:\/ACY-\d+)?|childfiles\/STU-\d+\/(?:ANS|CWK|HST|AUX)-\d+|verifytranscript|exhibit|showcase|daily|security|recovery|intake|stripehook|lectures|webcheck|assistant|coach|website|apply|audit|state|login|logout|account|switchrole|(?:transporters|transportreports|intakefile|goals|counseling|rubrics|dispatch|budgets|transferspay|wallets|students|teachers|parents|classes|subjects|vehicles|routes|riders|academics|attendance|fees|payments|periods|exams|adjustments|transactions|staffattendance|payroll|grading|events|books|loans|inventory|stock|register|marks|coursework|files|messages|leave|myfees|submissions|site|transfers|alumni|branches|studyplans|portfolios|scholarships|clubs|reservations|badges|lessons|discussions|replies|tracking|questions|papers|syllabus|recommendations|checkin|generate|substitutes|concerns|consents|safety|alerts|accessroles|officers|expenses|expensepolicy|feedback|childleave|updates|quizzes|attempts|chat|meetings|admissions|promotions|notices|certificates|rooms|stays|vacancies|applicants|visitors|online|branding|reminders|workbooks|fleet|assessment|wellbeing|personnel|purchasing|carry|graduates|network|policy|terminal)(?:\/[A-Z]+-\d+)?)$/.test(
           path,
         )
       ) {
@@ -95,6 +95,7 @@ export function handler({
           [
             '/api/apply',
             '/api/exhibit',
+            '/api/verifytranscript',
             '/api/intake',
             '/api/stripehook',
             '/api/recovery',
@@ -134,18 +135,14 @@ export function handler({
       files.afterAssistant = (run) => {
         runAssistant = run
       }
-      let dispatchJobs = [],
-        recovery
-      files.afterDispatch = (jobs) => {
-        dispatchJobs = jobs
-      }
-      files.afterRecovery = (job) => {
-        recovery = job
-      }
-      let smsJobs = []
-      files.afterAttendance = (jobs) => {
-        smsJobs = jobs
-      }
+      const pending = []
+      // Child databases close before committing. Route each provider and
+      // delivery receipt by the trusted database identity captured at claim.
+      files.afterDispatch = (jobs, site) =>
+        pending.push(() => commitDispatch(jobs, { key, load, save, folder, demo, site }))
+      files.afterRecovery = (job, site) => pending.push(() => sendRecovery(job, site))
+      files.afterAttendance = (jobs, site) =>
+        pending.push(() => commitAlerts(jobs, { key, load, save, folder, demo, site }))
       let state, changed, rejection
       try {
         const changes = db.prepare('SELECT total_changes() as n')
@@ -182,9 +179,7 @@ export function handler({
         )
       }
       if (runAssistant) state = await runAssistant()
-      if (recovery) await sendRecovery(recovery)
-      if (dispatchJobs.length) await commitDispatch(dispatchJobs, { key, load, save, folder, demo })
-      if (smsJobs.length) await commitAlerts(smsJobs, { key, load, save, folder, demo })
+      if (!rejection) for (const deliver of pending) await deliver()
       if (rejection) throw rejection
       sendJson(res, 200, state)
     } catch (err) {

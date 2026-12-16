@@ -1,3 +1,4 @@
+import { FileLink, useUpload, type WorkFile } from './work-files'
 import { useState } from 'react'
 import { ClipboardCheck, Clock3, MessageSquareText, Plus, Search } from 'lucide-react'
 import { displayDate } from './billing'
@@ -31,6 +32,7 @@ type Detail = {
 type Result = Detail & { marks: number }
 type Support = Detail & { minutes: number; instructions: string; revision: number }
 type Review = Detail & {
+  evidence?: WorkFile
   id: number
   revision: number
   kind: 'review' | 'appeal' | 'recheck'
@@ -157,6 +159,7 @@ function AssessmentDialog({
   close: () => void
   openRequests: () => void
 }) {
+  const evidence = useUpload(undefined, false, 'Evidence')
   const [selected, setSelected] = useState('')
   const [decision, decide] = useState('confirmed')
   async function save(data: object, message: string) {
@@ -214,6 +217,7 @@ function AssessmentDialog({
         <SubmitForm
           close={close}
           submit="Send request"
+          disabled={!!evidence.fileError}
           onSave={async (data) => {
             await save(
               {
@@ -223,6 +227,7 @@ function AssessmentDialog({
                 previous: result.marks,
                 kind,
                 reason: data.get('reason'),
+                evidence: (await evidence.encodeFiles())[0],
               },
               'Request sent',
             )
@@ -247,7 +252,14 @@ function AssessmentDialog({
               }
             />
           </label>
-          <small>Your request goes to the subject teacher and the examination office.</small>
+          <div>
+            <b>Supporting evidence</b> (optional)
+          </div>
+          {evidence.field}
+          <small>
+            Only you, the assigned subject teacher and the examination office can view your request and
+            evidence.
+          </small>
         </SubmitForm>
       </Modal>
     )
@@ -284,6 +296,7 @@ function AssessmentDialog({
         >
           <Title row={request} />
           <p>{request.reason}</p>
+          {request.evidence && <FileLink file={request.evidence} />}
           {request.reply && (
             <p>
               {request.repliedBy} · {request.reply}
@@ -665,6 +678,7 @@ export function Assessment({ school, write }: Actions) {
                       ' · Current mark · ' + (row.currentMarks ?? '—')}
                   </small>
                   <p>{row.reason}</p>
+                  {row.evidence && <FileLink file={row.evidence} />}
                   <small>
                     {row.requesterName} · {stamp(row.requestedAt)}
                   </small>

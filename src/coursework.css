@@ -279,3 +279,17 @@
     display: none;
   }
 }
+
+.cw-pick {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.cw-pick button {
+  padding-inline: 12px;
+}
+.cw-attachment,
+.cw-current span,
+.cw-file span {
+  min-width: 0;
+}

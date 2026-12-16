@@ -1,0 +1,58 @@
+.td-copy,
+.td-box,
+.td-pass,
+.td-sheet {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.td-box,
+.td-pass {
+  padding: 16px;
+  margin-bottom: 14px;
+}
+.td-pass {
+  background: var(--faint);
+  border-radius: 10px;
+}
+.td-actions,
+.td-entry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.td-box .td-entry {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  text-align: left;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.td-entry select,
+.td-entry input {
+  max-width: min(180px, 100%);
+}
+.td-entry label {
+  max-width: 100%;
+}
+.td-copy > .text-btn {
+  justify-self: start;
+}
+.td-box small,
+.td-copy small {
+  display: block;
+  color: var(--sub);
+  line-height: 1.5;
+}
+.td-copy .td-pass input {
+  min-width: 0;
+  width: 100%;
+}
+.td-pass label {
+  display: grid;
+  gap: 6px;
+  font-weight: 600;
+}

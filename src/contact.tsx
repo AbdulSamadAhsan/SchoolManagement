@@ -18,6 +18,7 @@ interface Meeting {
   location: string
   response: string
   revision: number
+  change?: { requesterId: string; startsAt: string; endsAt: string; location: string; note: string }
   status: 'Pending' | 'Scheduled' | 'Declined' | 'Cancelled' | 'Past' | 'Expired'
 }
 interface MeetingSlot {
@@ -47,7 +48,7 @@ export function Contact(props: Actions & { refresh?: () => Promise<void> }) {
 
 const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone
 const format = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-function lengthOf(row: Meeting | MeetingSlot) {
+function lengthOf(row: Pick<Meeting, 'startsAt' | 'endsAt'>) {
   return (Date.parse(row.endsAt) - Date.parse(row.startsAt)) / 60000
 }
 function requestKey(c: Conversation) {
@@ -116,13 +117,17 @@ function slotFields(data: FormData) {
 
 function Appointment({
   row,
+  changing,
   write,
   school,
   close,
-}: Pick<Actions, 'school' | 'write'> & { row?: Meeting; close: () => void }) {
+}: Pick<Actions, 'school' | 'write'> & { row?: Meeting; changing: boolean; close: () => void }) {
   const contacts = school.conversations || []
-  const cancel = row && (row.requesterId === school.user.id || row.status === 'Scheduled')
-  const [action, setAction] = useState(cancel ? 'cancel' : '')
+  const cancel = !changing && row && (row.requesterId === school.user.id || row.status === 'Scheduled')
+  const withdraw = changing && row?.change?.requesterId === school.user.id
+  const [action, setAction] = useState(
+    cancel ? 'cancel' : withdraw ? 'withdrawChange' : changing && !row?.change ? 'reschedule' : '',
+  )
   if (!row)
     return (
       <Modal title="Request a meeting" close={close}>
@@ -161,12 +166,31 @@ function Appointment({
       </Modal>
     )
   return (
-    <Modal title={cancel ? 'Cancel meeting' : 'Review meeting'} close={close}>
+    <Modal
+      title={
+        cancel
+          ? 'Cancel meeting'
+          : changing
+            ? row.change
+              ? 'Proposed change'
+              : 'Reschedule meeting'
+            : 'Review meeting'
+      }
+      close={close}
+    >
       <SubmitForm
         close={close}
         disabled={!action}
         danger={cancel || action === 'decline'}
-        submit={cancel ? 'Confirm cancellation' : 'Send response'}
+        submit={
+          cancel
+            ? 'Confirm cancellation'
+            : withdraw
+              ? 'Withdraw change'
+              : action === 'reschedule'
+                ? 'Propose change'
+                : 'Send response'
+        }
         onSave={async (data) => {
           await write(
             'meetings/' + row.id,
@@ -174,10 +198,10 @@ function Appointment({
               action,
               revision: row.revision,
               response: data.get('response'),
-              ...(action === 'propose' ? slotFields(data) : {}),
+              ...(['propose', 'reschedule'].includes(action) ? slotFields(data) : {}),
             },
             'PATCH',
-            cancel ? 'Meeting cancelled' : 'Response saved',
+            cancel ? 'Meeting cancelled' : action === 'reschedule' ? 'Change proposed' : 'Response saved',
           )
           close()
         }}
@@ -190,7 +214,34 @@ function Appointment({
           <p>{row.location}</p>
           {row.response && <p>{row.response}</p>}
         </div>
-        {!cancel && (
+        {changing && (
+          <>
+            <small>The original booking stays confirmed until both participants agree to the new time.</small>
+            {row.change && (
+              <>
+                <div className="meeting-summary">
+                  <b>Proposed time</b>
+                  <p>
+                    {format.format(new Date(row.change.startsAt))} · {lengthOf(row.change)} minutes
+                  </p>
+                  <p>{row.change.location}</p>
+                  {row.change.note && <p>{row.change.note}</p>}
+                </div>
+                {!withdraw && (
+                  <label>
+                    Decision
+                    <select value={action} data-focus required onChange={(e) => setAction(e.target.value)}>
+                      <option value="">Choose a response</option>
+                      <option value="acceptChange">Accept new time</option>
+                      <option value="declineChange">Keep original time</option>
+                    </select>
+                  </label>
+                )}
+              </>
+            )}
+          </>
+        )}
+        {!cancel && !changing && (
           <label>
             Decision
             <select value={action} data-focus required onChange={(e) => setAction(e.target.value)}>
@@ -201,7 +252,7 @@ function Appointment({
             </select>
           </label>
         )}
-        {action === 'propose' && <Slot row={row} />}
+        {['propose', 'reschedule'].includes(action) && <Slot row={row} />}
         <label>
           Message (optional)
           <input name="response" maxLength={300} placeholder="Add a note for the other participant" />
@@ -344,6 +395,7 @@ function SlotPicker({ school, write }: Pick<Actions, 'school' | 'write'>) {
 
 export function Meetings({ school, write }: Actions) {
   const [dialog, setDialog] = useState<Meeting | 'new'>()
+  const [changing, change] = useState(false)
   const [status, setStatus] = useState('')
   const [query, setQuery] = useState('')
   const contacts = new Map((school.conversations || []).map((c) => [requestKey(c), c]))
@@ -400,6 +452,14 @@ export function Meetings({ school, write }: Actions) {
                   {person?.name} · {person?.studentName} · {person?.className}
                 </small>
                 {r.response && <p>{r.response}</p>}
+                {r.change && (
+                  <p>
+                    <strong>
+                      {r.change.requesterId === school.user.id ? 'Change sent' : 'Change requested'}
+                    </strong>{' '}
+                    · {format.format(new Date(r.change.startsAt))}
+                  </p>
+                )}
               </div>
               <div>
                 <b>{format.format(new Date(r.startsAt))}</b>
@@ -416,9 +476,26 @@ export function Meetings({ school, write }: Actions) {
               <div>
                 {(r.status === 'Pending' || r.status === 'Scheduled') &&
                   Date.parse(r.startsAt) > Date.now() && (
-                    <button className="text-btn" onClick={() => setDialog(r)}>
-                      {review ? 'Review' : 'Cancel'}
-                    </button>
+                    <div className="meeting-actions">
+                      {r.status === 'Scheduled' && (
+                        <button
+                          className="text-btn"
+                          onClick={() => {
+                            change(true)
+                            setDialog(r)
+                          }}
+                        >
+                          {r.change
+                            ? r.change.requesterId === school.user.id
+                              ? 'View change'
+                              : 'Review change'
+                            : 'Reschedule'}
+                        </button>
+                      )}
+                      <button className="text-btn" onClick={() => setDialog(r)}>
+                        {review ? 'Review' : 'Cancel'}
+                      </button>
+                    </div>
                   )}
               </div>
             </div>
@@ -448,7 +525,11 @@ export function Meetings({ school, write }: Actions) {
           school={school}
           write={write}
           row={dialog === 'new' ? undefined : dialog}
-          close={() => setDialog(undefined)}
+          changing={changing}
+          close={() => {
+            change(false)
+            setDialog(undefined)
+          }}
         />
       )}
     </>

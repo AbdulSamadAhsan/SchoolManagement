@@ -1,3 +1,5 @@
+import { verifyOffline } from './teacher-sync.mjs'
+import { attachment } from './coursework.mjs'
 import { delegation } from './control.mjs'
 import { updateResults, validMarks } from './exams.mjs'
 import { transaction } from './sqlite.mjs'
@@ -26,6 +28,13 @@ export const schema = `
     decision TEXT CHECK(decision IN ('confirmed','corrected','declined')),
     response TEXT, resolvedBy TEXT, resolvedAt TEXT, finalMarks REAL,
     revision INTEGER NOT NULL DEFAULT 1
+  );
+  CREATE TABLE IF NOT EXISTS exam_evidence (
+    requestId INTEGER PRIMARY KEY REFERENCES exam_reviews(id) ON DELETE CASCADE,
+    fileKey TEXT NOT NULL UNIQUE,
+    fileName TEXT NOT NULL,
+    fileSize INTEGER NOT NULL,
+    content BLOB
   );
   CREATE UNIQUE INDEX IF NOT EXISTS exam_reviews_pending
     ON exam_reviews(examId, studentId, requestedBy, kind) WHERE decision IS NULL;
@@ -83,6 +92,13 @@ export function read(db, user) {
     ORDER BY x.decision IS NOT NULL, x.id DESC`,
     )
     .all(...args, ...(family ? [user.id] : []))
+  const evidence = db.prepare(
+    "SELECT 'EVD-'||requestId AS id,fileName AS name,fileSize AS size FROM exam_evidence WHERE requestId=?",
+  )
+  for (const request of requests) {
+    const file = evidence.get(request.id)
+    if (file) request.evidence = file
+  }
   if (family) {
     const results = db
       .prepare(
@@ -138,8 +154,19 @@ function mark(db, examId, studentId) {
   )
 }
 
-function requestReview(db, user, exam, input, now) {
-  only(input, 'studentId', 'kind', 'reason', 'previous')
+export async function downloadEvidence(db, user, id, files) {
+  // Re-evaluate the request's present visibility on every download. Parents
+  // can access only their own requests for children still linked to them.
+  const request = read(db, user).assessment?.requests.find((row) => row.evidence?.id === id)
+  if (!request) throw new RequestError('Evidence unavailable.', 404)
+  const file = db.prepare('SELECT * FROM exam_evidence WHERE requestId=?').get(request.id)
+  const bytes = files ? await files.read(file.fileKey) : file.content
+  if (!bytes || bytes.length !== file.fileSize) throw new RequestError('Evidence unavailable.', 404)
+  return { name: file.fileName, data: Buffer.from(bytes).toString('base64') }
+}
+
+function requestReview(db, user, exam, input, now, files) {
+  only(input, 'studentId', 'kind', 'reason', 'previous', 'evidence')
   const studentId = field(input.studentId, 'Student', true)
   const { kind } = input
   if (user.role === 'student') {
@@ -163,10 +190,23 @@ function requestReview(db, user, exam, input, now) {
       .get(exam.id, studentId, user.id, kind)
   )
     conflict('This request is already open.')
-  db.prepare(
-    `INSERT INTO exam_reviews (examId,studentId,requestedBy,requesterName,requestedAt,kind,reason,originalMarks)
+  const request = db
+    .prepare(
+      `INSERT INTO exam_reviews (examId,studentId,requestedBy,requesterName,requestedAt,kind,reason,originalMarks)
     VALUES (?,?,?,?,?,?,?,?)`,
-  ).run(exam.id, studentId, user.id, user.name, now, kind, reason, original)
+    )
+    .run(exam.id, studentId, user.id, user.name, now, kind, reason, original)
+  if (input.evidence != null) {
+    const file = attachment(input.evidence)
+    db.prepare('INSERT INTO exam_evidence VALUES(?,?,?,?,?)').run(
+      request.lastInsertRowid,
+      file.fileKey,
+      file.fileName,
+      file.fileSize,
+      files ? null : file.bytes,
+    )
+    files?.replace(null, file)
+  }
 }
 
 function review(db, user, exam, input, now, manager) {
@@ -275,7 +315,8 @@ function release(db, user, exam, input, now, manager) {
   const record = db.prepare('SELECT * FROM exam_releases WHERE examId=?').get(exam.id)
   checkRevision(record, input)
   const status = record?.status
-  only(input, 'revision', ...(action === 'draft' ? ['results'] : action === 'return' ? ['note'] : []))
+  only(input, 'revision', ...(action === 'draft' ? ['results', 'sync'] : action === 'return' ? ['note'] : []))
+  if (action === 'draft') verifyOffline(db, user.id, input, exam)
   const changes = db.prepare('SELECT studentId,marks FROM exam_drafts WHERE examId=?').all(exam.id)
   let next
   let message = ''
@@ -315,7 +356,7 @@ function release(db, user, exam, input, now, manager) {
   if (action === 'draft') saveDraft(db, exam, input.results, manager)
 }
 
-export function edit(db, user, method, collection, id, input) {
+export function edit(db, user, method, collection, id, input, _req, files) {
   if (method !== 'POST' || collection !== 'assessment' || id)
     throw new RequestError('Method not allowed.', 405)
   return transaction(db, () => {
@@ -325,7 +366,7 @@ export function edit(db, user, method, collection, id, input) {
     const exam = db.prepare('SELECT * FROM exams WHERE id=?').get(examId)
     const now = new Date().toISOString()
     if (!exam) deny()
-    if (input.action === 'request') return requestReview(db, actor, exam, input, now)
+    if (input.action === 'request') return requestReview(db, actor, exam, input, now, files)
     const manager = controller(db, actor)
     if (
       !manager &&

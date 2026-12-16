@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { nextId, transaction } from './database.mjs'
 import { secureLink } from './connect.mjs'
+import { meetingNotice } from './dispatch.mjs'
 import { field, RequestError } from './validation.mjs'
 
 export const schema = `
@@ -31,6 +32,14 @@ export const schema = `
   );
   CREATE INDEX IF NOT EXISTS meetings_by_teacher ON parent_meetings(teacherId,startsAt);
   CREATE INDEX IF NOT EXISTS meetings_by_parent ON parent_meetings(parentId,startsAt);
+  CREATE TABLE IF NOT EXISTS meeting_changes (
+    meetingId TEXT PRIMARY KEY REFERENCES parent_meetings(id) ON DELETE CASCADE,
+    requesterId TEXT NOT NULL,
+    startsAt TEXT NOT NULL,
+    endsAt TEXT NOT NULL,
+    location TEXT NOT NULL,
+    note TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS meeting_slots (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     teacherId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -166,6 +175,9 @@ function meetingRole(user) {
 function meetings(db, user) {
   meetingRole(user)
   const now = new Date().toISOString()
+  const pending = db.prepare(
+    'SELECT requesterId,startsAt,endsAt,location,note FROM meeting_changes WHERE meetingId=? AND startsAt>?',
+  )
   return db
     .prepare(
       `SELECT m.* ${activeMeetings} WHERE m.${user.role}Id=?
@@ -174,6 +186,7 @@ function meetings(db, user) {
     .all(user.id, now)
     .map((row) => ({
       ...row,
+      ...(row.status === 'Scheduled' && row.startsAt > now && { change: pending.get(row.id, now) }),
       status:
         row.status === 'Pending' && row.startsAt <= now
           ? 'Expired'
@@ -325,12 +338,13 @@ function requestMeeting(db, user, input) {
     : proposal(input)
   if (!slot) throw new RequestError('This slot is no longer available. Refresh your meetings.', 409)
   checkSlot(db, { teacherId, parentId, studentId, ...slot }, booking ? input.slotId : null)
+  const meetingId = nextId(db, 'meeting')
   db.prepare(
     `INSERT INTO parent_meetings
       (id,teacherId,parentId,studentId,requesterId,topic,startsAt,endsAt,location,status)
       VALUES (?,?,?,?,?,?,?,?,?,?)`,
   ).run(
-    nextId(db, 'meeting'),
+    meetingId,
     teacherId,
     parentId,
     studentId,
@@ -344,6 +358,45 @@ function requestMeeting(db, user, input) {
   // Consume the offer in the same transaction. Cancelling a confirmed meeting
   // never republishes a private video link.
   if (booking) db.prepare('DELETE FROM meeting_slots WHERE id=?').run(input.slotId)
+  return meetingId
+}
+
+// A pending change never releases a confirmed slot or reserves another one.
+// Check the calendar both when proposing and when the other person accepts.
+function reschedule(db, user, row, input, response) {
+  const pending = db
+    .prepare('SELECT * FROM meeting_changes WHERE meetingId=? AND startsAt>?')
+    .get(row.id, new Date().toISOString())
+  if (input.action === 'reschedule') {
+    if (pending) throw new RequestError('Respond to the outstanding change first.', 409)
+    const slot = proposal(input)
+    if (slot.startsAt === row.startsAt && slot.endsAt === row.endsAt && slot.location === row.location)
+      throw new RequestError('Choose a different time or location.')
+    checkSlot(db, { ...row, ...slot })
+    db.prepare('INSERT OR REPLACE INTO meeting_changes VALUES(?,?,?,?,?,?)').run(
+      row.id,
+      user.id,
+      slot.startsAt,
+      slot.endsAt,
+      slot.location,
+      response,
+    )
+    db.prepare('UPDATE parent_meetings SET revision=revision+1 WHERE id=?').run(row.id)
+    return
+  }
+  if (!pending) throw new RequestError('This proposal is no longer available.', 409)
+  if ((pending.requesterId === user.id) !== (input.action === 'withdrawChange'))
+    throw new RequestError('Only the other participant can decide on the change.', 403)
+  if (input.action === 'acceptChange') {
+    const { startsAt, endsAt, location } = pending
+    checkSlot(db, { ...row, startsAt, endsAt, location })
+    db.prepare(
+      'UPDATE parent_meetings SET startsAt=?,endsAt=?,location=?,response=?,revision=revision+1 WHERE id=?',
+    ).run(startsAt, endsAt, location, response, row.id)
+  } else {
+    db.prepare('UPDATE parent_meetings SET response=?,revision=revision+1 WHERE id=?').run(response, row.id)
+  }
+  db.prepare('DELETE FROM meeting_changes WHERE meetingId=?').run(row.id)
 }
 
 function meeting(db, user, method, id, input) {
@@ -377,6 +430,11 @@ function meeting(db, user, method, id, input) {
   }
   const { action } = input
   const response = field(input.response, 'Response', false, 300)
+  if (
+    row.status === 'Scheduled' &&
+    ['reschedule', 'acceptChange', 'declineChange', 'withdrawChange'].includes(action)
+  )
+    return reschedule(db, user, row, input, response)
   const canCancel = row.status === 'Scheduled' || row.requesterId === user.id
   if ((canCancel && action !== 'cancel') || (!canCancel && action === 'cancel'))
     throw new RequestError('You cannot make this decision.', 403)
@@ -391,6 +449,7 @@ function meeting(db, user, method, id, input) {
     return
   }
   if (action === 'accept') checkSlot(db, row)
+  if (action === 'cancel') db.prepare('DELETE FROM meeting_changes WHERE meetingId=?').run(id)
   const status = action === 'accept' ? 'Scheduled' : action === 'decline' ? 'Declined' : 'Cancelled'
   db.prepare('UPDATE parent_meetings SET status=?,response=?,revision=revision+1 WHERE id=?').run(
     status,
@@ -402,7 +461,11 @@ function meeting(db, user, method, id, input) {
 export function edit(db, user, method, collection, id, input) {
   return transaction(db, () => {
     if (collection === 'chat') return chat(db, user, method, id, input)
-    if (collection === 'meetings') return meeting(db, user, method, id, input)
+    if (collection === 'meetings') {
+      const created = meeting(db, user, method, id, input)
+      if (created || id) meetingNotice(db, user, created || id, input.action)
+      return
+    }
     throw new RequestError('Unknown endpoint.', 404)
   })
 }

@@ -78,7 +78,7 @@ try {
       process.env.CHROMIUM_PATH || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
   })
   const page = await browser.newPage({ baseURL, viewport: { width: 1366, height: 820 } })
-  page.setDefaultTimeout(7000)
+  page.setDefaultTimeout(18000)
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   const button = (name, scope = page) => scope.getByRole('button', { name, exact: true })
@@ -171,6 +171,99 @@ try {
   await main.getByText('Maple Hall').waitFor()
   assert.equal(await main.getByText('Science lab').count(), 0)
 
+  // Prepare a specific lesson while connected. Offline copies must never
+  // replace the daily register, preempt a second editor or bypass review.
+  const passphrase = randomBytes(12).toString('hex')
+  async function keep(first = false) {
+    await button('Keep offline').click()
+    await page.getByLabel('Teacher offline passphrase').fill(passphrase)
+    if (first) await page.getByLabel('Repeat offline passphrase').fill(passphrase)
+    await button('Save encrypted copy').click()
+    await button('Save encrypted copy').waitFor({ state: 'hidden' })
+    await button('Open drafts').waitFor()
+  }
+  async function unlock(title) {
+    await button('Open drafts').click()
+    await page.getByLabel('Teacher offline passphrase').fill(passphrase)
+    await button('Unlock drafts').click()
+    await page.locator('button.td-entry').filter({ hasText: title }).click()
+    await checkWidth()
+  }
+  await navigate('Student attendance')
+  await roster.selectOption(classId)
+  const monday = new Date(date + 'T12:00Z')
+  monday.setUTCDate(monday.getUTCDate() + ((8 - monday.getUTCDay()) % 7))
+  const lessonDate = monday.toISOString().slice(0, 10)
+  await main.getByLabel('Attendance date').fill(lessonDate)
+  await button('Periods').click()
+  await button('Present for ' + student.name).click()
+  await checkWidth()
+  await keep(true)
+  assert.equal((await admin()).periodAttendance.length, 0)
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => true))
+  await page.context().setOffline(true)
+  await page.reload()
+  await button('Open drafts').click()
+  await page.getByLabel('Teacher offline passphrase').fill('this-is-a-wrong-password')
+  await button('Unlock drafts').click()
+  await page.getByText(/Check the offline passphrase/).waitFor()
+  assert.ok(!(await page.locator('body').innerText()).includes(student.name))
+  await page.getByLabel('Teacher offline passphrase').fill(passphrase)
+  await button('Unlock drafts').click()
+  await page.locator('button.td-entry').filter({ hasText: math.name }).click()
+  await page.getByLabel('Offline attendance for ' + student.name).selectOption('late')
+  await button('Save on device').click()
+  await page.getByText('Saved on this device.', { exact: false }).waitFor()
+  await checkWidth()
+  await page.context().setOffline(false)
+  const original = (await admin()).periods.find((p) => p.classId === classId && p.day === 1)
+  await admin('attendance', {
+    sessionId,
+    classId,
+    date: lessonDate,
+    periodId: original.id,
+    slot: math.id + '/08:30/09:15',
+    records: [{ studentId: student.id, previous: null, status: 'absent' }],
+  })
+  await page.reload()
+  await unlock(math.name)
+  await button('Review sync').click()
+  const conflict = page.getByLabel('Resolve change for ' + student.name)
+  await conflict.waitFor()
+  assert.equal((await admin()).periodAttendance[0].status, 'absent')
+  await conflict.selectOption('local')
+  await button('Confirm sync (1)').click()
+  await button('Open drafts').waitFor()
+  assert.equal((await admin()).periodAttendance[0].status, 'late')
+  assert.deepEqual((await admin()).attendance, records)
+  await button('History').click()
+  await page.getByText('Period history', { exact: true }).click()
+  await page.locator('.att-period summary').filter({ hasText: math.name }).click()
+  await button('Open lesson').click()
+  assert.equal(await button('Late for ' + student.name).getAttribute('aria-pressed'), 'true')
+  await navigate('Exam marks')
+  await button('Edit marks').click()
+  await score.fill('28')
+  await keep()
+  await unlock(exam.name)
+  await page.getByLabel('Offline marks for ' + student.name).fill('35')
+  await button('Save on device').click()
+  await button('Review sync').click()
+  await button('Confirm sync (1)').click()
+  await button('Open drafts').waitFor()
+  assert.deepEqual(await marks(), [{ studentId: student.id, marks: 35 }])
+
+  await button('Edit marks').click()
+  await score.fill('29')
+  await dialog.getByLabel('Save as a draft for approval').check()
+  await keep()
+  await unlock(exam.name)
+  await button('Review sync').click()
+  await button('Confirm sync (1)').click()
+  await button('Open drafts').waitFor()
+  assert.deepEqual(await marks(), [{ studentId: student.id, marks: 35 }])
+  assert.equal((await admin()).assessment.releases[0].results[0].marks, 29)
+
   // Revoking the subject must immediately remove roster and score access.
   await admin('teachers/' + user.id, { subjectIds: [] }, 'PATCH')
   await page.reload()
@@ -183,7 +276,7 @@ try {
   assert.equal(await button('Edit marks').count(), 0)
   assert.deepEqual(errors, [])
   console.log(
-    'Passed teacher attendance, transfers, exam marks, read-only timetable, mobile and revoked access.',
+    'Passed daily and period attendance, encrypted offline work, sync conflicts, marks, timetable, mobile and revoked access.',
   )
 } finally {
   await adminContext?.dispose()

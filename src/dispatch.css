@@ -157,3 +157,24 @@
     white-space: normal;
   }
 }
+.dispatch-prefs.dispatch-routing {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+.dispatch-route {
+  display: grid;
+  gap: 4px;
+  grid-template-columns: minmax(0, 1fr) 42px 42px;
+  align-items: center;
+  font-size: 12px;
+}
+.dispatch-route > :not(:first-child) {
+  justify-self: center;
+}
+.dispatch-route > input {
+  cursor: pointer;
+}
+.dispatch-route label {
+  overflow-wrap: anywhere;
+  padding: 9px 6px;
+}

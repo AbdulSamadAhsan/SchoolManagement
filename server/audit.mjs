@@ -24,12 +24,12 @@ export function trackCreated(id) {
   scope.getStore()?.push(id)
 }
 const keys = new Set(
-  'name classId routeId routeIds stopId studentId teacherId sessionId subjectId parentId studentIds subjectIds classIds date startDate endDate type title dueDate active status amountMinor amount paidMinor revision email role grants roleId enabled room adjustments category permissions records results method reason response decision bookId grade score'.split(
+  'name classId routeId routeIds stopId studentId teacherId sessionId subjectId parentId studentIds subjectIds classIds date startDate endDate type title dueDate active status amountMinor amount paidMinor revision email role grants roleId additionalRoleIds enabled room adjustments category permissions records results method reason response decision bookId grade score'.split(
     ' ',
   ),
 )
 const actions = new Set(
-  'create update delete approve withdraw decline reject submit publish close open release enable disable verify pause configure void reopen issue revoke graduate transfer enroll checkin checkout accept cancel apply start stop resolve return'.split(
+  'switch create update delete approve withdraw decline reject submit publish close open release enable disable verify pause configure void reopen issue revoke graduate transfer enroll checkin checkout accept cancel apply start stop resolve return'.split(
     ' ',
   ),
 )

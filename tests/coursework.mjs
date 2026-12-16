@@ -38,6 +38,10 @@ try {
   const field = (name) => dialog.getByLabel(name, { exact: true })
   const upload = (name, buffer) =>
     dialog.locator('input[type="file"]').setInputFiles({ name, buffer, mimeType: 'text/plain' })
+  const bundle = (...files) =>
+    dialog
+      .locator('input[type=file]')
+      .setInputFiles(files.map(([name, buffer]) => ({ name, buffer, mimeType: 'text/plain' })))
   const checkWidth = async () => {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
     if (await dialog.isVisible())
@@ -48,9 +52,10 @@ try {
     assert.equal(response.status(), 200)
     return response.json()
   }
+  let view = 0
   async function open(route) {
-    await page.goto('/#' + route)
-    await page.reload()
+    // A new document must adopt the session selected through the request API.
+    await page.goto('/?view=' + ++view + '#' + route)
     await button('Account menu').waitFor()
   }
   async function save(name = 'Publish') {
@@ -91,7 +96,8 @@ try {
   await upload('invalid.exe', Buffer.from('invalid'))
   await dialog.getByRole('alert').waitFor()
   assert.ok(await button('Publish', dialog).isDisabled())
-  await upload('fractions.txt', file)
+  const example = Buffer.from('Show the working.')
+  await bundle(['fractions.txt', file], ['example.txt', example])
   await field('Instructions').fill(details)
   await checkWidth()
   await save()
@@ -100,6 +106,7 @@ try {
   await field('Title').fill('Fractions practice')
   await save('Save changes')
   await download('fractions.txt', file)
+  await download('example.txt', example)
   await fill('assignment', 'Group review', otherClass)
   await field('Instructions').fill('Bring an example.')
   await save()
@@ -138,12 +145,13 @@ try {
   await checkWidth()
   await button('Done', dialog).click()
   await download('fractions.txt', file)
+  await download('example.txt', example)
   const firstAnswer = Buffer.from('First draft')
   const finalAnswer = Buffer.from('Final answer')
   await button('Submit homework', main).click()
   await button('Submit work', dialog).click()
   await dialog.getByRole('alert').waitFor()
-  await upload('draft.txt', firstAnswer)
+  await bundle(['draft.txt', firstAnswer], ['working.txt', example])
   await checkWidth()
   await save('Submit work')
   await button('Edit submission', main).click()
@@ -156,6 +164,7 @@ try {
   await download('answer.txt', finalAnswer, dialog)
   await dialog.getByText('Version history (1)').click()
   await download('draft.txt', firstAnswer, dialog)
+  await download('working.txt', example, dialog)
   await checkWidth()
   await button('Done', dialog).click()
   const { submissions } = await (await page.request.get('/api/state')).json()
@@ -207,9 +216,44 @@ try {
   await action('Study guide', 'Delete material')
   await save('Delete material')
   assert.equal(await button('Study guide').count(), 0)
+  await login('admin')
+  const adminResponse = await page.request.post('/api/exams', {
+    data: {
+      sessionId: teaching.session.id,
+      classId,
+      subjectId: subject.id,
+      name: 'Fractions test',
+      totalMarks: 20,
+      date: teaching.session.startDate,
+      time: '10:00',
+    },
+  })
+  assert.ok(adminResponse.ok())
+  const [exam] = (await adminResponse.json()).exams
+  await login('teacher')
+  assert.ok(
+    (
+      await page.request.patch('/api/marks/' + exam.id, {
+        data: { results: [{ studentId: student.user.id, marks: 15, previous: null }] },
+      })
+    ).ok(),
+  )
+  await login('student')
+  await open('assessment')
+  await button('Request recheck').click()
+  await dialog.getByRole('textbox').fill('Please review my answer.')
+  await upload('recheck.txt', example)
+  await checkWidth()
+  await save('Send request')
+  await download('recheck.txt', example)
+  await login('teacher')
+  await open('assessment')
+  await button('Requests · 1').click()
+  await download('recheck.txt', example)
+  await checkWidth()
   assert.deepEqual(errors, [])
   console.log(
-    'Passed teacher publishing, student submissions, attachment replacement and removal, class visibility and mobile reviews.',
+    'Passed publishing, submission file bundles, revision recovery, class visibility, private exam evidence and mobile reviews.',
   )
 } finally {
   await browser?.close()

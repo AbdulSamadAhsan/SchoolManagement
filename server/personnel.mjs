@@ -85,7 +85,8 @@ export function read(db, user) {
         .prepare(
           `
     SELECT s.contractId,s.slipId,p.month,p.paidOn FROM contract_slips s JOIN payroll p ON p.id=s.slipId
-    ORDER BY p.month DESC
+    UNION ALL SELECT contractId,id AS slipId,month,paidOn FROM support_payroll WHERE contractId IS NOT NULL
+    ORDER BY month DESC
   `,
         )
         .all()
@@ -151,10 +152,10 @@ function endContract(db, c, input) {
     SELECT 1 FROM employee_appraisals WHERE contractId=? AND date>?
     UNION ALL SELECT 1 FROM support_leave WHERE contractId=? AND endDate>?
     UNION ALL SELECT 1 FROM contract_slips s JOIN payroll p ON p.id=s.slipId
-      WHERE s.contractId=? AND p.month>? LIMIT 1
+      WHERE s.contractId=? AND p.month>? UNION ALL SELECT 1 FROM support_payroll WHERE contractId=? AND month>? LIMIT 1
   `,
       )
-      .get(c.id, date, c.id, date, c.id, date.slice(0, 7))
+      .get(c.id, date, c.id, date, c.id, date.slice(0, 7), c.id, date.slice(0, 7))
   )
     conflict('Keep the last working day after the recorded appraisals, leave and pay months.')
   db.prepare('UPDATE employee_contracts SET endedOn=?,endReason=? WHERE id=?').run(
@@ -165,7 +166,6 @@ function endContract(db, c, input) {
 }
 
 function draftPay(db, c, input) {
-  if (!c.teacherId) throw new RequestError('Payroll drafts require a teacher profile.')
   const month = field(input.month, 'Pay month', true)
   const session = schoolSession(db, input.sessionId)
   const start = c.startDate > session.startDate ? c.startDate : session.startDate
@@ -178,9 +178,17 @@ function draftPay(db, c, input) {
   editPayroll(db, 'POST', 'payroll', null, {
     sessionId: session.id,
     month,
-    teacherId: c.teacherId,
+    teacherId: c.teacherId || c.applicantId,
     baseMinor: c.baseMinor,
   })
+  if (c.applicantId) {
+    db.prepare('UPDATE support_payroll SET contractId=? WHERE teacherId=? AND month=?').run(
+      c.id,
+      c.applicantId,
+      month,
+    )
+    return
+  }
   db.prepare(
     `INSERT INTO contract_slips(slipId,contractId)
     SELECT id,? FROM payroll WHERE sessionId=? AND teacherId=? AND month=?`,

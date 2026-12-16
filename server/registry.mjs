@@ -254,6 +254,8 @@ function branch(db, method, id, input) {
       conflict('Release assigned classes and teachers before removing a branch.')
     if (db.prepare('SELECT 1 FROM office_scopes WHERE branchId=?').get(id))
       conflict('Reassign branch staff accounts before removing this branch.')
+    if (db.prepare('SELECT 1 FROM branch_records WHERE branchId=?').get(id))
+      conflict('Keep this branch for its office records.')
     db.prepare('DELETE FROM branches WHERE id=?').run(id)
     return
   }

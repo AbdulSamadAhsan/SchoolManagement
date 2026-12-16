@@ -2,7 +2,7 @@
 
 Administrators, teachers, students, parents and transporters each sign in with their own account.
 
-[Open Classwell](https://classwell-school-manager.vercel.app/)
+[Open Classwell](https://classwell-school-manager.vercel.app/) · [Find the 20 new features by role](server/FEATURES.md)
 
 ## School operations and role presets
 
@@ -21,33 +21,47 @@ Open **Administration → Roles & permissions → Add staff** as a full administ
 | School nurse | Maintain clinic profiles, allergies, medications, visit records and family summaries. |
 | School counselor | Respond to appointment requests and maintain private case notes. |
 | Transport coordinator | Manage vehicles and routes, see fleet data and live trips, and review reports. Transporter credentials stay with full administrators. |
-| Alumni member | After assigning the account, open **Alumni portal → Link record**. The member can edit contact information and request transcripts for this graduate only. |
+| Alumni member | After assigning the account, open **Alumni portal → Link record**. The member can edit contact information and request, open and download transcripts for the linked graduate only. |
 
-Other presets cover library, accounting, cashier, reception, inventory, purchasing and audit work. Each account has one role. Select only the permissions required for the job. New roles and new accounts are separate from the existing directory.
+Other presets cover library, accounting, cashier, reception, inventory, purchasing and audit work. Select only the permissions required for the job. New roles and new accounts are separate from the existing directory.
+
+### Assign and switch staff roles
+
+Under **Roles & permissions**, add or edit a staff account. Choose the default role, expand **Additional roles**, select any other duties and review their permissions. A branch selection applies to all assigned roles. Every role on a single-branch account must support that branch policy. Super Admin and Alumni member each require a dedicated account. The built-in administrator, teacher, student, parent and transporter sign-ins remain separate.
+
+The account starts in its default role on each sign-in. Choose **Account menu → Switch role** to use a different assigned role. Only one role is active per session. Tabs sharing the login update together. Other devices keep their own selection. Audit logs record the acting role. Editing any assignment or assigned role ends affected sessions.
 
 ### Start a school or configure sign-in
 
-- For an additional campus within a shared school use **Branches**. For a separate school use **School network → Add school**, choose a unique code, set up its administrator and share its sign-in link. The new school starts empty. School records, sign-in cookies and user accounts are separate. Pausing access ends active sessions. Storage still shares the deployment’s private snapshot and write limit. The primary school owns the external providers and daily scheduled job.
+- For an additional campus within a shared school use **Branches**. For a separate school use **School network → Add school**, choose a unique code, set up its administrator and share its sign-in link. The new school starts empty. School records, sign-in cookies and user accounts are separate. Pausing access ends active sessions. Storage still shares the deployment’s private snapshot and write limit. Expand **Independent services** to see which provider settings are supplied. Each additional school uses its [own credentials and schedule](server/INTEGRATIONS.md#independent-schools).
 - **Security policy** sets a minimum password length for new passwords and can require mixed case and numbers. Set up your personal authenticator and save your recovery codes before requiring two-step verification for administrators, staff or everyone. The six-character default remains for compatibility. Do not enforce MFA on shared sample accounts.
 - **Security policy → Connect terminal** creates a revocable check-in credential for a school device gateway. See the [terminal protocol](server/INTEGRATIONS.md#attendance-terminals). Keep biometric records on the device.
 
 ### Academic and family workflows
 
-- Open **Exam review**. Select **Require approval** before marks entry, or use **Draft marks**. The teacher submits changes for review and the controller approves or returns them. Only publication changes the visible scores. Existing direct entry remains available for exams without a review workflow. Students can request rechecks or appeal a result. Linked parents can request reviews. Track teacher replies and controller decisions under **Requests**. **Accommodations** records individual extra time and instructions.
-- Students can save unfinished quizzes and resume them. Teachers can permit up to five attempts. The highest submitted score counts. New submission edits and grading changes retain earlier homework versions, attachments and feedback from this upgrade onward.
+- Open **Exam review**. Select **Require approval** before marks entry, or use **Draft marks**. The teacher submits changes for review and the controller approves or returns them. Only publication changes the visible scores. Existing direct entry remains available for exams without a review workflow. Students can request rechecks or appeal a result. Linked parents can request reviews. A request can include one private evidence file up to 3 MiB. Track teacher replies and controller decisions under **Requests**. **Accommodations** records individual extra time and instructions.
+- Quiz answers autosave while online. Wait for the saved status or choose **Save and exit** before leaving. The open page retries interrupted saves. Students can resume saved drafts while the quiz is open. Teachers can permit up to five attempts. The highest submitted score counts. New submission edits and grading changes retain earlier homework versions, attachments and feedback from this upgrade onward.
 - Approved student leave appears as an excused suggestion in the register. Staff confirm it before saving. Saved marks, pending edits and check-ins take precedence. Leave reasons stay private.
 - **Parent meetings** supports teacher availability slots. Parents can book free slots for linked children. The school checks the teaching timetable, approved teacher leave, cover, live lessons and overlapping appointments. Meeting times display locally. Timetable conflicts use UTC.
 - **Health & wellbeing** provides student and family health history, parent medication decisions, counseling requests and the appropriately restricted staff workspaces. Use only fictional data on the shared demo.
 
+### Alumni records
+
+A linked graduate can choose **Alumni portal → Request a transcript**. Full administrators use **Review & issue** to check the complete list of published results, add a statement and approve a copy. For a historical graduate without imported marks the school must supply a certified statement. Review the scope with the graduate before issuing a complete record. Internal notes, evidence and draft scores stay private. If the record changes during review, reopen it to check the latest results.
+
+Use **Open transcript** to print or save a PDF. **Download original** saves a private JSON file. The printed verification link shows whether the code is valid and which school issued it. A recipient can select the original JSON to check whether its contents match the school's SHA-256 digest. The browser checks the file locally. A code alone cannot verify changes to a printout. **Revoke transcript** invalidates that code and allows a corrected issue with a fresh review. Copies issued in the demo have no official standing.
+
 ### Finance and transport workflows
 
-- **Employee records** supports contracts, leave and appraisals for teachers and support staff. Eligible teacher contracts can create a pending payslip. **Purchasing** links suppliers, orders, stock receipts and invoice payment references. Recording an invoice reference does not post a second ledger expense. Account for an expense in the ledger or approvals workflow.
+- **Employee records** supports contracts, leave and appraisals for teachers and support staff. Eligible teacher contracts can create a pending payslip. The attendance and payroll pages also handle non-teaching hires. Confirm support salary payments manually after payment outside Classwell. **Purchasing** links suppliers, orders, stock receipts and invoice payment references. Each partial or full settlement can refer to an existing external payment, post a linked expense if allowed or request approval. The reference option leaves the ledger unchanged. Pending requests reserve the amount until a decision.
 - In **Fee carry-forward**, review eligible balances and enable automatic linking when a later session becomes active. You can also apply it to the active session after reviewing the preview. A carried balance links to the original charge. Adjustments, voids and payments update the displayed balance without duplicating the debt.
 - **Fleet & trips** covers service, mileage, fuel and document renewals. Transporters reconcile journey lists, record no-shows and review trip history. Parents can skip a particular ride. The local route assistant answers questions about the assigned route and prepares issue reports for review.
-- Pin stop coordinates for route suggestions. The suggested order is a distance-based heuristic. Arrival estimates use straight-line distance, 25 km/h and two minutes per stop, with a timetable fallback. They do not use live traffic. Trip days use UTC. SOS creates an in-app alert and offers a phone link when configured. It does not call emergency services. Use the interface only while safely stopped.
+- Pin stop coordinates for route suggestions. The suggested order is a distance-based heuristic. With the [traffic provider](server/INTEGRATIONS.md#traffic-estimates) enabled, live trips show road travel times and two minutes per intermediate stop. The labeled fallback assumes 25 km/h in a straight line or shows the timetable when GPS is unavailable. Trip days use UTC. SOS creates an in-app alert and offers a phone link when configured. In **Fleet & trips → SOS escalation**, select a backup and delay. Configure [frequent checks](server/INTEGRATIONS.md#transport-sos-escalation) for unattended monitoring. It does not call emergency services. Use the interface only while safely stopped.
 - The web app supports installation on eligible devices. See [Android and iOS clients](clients/README.md) for device builds, permissions and the separate background trip-sharing flow. Vercel hosts the portal and API. Mobile binaries use separate platform signing and distribution.
 
 ## Classwell AI
+
+Delegated staff with **Ask Classwell AI for read-only summaries** can open **Classwell AI** and choose **School only**. A librarian can ask “How many books are overdue?” A branch cashier can ask “How much is outstanding in fees?” Answers use only the current role’s permitted records and branch. New staff presets include this permission, except dedicated Super Admin and Alumni accounts. For an existing role, use **Roles & permissions → Edit** to enable it alongside the required school tools. These accounts use local questions without Gemini, action forms or record changes.
 
 Administrators, teachers, students and parents can open [Classwell AI](https://classwell-school-manager.vercel.app/#assistant) below Dashboard. Pick a suggested question or write your own. Choose **School only** to look up current school records, or **Ask Gemini** for additional guidance. Use the links in a result to check the source. To make changes, choose an action or enter a command using **School only**.
 
@@ -73,7 +87,7 @@ Choose an action at the top of the assistant or type a request. Check the select
 
 Use your school's actual IDs and class names. To record a fee payment already received, try **Collect 50 for fee FEE-001**. Check the balance and academic session before confirming. Classwell records a receipt and updates the balance. A transfer reference awaits school verification. Neither action moves money. Use Online payments for card checkout.
 
-**Edit records** covers student, teacher and parent names, student class placement, class names and rooms, and subject names and codes. Attendance and marks use the active academic session. Whole-class attendance skips unchanged marks and students already recorded elsewhere on that day. Absence alerts follow normal school settings. Leave decisions keep attendance and payroll separate. An edit to a verified pickup contact requires a new school review.
+**Edit records** covers student, teacher and parent names, student class placement, class names and rooms, and subject names and codes. Attendance and marks use the active academic session. Whole-class attendance skips saved marks and approved leave. Select an individual student to make a correction. Absence alerts follow normal school settings. Leave decisions keep attendance and payroll separate. An edit to a verified pickup contact requires a new school review.
 
 Use **School only** or the action buttons for private details. Recognized commands open a local form. For other prompts, **Ask Gemini** sends your question, role and previous topic, if any, to Google. Classwell calculates the figures separately and does not attach school records to the request. Leave names and private information out of questions. New chat, changing the selection or leaving the page clears the conversation. Use fictional data in the shared demo. See [Gemini setup, limits and privacy](server/INTEGRATIONS.md#classwell-ai-and-gemini).
 
@@ -158,9 +172,10 @@ The [school website](https://classwell-school-manager.vercel.app/#website) and [
 
 **Teaching tools** uses the active academic session. A class becomes available when the administrator links one of your subjects to it. The class and subject catalogs remain available for reference.
 
-- In **Student attendance**, choose a class and date. Save the daily register for the class. Other teachers with access to that class and the administrator share this register.
+- In **Student attendance**, choose a class and date. Save the daily register for the class. Other teachers with access to that class and the administrator share this register. Choose **Periods** to take separate lesson attendance for an assigned subject. Filter **History → Period history** by subject.
+- Teachers can choose **Keep offline** on a register or an exam marks form. Save a private copy before disconnecting, then unlock **Teacher offline drafts** and select **Save on device** after editing. Reconnect and select **Review sync** to check changes before confirming. See [attendance and offline teacher drafts](server/TEACHER-DRAFTS.md) for access, storage and recovery guidance.
 - In **My timetable**, review scheduled periods for your assigned subjects. Use **Exam marks** to enter marks for scheduled exams. These results feed the administrator's and students' reports.
-- In **Homework & assignments**, publish instructions or an attachment with a subject, class and due date. Use **View submissions** to read answers and download files. After a submission, the task stays with its original subject and class.
+- In **Homework & assignments**, publish instructions and up to five attachments (3 MiB combined) with a subject, class and due date. Student answers have the same file limits. Use **View submissions** to read answers and download files. After a submission, the task stays with its original subject and class.
 - In **Study materials**, share files or notes with a class. Each publication or submission allows one file up to 3 MiB. Supported formats include PDF, PNG, JPEG, DOCX, XLSX, PPTX, UTF-8 text and CSV.
 - In **Messages**, choose a parent and child. Parents can open **Messages** to start a conversation or reply. Both accounts need sign-in access and a current link through the student's class and the teacher's subject. Messages stay inside Classwell.
 
@@ -204,7 +219,7 @@ Scroll the sidebar to see all pages, or press **Ctrl K** (**⌘ K** on Mac) and 
 | --- | --- |
 | Admissions | Record, edit, decline or reopen applications. Enroll an applicant once to create the student profile and optionally assign a class. |
 | Promotions | Select a class, students, destination class and academic session. Verify the group before saving. This changes the current roster immediately. The promotion history retains previous classes. |
-| Recruitment | Set up vacancies, add applicants, track stages and hire candidates. A teaching hire creates a teacher record. Enable sign-in and assign subjects separately. Support staff stay in Recruitment. |
+| Recruitment | Set up vacancies, add applicants, track stages and hire candidates. A teaching hire creates a teacher record. Enable sign-in and assign subjects separately. A support hire can also appear in Employee records, attendance and payroll without receiving a teaching profile. |
 | Hostel | Set room capacity and allocate beds. Release a bed when the resident moves out. Review earlier stays in history. |
 | Visitors | Check a visitor in, record their host and purpose, then check them out and review the log. |
 | Notice board | Publish immediately or schedule a notice, choose an audience and optionally set an expiration date. Dates use UTC. |
@@ -214,7 +229,7 @@ Scroll the sidebar to see all pages, or press **Ctrl K** (**⌘ K** on Mac) and 
 | School branding | Set the school name, motto, accent and logo. The name, motto and logo are public on the sign-in screen. |
 | Online payments | Configure currency and payment methods, review transfers and check card checkout status. |
 | Fee reminders | Set the advance notice period, overdue behavior, session scope, message and student or parent audience. |
-| Attendance | Choose a class and date. Mark students present, absent, late or excused, then save. Use **History** to review or correct earlier registers. |
+| Attendance | Choose a class and date. Mark students present, absent, late or excused, then save. Use **History** to review or correct earlier registers. **Periods** keeps subject attendance separate from daily totals and absence alerts. |
 | Teacher attendance | Select a date and mark each teacher. Review saved registers in **History**. |
 | Payroll | Create one payslip per teacher and month. Review attendance, enter base salary, allowances and deductions, then check net pay. Schedule an authorized transfer, or pay the teacher separately and choose **Mark paid** to lock the amounts and attendance counts. Print or save the payslip. |
 | Fees | Add a student charge with a due date. Record full or partial payments, track outstanding balances and void incorrect entries. Use one currency consistently. Online payments appear here after verification. |
@@ -250,7 +265,9 @@ To print a receipt, open **View details** and choose **Print receipt** beside a 
 
 **Finance → Online payments → Payment settings** is the place to choose one supported currency for the school. Configure transfer instructions to accept bank or mobile transfer references. Independently check that the transfer arrived before approving it. An accepted reference creates a receipt for the original session. A declined request leaves the balance outstanding.
 
-Card payments use Stripe-hosted Checkout for the full balance. Set the server-only `STRIPE_SECRET_KEY` and an HTTPS `SCHOOL_URL` or Vercel’s `VERCEL_PROJECT_PRODUCTION_URL`, redeploy, then enable cards. The shared demo accepts only test keys. A live school requires a separate live database and a live key. The server checks payment status, identity, currency and amount on return. If the browser closes before returning, use **Check status** to reconcile the checkout. The daily reconciliation job and an optional signed Stripe webhook also check payments. Receipt voids do not issue refunds.
+In **Online payments → Pay fee**, a student or linked parent can pay any positive amount up to the outstanding balance. The form shows how much will remain after payment. An open checkout reserves the fee until it is verified or closed. The school can issue [partial or full refunds](server/INTEGRATIONS.md#reconciliation-recurring-fees-and-refunds). On the shared demo, administrators can enable **Payment settings → Simulate card payments** to try payments and refunds without entering card details or moving funds.
+
+To enable Stripe-hosted Checkout, set the server-only `STRIPE_SECRET_KEY` and an HTTPS `SCHOOL_URL` or Vercel’s `VERCEL_PROJECT_PRODUCTION_URL`, redeploy, then enable cards. The shared demo accepts only test keys. A live school requires a separate live database and a live key. The server checks payment status, identity, currency and amount on return. If the browser closes before returning, use **Check status** to reconcile the checkout. The daily reconciliation job and an optional signed Stripe webhook also check payments. Receipt voids do not issue refunds.
 
 **Fee reminders** are in-app alerts. By default, students and linked parents see unpaid fees beginning seven days before the due date, including overdue fees in all sessions. The server refreshes reminders on reads using UTC dates. A pending payment pauses that fee’s alert. Payments, scholarships and other adjustments update the balance. Students and parents can opt in to email or push delivery in **Notification center** when enabled by the school.
 
@@ -290,7 +307,7 @@ See the [server guide](server/README.md) for configuration, sessions and local s
 
 - Run `npm run build` followed by `npm run test:operations` for independent school sign-in, role dashboards, exam approval, policy changes and new page layouts.
 
-- Run `npm run test:assistant` after building for the four AI roles, mobile layouts, privacy checks, action confirmation and cancellation, and a simulated Gemini provider.
+- Run `npm run test:assistant` after building for the four original AI roles, mobile layouts, privacy checks, action confirmation and cancellation, and a simulated Gemini provider. Run `node tests/staff-roles.mjs` for staff account creation, switching, school-only summaries and mobile layouts.
 
 - After building, run `npm run test:extended` for admissions, permissions, approvals, QR and passkey check-in, online lessons, the student and teacher tools, and family services. GPS, cameras, passkeys and SMS use test devices or simulated providers.
 

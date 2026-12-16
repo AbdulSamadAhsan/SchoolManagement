@@ -136,12 +136,22 @@ try {
     ['principal', 'School overview'],
   ]) {
     const credentials = { email: roleId + '@example.test', password: randomBytes(10).toString('hex') }
-    await post(admin, 'officers', {
+    const staff = await post(admin, 'officers', {
       name: 'Sample ' + roleId,
       roleId: 'preset:' + roleId,
       ...credentials,
       enabled: true,
     })
+    if (roleId === 'alumni-member') {
+      const data = await post(admin, 'alumni', {
+        name: 'Example graduate',
+        className: 'Grade 12',
+        year: 2024,
+      })
+      const alumnus = data.graduates.roster.find((person) => person.name === 'Example graduate').id
+      const userId = staff.graduates.accounts.find((person) => person.email === credentials.email).id
+      await post(admin, 'graduates', { action: 'link', userId, alumnus, previous: null })
+    }
     const session = await post(officer, 'login', credentials)
     if (roleId === 'principal') {
       assert.equal(session.students.length, school.students.length)
@@ -153,6 +163,40 @@ try {
     await officer.goto('/?view=' + roleId)
     await heading(officer, title)
     await widths(officer)
+    if (roleId === 'alumni-member') {
+      await button(officer, 'Request a transcript').click()
+      await fill(officer, { detail: 'My final exam results' })
+      await save(officer, 'Send request')
+      await visit(admin, 'graduates', 'Alumni portal')
+      await button(admin, 'Review & issue').click()
+      await fill(admin, { statement: 'Math 87 / 100' })
+      await modal(admin).getByRole('checkbox').check()
+      await save(admin, 'Issue transcript')
+      await officer.reload()
+      await button(officer, 'Open transcript').click()
+      await modal(officer).getByText('Math 87 / 100').waitFor()
+      const link = await modal(officer).locator('a').getAttribute('href')
+      const download = officer.waitForEvent('download')
+      await button(modal(officer), 'Download original').click()
+      const file = await (await download).path()
+      const visitor = await open()
+      await visitor.goto(link)
+      await visitor.getByText('Valid issuance code').waitFor()
+      await widths(visitor)
+      await visitor.locator('input[type=file]').setInputFiles(file)
+      await visitor.getByText(/Verified. The file matches/).waitFor()
+      await visitor
+        .locator('input[type=file]')
+        .setInputFiles({ name: 'altered.json', mimeType: 'application/json', buffer: Buffer.from('{}') })
+      await visitor.getByText(/Mismatch/).waitFor()
+      assert.ok(!(await visitor.locator('body').innerText()).includes('Math 87'))
+      await button(admin, 'Revoke transcript').click()
+      await fill(admin, { reason: 'Reissue requested' })
+      await save(admin, 'Revoke')
+      await visitor.reload()
+      await visitor.getByText(/Revoked on/).waitFor()
+      await visitor.close()
+    }
     await post(officer, 'logout', {})
   }
   assert.deepEqual(errors, [])

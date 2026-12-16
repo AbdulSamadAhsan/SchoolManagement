@@ -1,3 +1,4 @@
+import { BranchField, branchName } from './office-branch'
 import { useMemo, useState } from 'react'
 import {
   ArrowDownLeft,
@@ -84,9 +85,21 @@ function EntryDetails({ row }: { row: LedgerRow }) {
         <dd>{row.source}</dd>
         {row.source !== 'Manual' && (
           <>
-            <dt>{row.source === 'Fees' ? 'Student' : 'Teacher'}</dt>
+            <dt>
+              {row.source === 'Fees'
+                ? 'Student'
+                : row.origin.startsWith('APL-')
+                  ? 'Support employee'
+                  : 'Teacher'}
+            </dt>
             <dd>{row.person}</dd>
-            <dt>{row.source === 'Fees' ? 'Fee ID' : 'Teacher ID'}</dt>
+            <dt>
+              {row.source === 'Fees'
+                ? 'Fee ID'
+                : row.origin.startsWith('APL-')
+                  ? 'Employee ID'
+                  : 'Teacher ID'}
+            </dt>
             <dd>{row.origin}</dd>
           </>
         )}
@@ -214,6 +227,7 @@ function EntryDialog({ dialog, show, school, session, write, reset }: EditorProp
           if (!Number.isSafeInteger(amountMinor) || amountMinor < 1 || amountMinor > 99999999999)
             throw new Error('Enter an amount from 0.01 to 999,999,999.99.')
           const entry = {
+            ...(data.has('branchId') ? { branchId: data.get('branchId') } : {}),
             sessionId: session.id,
             type,
             amountMinor,
@@ -246,6 +260,7 @@ function EntryDialog({ dialog, show, school, session, write, reset }: EditorProp
         }}
       >
         {year}
+        {!row && <BranchField school={school} />}
         {approval && (
           <small>A different reviewer must approve this request before it appears in the ledger.</small>
         )}
@@ -516,7 +531,13 @@ export function Finance(props: ManagementProps) {
                         </span>
                         <span>
                           {row.name}
-                          <small>{row.source === 'Manual' ? row.reference || row.id : row.person}</small>
+                          <small>
+                            {row.source === 'Manual'
+                              ? [branchName(school, row.branchId), row.reference || row.id]
+                                  .filter(Boolean)
+                                  .join(' · ')
+                              : row.person}
+                          </small>
                         </span>
                       </button>
                       <small className="finance-mobile">

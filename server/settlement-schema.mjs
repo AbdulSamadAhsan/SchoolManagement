@@ -26,6 +26,18 @@ export const settlementSchema = `
     remoteId TEXT UNIQUE, reason TEXT NOT NULL, created TEXT NOT NULL,
     actorId TEXT NOT NULL, updated TEXT NOT NULL
   );
+  -- online_refunds retains the pending or final decision for one checkout.
+  -- Each partial refund has its own provider key and creates a fresh receipt
+  -- for the remaining payment. Prior issued receipts remain unchanged.
+  CREATE TABLE IF NOT EXISTS partial_refunds (
+    paymentId TEXT PRIMARY KEY REFERENCES payments(id),
+    requestId TEXT NOT NULL REFERENCES online_requests(id),
+    refundKey TEXT NOT NULL UNIQUE,
+    amountMinor INTEGER NOT NULL CHECK(amountMinor>0),
+    actorId TEXT NOT NULL, reason TEXT NOT NULL, created TEXT NOT NULL,
+    replacementId TEXT UNIQUE REFERENCES payments(id), remoteId TEXT UNIQUE, completed TEXT
+  );
+  CREATE INDEX IF NOT EXISTS partials_by_request ON partial_refunds(requestId);
   CREATE TABLE IF NOT EXISTS reconciliation_log (
     id INTEGER PRIMARY KEY, created TEXT NOT NULL, label TEXT NOT NULL, detail TEXT NOT NULL
   );

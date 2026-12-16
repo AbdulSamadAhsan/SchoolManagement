@@ -122,6 +122,16 @@ function studentAttendance(input, session, fields, group, roster, studentId) {
   const records = []
   const rows = []
   const warnings = []
+  const leave = new Set(
+    db
+      .prepare(
+        `SELECT l.studentId FROM student_leave_requests l JOIN users u ON u.id=l.studentId
+      WHERE u.classId=? AND l.status='approved' AND ? BETWEEN l.startDate AND l.endDate`,
+      )
+      .all(group.id, date)
+      .map((r) => r.studentId),
+  )
+  const reviewed = []
   let locked = 0
   for (const student of targets) {
     const current = byStudent.get(student.id)
@@ -130,6 +140,13 @@ function studentAttendance(input, session, fields, group, roster, studentId) {
       continue
     }
     const previous = current?.status ?? null
+    if (all && (previous || leave.has(student.id))) {
+      const reason = previous ? 'Saved · ' + statusName(previous) : 'Approved leave'
+      reviewed.push([identify(student), reason + ' · skipped'])
+      continue
+    }
+    if (leave.has(student.id))
+      warnings.push('This student has approved leave. Check the individual correction.')
     if (previous === status) continue
     records.push({ studentId: student.id, status, previous })
     rows.push([identify(student), `${statusName(previous)} → ${statusName(status)}`])
@@ -140,8 +157,16 @@ function studentAttendance(input, session, fields, group, roster, studentId) {
         ? 'One student already has attendance in another class for this date.'
         : `${locked} students already have attendance in another class for this date.`,
     )
+  if (reviewed.length)
+    warnings.push(
+      'Bulk attendance skips saved marks and students with approved leave. Choose one student to make a correction.',
+    )
   if (!records.length)
-    return { fields, hint: warnings[0] || `Attendance is already marked ${status} for this selection.` }
+    return {
+      fields,
+      hint: warnings.join(' ') || `Attendance is already marked ${status} for this selection.`,
+    }
+  rows.push(...reviewed)
   if (all) rows.unshift(['Class register', `${records.length} of ${targets.length} will be marked ${status}`])
   rows.unshift(['Class', group.name], ['Academic session', session.name], ['Date', date])
   if (status === 'absent' && date === today(now))

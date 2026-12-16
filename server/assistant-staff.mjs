@@ -217,9 +217,12 @@ function financialCards(db, session, students, today) {
     .prepare(
       `
     SELECT month, paidOn, baseMinor + allowancesMinor - deductionsMinor AS net
-    FROM payroll WHERE sessionId=? ORDER BY month DESC`,
+    FROM payroll WHERE sessionId=?
+    UNION ALL
+    SELECT month, paidOn, baseMinor + allowancesMinor - deductionsMinor AS net
+    FROM support_payroll WHERE sessionId=? ORDER BY month DESC`,
     )
-    .all(session.id)
+    .all(session.id, session.id)
   let paid = 0
   let pending = 0
   const months = new Map()

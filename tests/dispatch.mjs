@@ -63,7 +63,17 @@ try {
       .locator('[name=' + name + ']')
       .check()
   await width(parent)
+  await modal(parent).locator('[name=results-email]').check()
+  await modal(parent).locator('[name=meetings-push]').check()
   await save(parent, 'Save preferences')
+  await button(parent, 'Preferences').click()
+  for (const key of ['results-email', 'meetings-push'])
+    assert.ok(
+      await modal(parent)
+        .locator('[name=' + key + ']')
+        .isChecked(),
+    )
+  await button(modal(parent), 'Cancel').click()
   await entry(parent, 'Your monthly performance summary').waitFor()
   await entry(parent, 'Your weekly performance summary').waitFor()
   await button(parent, 'Simulate test').click()

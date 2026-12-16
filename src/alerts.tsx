@@ -52,15 +52,19 @@ function alerts(school: School) {
         page === 'messages' ? 'Parent and teacher messages' : 'Student and teacher chat',
       )
   }
-  for (const m of school.meetings || [])
+  for (const m of prefs?.meetings === false || prefs?.inApp === false ? [] : school.meetings || [])
     if (
       (m.status === 'Pending' && m.requesterId !== school.user.id) ||
       (m.status === 'Scheduled' && Date.parse(m.endsAt) > serverTime())
     )
       add(
         'meetings',
-        m.id + m.status + m.startsAt,
-        m.status === 'Scheduled' ? 'Meeting scheduled' : 'Meeting invitation',
+        m.id + m.status + m.startsAt + m.revision,
+        m.change && m.change.requesterId !== school.user.id
+          ? 'Review meeting change'
+          : m.status === 'Scheduled'
+            ? 'Meeting scheduled'
+            : 'Meeting invitation',
         m.topic + ' · ' + new Date(m.startsAt).toLocaleString(),
       )
   for (const n of school.notices || [])
@@ -103,7 +107,10 @@ function alerts(school: School) {
           )
       }
     for (const q of school.quizzes || [])
-      if (q.status === 'released' || (!q.closed && q.status === 'open' && !q.attempts.length))
+      if (
+        (q.status === 'released' && prefs?.results !== false && prefs?.inApp !== false) ||
+        (!q.closed && q.status === 'open' && !q.attempts.length)
+      )
         add('quizzes', q.id + q.status, q.status === 'released' ? 'Quiz results' : 'Open quiz', q.title)
     for (const u of school.updates || []) add('updates', u.id + u.revision, 'Class update', u.title)
   } else {

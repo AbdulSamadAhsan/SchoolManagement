@@ -197,3 +197,121 @@ test('a fleet office grant is rechecked on every read and write', (t) => {
   assert.equal(view(staff), undefined)
   assert.throws(() => post(staff, 'confirm', other), { status: 403 })
 })
+
+test('traffic requests use only fresh stop coordinates and share filtered estimates until expiry', async (t) => {
+  const { db, view, start } = setup(t)
+  const { updateTraffic } = await import('./fleet.mjs')
+  for (const [i, id] of ['STP-001', 'STP-002', 'STP-003'].entries())
+    db.prepare('INSERT INTO dispatch_sites VALUES (?,?,?,?,100)').run(id, routeId, 0, 0.01 * (i + 1))
+  const env = { TRAFFIC_ENABLED: 'true', GOOGLE_ROUTES_API_KEY: 'mock-key' }
+  for (const [k, v] of Object.entries(env)) {
+    const prev = process.env[k]
+    process.env[k] = v
+    t.after(() => {
+      if (prev === undefined) delete process.env[k]
+      else process.env[k] = prev
+    })
+  }
+  const tripId = start()
+  let calls = 0,
+    payload
+  const send = async (url, opts) => {
+    calls++
+    payload = JSON.parse(opts.body)
+    return {
+      ok: true,
+      json: async () => ({
+        routes: [{ legs: [{ duration: '300s' }, { duration: '120s' }, { duration: '60s' }] }],
+      }),
+    }
+  }
+  await updateTraffic(db, routeId, send)
+  assert.equal(calls, 0)
+  db.exec("UPDATE school SET mode='live'")
+  await updateTraffic(db, routeId, send)
+  await updateTraffic(db, routeId, send)
+  assert.equal(calls, 1)
+  assert.equal(payload.routingPreference, 'TRAFFIC_AWARE')
+  assert.doesNotMatch(JSON.stringify(payload), /STU-|Lake|Park|tripId|stopId/)
+  const plan = (u) => view(u).routes[0].plans.pickup
+  assert.deepEqual(
+    plan(driver).visits.map((v) => v.eta),
+    [5, 9, 12],
+  )
+  assert.equal(plan(parent).visits.length, 1)
+  assert.equal(plan(parent).visits[0].eta, 5)
+  assert.ok(plan(parent).trafficAt)
+  db.exec('UPDATE traffic_times SET asOf=0,requested=0')
+  assert.equal(plan(parent).trafficAt, undefined)
+  await updateTraffic(db, routeId, async () => {
+    throw new Error('Timeout')
+  })
+  assert.equal(plan(parent).trafficAt, undefined)
+  connect.edit(db, driver, 'PATCH', 'tracking', routeId, { action: 'stop', tripId })
+  assert.equal(db.prepare('SELECT count(*) n FROM traffic_times').get().n, 0)
+})
+
+test('SOS escalation respects delay, backup scope, one-time acknowledgment and private office resolution', async (t) => {
+  const { db, view, post } = setup(t)
+  const teacher = { id: 'TCH-001', role: 'teacher' }
+  const send = (user, input) => dispatch.edit(db, user, 'POST', 'dispatch', null, input)
+  const backup = { userId: teacher.id, minutes: 1, revision: 0 }
+  assert.throws(() => post(driver, 'backup', backup), { status: 403 })
+  assert.throws(() => post(admin, 'backup', { ...backup, userId: parent.id }), { status: 400 })
+  post(admin, 'backup', backup)
+  assert.throws(() => post(admin, 'backup', backup), { status: 409 })
+  assert.equal(view(driver).backup, undefined)
+  send(teacher, {
+    action: 'settings',
+    revision: 0,
+    email: true,
+    routing: { sos: { email: true, push: false } },
+  })
+  post(driver, 'sos', { routeId, note: 'Private note' })
+  dispatch.claim(db)
+  assert.ok(view(driver).sos[0].backupDue)
+  const alerts = () => dispatch.read(db, teacher).dispatch
+  assert.deepEqual(alerts().backup, [])
+  db.prepare('UPDATE fleet_sos SET created=?').run(new Date(Date.now() - 61000).toISOString())
+  const { createApi } = await import('./api.mjs')
+  const api = createApi(db, true)
+  const old = process.env.CRON_SECRET
+  process.env.CRON_SECRET = 'temporary-only'
+  t.after(() => {
+    if (old === undefined) delete process.env.CRON_SECRET
+    else process.env.CRON_SECRET = old
+  })
+  const check = (token) =>
+    api(
+      { method: 'GET', url: '/api/daily?task=sos', headers: { authorization: 'Bearer ' + token } },
+      {},
+      '/api/daily',
+    )
+  await assert.rejects(() => check('wrong'), { status: 403 })
+  assert.deepEqual(await check('temporary-only'), { completed: 1, failed: [] })
+  dispatch.claim(db)
+  assert.equal(alerts().backup.length, 1)
+  assert.equal(alerts().items.length, 1)
+  assert.doesNotMatch(JSON.stringify(alerts()), /Private note/)
+  assert.equal(alerts().items[0].mailStatus, 'Demo')
+  assert.equal(view(admin).sos[0].backupId, teacher.id)
+  assert.equal(view(driver).sos[0].backupId, undefined)
+  assert.ok(view(driver).sos[0].escalated)
+  const action = { action: 'respondSOS', alertId: 1 }
+  assert.throws(() => send({ ...teacher, id: 'TCH-002' }, action), { status: 409 })
+  assert.throws(() => send(parent, action), { status: 403 })
+  assert.throws(() => post(admin, 'resolve', { alertId: 1, summary: 'Done' }), { status: 409 })
+  send(teacher, action)
+  assert.deepEqual(alerts().backup, [])
+  assert.ok(view(driver).sos[0].acknowledged)
+  assert.throws(() => send(teacher, action), { status: 409 })
+  post(admin, 'resolve', { alertId: 1, summary: 'Dispatcher responded' })
+  assert.equal(view(admin).sos[0].summary, 'Dispatcher responded')
+  assert.ok(view(driver).sos[0].resolved)
+  assert.equal(view(driver).sos[0].summary, undefined)
+  assert.throws(() => post(admin, 'resolve', { alertId: 1, summary: 'Again' }), { status: 409 })
+  post(driver, 'sos', { routeId })
+  post(admin, 'acknowledge', { alertId: 2 })
+  dispatch.schedule(db, Date.now() + 120000)
+  assert.equal(alerts().items.length, 1)
+})

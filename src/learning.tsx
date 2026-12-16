@@ -11,7 +11,7 @@ import {
   School,
   UserRound,
 } from 'lucide-react'
-import { colors, statuses, Totals } from './attendance'
+import { colors, statuses, Totals, PeriodHistory } from './attendance'
 import { displayDate } from './billing'
 import {
   compare,
@@ -56,6 +56,9 @@ export function MyAttendance({ school, session }: ManagementProps) {
     setPage(0)
   }
   const studentId = learningStudent(school)?.id
+  const lessons = (school.learning?.periodAttendance || []).filter(
+    (r) => r.sessionId === session.id && r.studentId === studentId,
+  )
   const records = attendance.filter((r) => r.sessionId === session.id && r.studentId === studentId)
   const classNames = new Map(classes.map((c) => [c.id, c.name]))
   const invalid = !!(
@@ -70,7 +73,7 @@ export function MyAttendance({ school, session }: ManagementProps) {
   const pages = Math.ceil(rows.length / pageSize)
   const current = Math.max(0, Math.min(page, pages - 1))
   const offset = current * pageSize
-  if (!records.length)
+  if (!records.length && !lessons.length)
     return (
       <section className="panel empty">
         <ClipboardCheck />
@@ -124,6 +127,15 @@ export function MyAttendance({ school, session }: ManagementProps) {
         </p>
       ) : (
         <>
+          {!!lessons.length && (
+            <PeriodHistory
+              key={studentId}
+              school={school}
+              records={lessons.filter(
+                (r) => (!from || r.date >= from) && (!to || r.date <= to) && (!status || status === r.status),
+              )}
+            />
+          )}
           <div className="att-overview" aria-live="polite">
             <span>
               <b>

@@ -1,3 +1,4 @@
+import { BranchField, branchName } from './office-branch'
 import { lazy, Suspense, useState } from 'react'
 import {
   Archive,
@@ -47,6 +48,7 @@ interface Movement {
   note: string
 }
 export interface InventoryItem extends Entry {
+  branchId?: string | null
   location: string
   quantity: number
   minimum: number
@@ -72,8 +74,7 @@ const dateLabel = (date: string) =>
     year: 'numeric',
   })
 const isBook = (row: CatalogRow): row is LibraryBook => 'copies' in row
-const statusOf = (l: BookLoan) =>
-  l.returnedDate ? 'Returned' : l.dueDate < dateAt() ? 'Overdue' : 'On loan'
+const statusOf = (l: BookLoan) => (l.returnedDate ? 'Returned' : l.dueDate < dateAt() ? 'Overdue' : 'On loan')
 const stockStatus = (item: InventoryItem) =>
   item.archived
     ? 'Archived'
@@ -123,6 +124,7 @@ type Save = (
 type PanelProps = { school: School; close: () => void; save: Save }
 
 function Editor({
+  school,
   screen,
   close,
   save,
@@ -159,6 +161,7 @@ function Editor({
             placeholder={isTitle ? 'Book title' : 'e.g. Whiteboard markers'}
           />
         </label>
+        {!row && !isTitle && <BranchField school={school} />}
         {isTitle ? (
           <>
             <label>
@@ -481,17 +484,12 @@ function ResourceModal({
           close={close}
           submit="Return book"
           onSave={(data) =>
-            save(
-              'loans/' + loan.id,
-              { returnedDate: data.get('returnedDate') },
-              'PATCH',
-              'Book returned',
-            )
+            save('loans/' + loan.id, { returnedDate: data.get('returnedDate') }, 'PATCH', 'Book returned')
           }
         >
           <p>
-            Record the return of <strong>{school.books!.find((b) => b.id === loan.bookId)?.name}</strong>{' '}
-            from {person.name} ({person.id}).
+            Record the return of <strong>{school.books!.find((b) => b.id === loan.bookId)?.name}</strong> from{' '}
+            {person.name} ({person.id}).
           </p>
           <label>
             Return date
@@ -653,10 +651,7 @@ function RowMenu({ record, school, show }: { record: CatalogRow; school: School;
             </button>
           </>
         ))}
-      <button
-        className={record.archived ? '' : 'danger'}
-        onClick={() => show({ mode: 'retire', record })}
-      >
+      <button className={record.archived ? '' : 'danger'} onClick={() => show({ mode: 'retire', record })}>
         {record.archived ? (
           <ArchiveRestore />
         ) : retireLabel(school, record).startsWith('Delete') ? (
@@ -688,7 +683,9 @@ function getRows(school: School, view: View): ResourceRow[] {
       id: item.id,
       item,
       title: item.name,
-      subtitle: item.location || 'No location',
+      subtitle: [item.location || 'No location', branchName(school, item.branchId)]
+        .filter(Boolean)
+        .join(' · '),
       detail: 'Alert at ' + item.minimum,
       keyword: item.id,
       status: stockStatus(item),
@@ -947,8 +944,7 @@ function Resources({
                 {pagesCount > 1 && (
                   <div className="pagination">
                     <span>
-                      Showing {from + 1}–{from + rows.slice(from, from + pageSize).length} of{' '}
-                      {rows.length}
+                      Showing {from + 1}–{from + rows.slice(from, from + pageSize).length} of {rows.length}
                     </span>
                     <button
                       className="icon-btn"

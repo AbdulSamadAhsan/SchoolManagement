@@ -1,3 +1,4 @@
+import { CopyForOffline, TeacherDrafts } from './teacher-drafts'
 import { useState } from 'react'
 import { ClipboardCheck, Ellipsis, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { compare, matches, type Actions, type ManagementProps, type Student } from './model'
@@ -240,6 +241,32 @@ export function MarksForm({
             review.
           </small>
         )}
+        {teacher && students.length > 0 && (
+          <CopyForOffline
+            owner={school.user.id}
+            done={close}
+            disabled={!valid}
+            sheet={{
+              title: [group?.name, exam.name, subject?.name, exam.date].join(' · '),
+              sessionId: exam.sessionId,
+              classId: exam.classId,
+              date: exam.date,
+              exam: {
+                id: exam.id,
+                name: exam.name,
+                totalMarks: exam.totalMarks,
+                subjectId: exam.subjectId,
+                draft,
+              },
+              rows: students.map((student) => ({
+                id: student.id,
+                name: student.name,
+                value: marks[student.id] ?? '',
+                original: saved.get(student.id) ?? '',
+              })),
+            }}
+          />
+        )}
         {students.length ? (
           <>
             <label className="filter-search exam-find">
@@ -320,189 +347,193 @@ export function Exams(props: ManagementProps) {
   const close = () => setModal(undefined)
 
   return (
-    <section className="panel exam-panel">
-      <div className="toolbar">
-        <label className="filter-search">
-          <Search size={18} />
-          <input
-            type="search"
-            aria-label="Search exams"
-            placeholder="Search exams…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </label>
-        <select aria-label="Filter by class" value={filter} onChange={(e) => setFilter(e.target.value)}>
-          <option value="">All classes</option>
-          {[...school.classes].sort(compare).map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
-        {canSchedule && (
-          <button className="primary" onClick={() => setModal({ mode: 'edit' })}>
-            <Plus size={18} />
-            Add exam
-          </button>
-        )}
-      </div>
-      {!exams.length ? (
-        <div className="empty exam-empty">
-          <span className="entry-icon tone lilac">
-            <ClipboardCheck size={26} />
-          </span>
-          <b>No exams scheduled</b>
-          <span>
-            {canSchedule
-              ? 'Add an exam for a class to set the date and record marks.'
-              : 'Exams appear here when the administrator schedules one for your subjects.'}
-          </span>
+    <>
+      {!canSchedule && <TeacherDrafts owner={school.user.id} write={write} />}
+      <section className="panel exam-panel">
+        <div className="toolbar">
+          <label className="filter-search">
+            <Search size={18} />
+            <input
+              type="search"
+              aria-label="Search exams"
+              placeholder="Search exams…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </label>
+          <select aria-label="Filter by class" value={filter} onChange={(e) => setFilter(e.target.value)}>
+            <option value="">All classes</option>
+            {[...school.classes].sort(compare).map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+          {canSchedule && (
+            <button className="primary" onClick={() => setModal({ mode: 'edit' })}>
+              <Plus size={18} />
+              Add exam
+            </button>
+          )}
         </div>
-      ) : !filtered.length ? (
-        <Empty title="No matching exams">
-          <button
-            className="text-btn"
-            onClick={() => {
+        {!exams.length ? (
+          <div className="empty exam-empty">
+            <span className="entry-icon tone lilac">
+              <ClipboardCheck size={26} />
+            </span>
+            <b>No exams scheduled</b>
+            <span>
+              {canSchedule
+                ? 'Add an exam for a class to set the date and record marks.'
+                : 'Exams appear here when the administrator schedules one for your subjects.'}
+            </span>
+          </div>
+        ) : !filtered.length ? (
+          <Empty title="No matching exams">
+            <button
+              className="text-btn"
+              onClick={() => {
+                setFilter('')
+                setQuery('')
+              }}
+            >
+              Clear filters
+            </button>
+          </Empty>
+        ) : (
+          <table className={canSchedule ? 'exam-table' : 'exam-table marks-only'}>
+            <thead>
+              <tr>
+                <th>Exam</th>
+                <th>Date &amp; time</th>
+                <th>Results</th>
+                <th className="exam-score-cell">Marks</th>
+                {canSchedule && (
+                  <th className="actions-cell">
+                    <span className="sr-only">Actions</span>
+                  </th>
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map((exam) => {
+                const marks = exam.results.map((r) => r.marks)
+                const date = new Date(exam.date + 'T' + exam.time)
+                const edit = () => setModal({ mode: 'edit', exam })
+                const release = school.assessment?.releases?.find((item) => item.examId === exam.id)
+                const locked = release?.status === 'submitted' || release?.status === 'approved'
+                const score = () =>
+                  locked ? props.navigate('assessment') : setModal({ mode: 'marks', exam })
+                return (
+                  <tr key={exam.id} onClick={score}>
+                    <td>
+                      <button
+                        className="item-link"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          if (canSchedule) edit()
+                          else score()
+                        }}
+                      >
+                        <span className="entry-icon tone lilac">
+                          <ClipboardCheck size={18} />
+                        </span>
+                        <span>
+                          {exam.name}
+                          <small>
+                            {classNames.get(exam.classId)} · {subjectNames.get(exam.subjectId)}
+                          </small>
+                        </span>
+                      </button>
+                    </td>
+                    <td>
+                      {formatDate.format(date)}
+                      <small>{formatTime.format(date)}</small>
+                    </td>
+                    <td>
+                      {marks.length ? marks.length + ' graded' : 'Not graded'}
+                      <small>
+                        {marks.length
+                          ? 'Average ' + average(marks, exam.totalMarks)
+                          : exam.totalMarks + ' total marks'}
+                      </small>
+                    </td>
+                    <td className="exam-score-cell">
+                      <button
+                        className="tag"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          score()
+                        }}
+                      >
+                        {locked
+                          ? 'In review'
+                          : release
+                            ? 'Draft marks'
+                            : marks.length
+                              ? 'Edit marks'
+                              : 'Enter marks'}
+                      </button>
+                    </td>
+                    {canSchedule && (
+                      <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
+                        <Popup label={'Actions for ' + exam.name} trigger={<Ellipsis size={20} />}>
+                          <button onClick={edit}>
+                            <Pencil />
+                            Edit exam
+                          </button>
+                          <button className="danger" onClick={() => setModal({ mode: 'delete', exam })}>
+                            <Trash2 />
+                            Delete exam
+                          </button>
+                        </Popup>
+                      </td>
+                    )}
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        )}
+        {canSchedule && modal?.mode === 'edit' && (
+          <ExamForm
+            {...props}
+            filter={filter}
+            exam={modal.exam}
+            close={close}
+            write={async (...args) => {
+              await write(...args)
               setFilter('')
               setQuery('')
             }}
-          >
-            Clear filters
-          </button>
-        </Empty>
-      ) : (
-        <table className={canSchedule ? 'exam-table' : 'exam-table marks-only'}>
-          <thead>
-            <tr>
-              <th>Exam</th>
-              <th>Date &amp; time</th>
-              <th>Results</th>
-              <th className="exam-score-cell">Marks</th>
-              {canSchedule && (
-                <th className="actions-cell">
-                  <span className="sr-only">Actions</span>
-                </th>
-              )}
-            </tr>
-          </thead>
-          <tbody>
-            {filtered.map((exam) => {
-              const marks = exam.results.map((r) => r.marks)
-              const date = new Date(exam.date + 'T' + exam.time)
-              const edit = () => setModal({ mode: 'edit', exam })
-              const release = school.assessment?.releases?.find((item) => item.examId === exam.id)
-              const locked = release?.status === 'submitted' || release?.status === 'approved'
-              const score = () => (locked ? props.navigate('assessment') : setModal({ mode: 'marks', exam }))
-              return (
-                <tr key={exam.id} onClick={score}>
-                  <td>
-                    <button
-                      className="item-link"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        if (canSchedule) edit()
-                        else score()
-                      }}
-                    >
-                      <span className="entry-icon tone lilac">
-                        <ClipboardCheck size={18} />
-                      </span>
-                      <span>
-                        {exam.name}
-                        <small>
-                          {classNames.get(exam.classId)} · {subjectNames.get(exam.subjectId)}
-                        </small>
-                      </span>
-                    </button>
-                  </td>
-                  <td>
-                    {formatDate.format(date)}
-                    <small>{formatTime.format(date)}</small>
-                  </td>
-                  <td>
-                    {marks.length ? marks.length + ' graded' : 'Not graded'}
-                    <small>
-                      {marks.length
-                        ? 'Average ' + average(marks, exam.totalMarks)
-                        : exam.totalMarks + ' total marks'}
-                    </small>
-                  </td>
-                  <td className="exam-score-cell">
-                    <button
-                      className="tag"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        score()
-                      }}
-                    >
-                      {locked
-                        ? 'In review'
-                        : release
-                          ? 'Draft marks'
-                          : marks.length
-                            ? 'Edit marks'
-                            : 'Enter marks'}
-                    </button>
-                  </td>
-                  {canSchedule && (
-                    <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
-                      <Popup label={'Actions for ' + exam.name} trigger={<Ellipsis size={20} />}>
-                        <button onClick={edit}>
-                          <Pencil />
-                          Edit exam
-                        </button>
-                        <button className="danger" onClick={() => setModal({ mode: 'delete', exam })}>
-                          <Trash2 />
-                          Delete exam
-                        </button>
-                      </Popup>
-                    </td>
-                  )}
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-      )}
-      {canSchedule && modal?.mode === 'edit' && (
-        <ExamForm
-          {...props}
-          filter={filter}
-          exam={modal.exam}
-          close={close}
-          write={async (...args) => {
-            await write(...args)
-            setFilter('')
-            setQuery('')
-          }}
-        />
-      )}
-      {modal?.mode === 'marks' && <MarksForm {...props} close={close} exam={modal.exam} />}
-      {canSchedule && modal?.mode === 'delete' && (
-        <Modal title="Delete exam?" close={close}>
-          <SubmitForm
-            submit="Delete exam"
-            close={close}
-            danger
-            onSave={async () => {
-              await write('exams/' + modal.exam.id, {}, 'DELETE', 'Exam deleted')
-              close()
-            }}
-          >
-            <p>
-              Delete <strong>{modal.exam.name}</strong> for {classNames.get(modal.exam.classId)}? This cannot
-              be undone.
-            </p>
-            {modal.exam.results.length > 0 && (
-              <p className="error">
-                This will permanently delete {modal.exam.results.length} recorded{' '}
-                {modal.exam.results.length === 1 ? 'mark' : 'marks'}.
+          />
+        )}
+        {modal?.mode === 'marks' && <MarksForm {...props} close={close} exam={modal.exam} />}
+        {canSchedule && modal?.mode === 'delete' && (
+          <Modal title="Delete exam?" close={close}>
+            <SubmitForm
+              submit="Delete exam"
+              close={close}
+              danger
+              onSave={async () => {
+                await write('exams/' + modal.exam.id, {}, 'DELETE', 'Exam deleted')
+                close()
+              }}
+            >
+              <p>
+                Delete <strong>{modal.exam.name}</strong> for {classNames.get(modal.exam.classId)}? This
+                cannot be undone.
               </p>
-            )}
-          </SubmitForm>
-        </Modal>
-      )}
-    </section>
+              {modal.exam.results.length > 0 && (
+                <p className="error">
+                  This will permanently delete {modal.exam.results.length} recorded{' '}
+                  {modal.exam.results.length === 1 ? 'mark' : 'marks'}.
+                </p>
+              )}
+            </SubmitForm>
+          </Modal>
+        )}
+      </section>
+    </>
   )
 }

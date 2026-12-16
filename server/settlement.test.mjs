@@ -396,3 +396,86 @@ for (const live of [false, true])
       assert.equal(view().balances[0].balanceMinor, 12500)
     },
   )
+
+test('partial Stripe refunds validate each operation, release only confirmed amounts and deduplicate retries', async (t) => {
+  const event = provider(t)
+  const { db, post, view, manual } = setup(t)
+  const checkout = {
+    id: 'cs_test_a',
+    mode: 'payment',
+    livemode: false,
+    status: 'open',
+    amount_total: 4166,
+    currency: 'usd',
+    url: 'https://checkout.stripe.com/c/pay/cs_test_a',
+  }
+  const responses = []
+  const keys = []
+  t.mock.method(globalThis, 'fetch', async (url, { body, headers }) => {
+    if (url.includes('checkout/sessions')) {
+      if (body) checkout.client_reference_id = body.get('client_reference_id')
+      return Response.json(checkout)
+    }
+    if (url.endsWith('/refunds')) {
+      keys.push(headers['Idempotency-Key'])
+      const response = {
+        id: 're_' + keys.length,
+        payment_intent: body.get('payment_intent'),
+        currency: 'usd',
+        amount: Number(body.get('amount')),
+        metadata: {
+          classwell_request: body.get('metadata[classwell_request]'),
+          classwell_refund: body.get('metadata[classwell_refund]'),
+        },
+        status: 'pending',
+      }
+      responses.push(response)
+      if (keys.length === 2) throw new Error('connection lost')
+      return Response.json(response)
+    }
+    if (url.includes('/refunds?')) return Response.json({ data: responses, has_more: false })
+    return Response.json(responses.find((r) => url.endsWith('/refunds/' + r.id)))
+  })
+  await post(admin, { ...config, card: true })
+  await post(parent, {
+    action: 'submit',
+    method: 'card',
+    feeId: 'FEE-001',
+    revision: 1,
+    amountMinor: 4166,
+    expectedBalanceMinor: 12500,
+  })
+  Object.assign(checkout, { status: 'complete', payment_status: 'paid', payment_intent: 'pi_123' })
+  await webhook(db, event('checkout.session.completed', checkout.id))
+  const issue = { ...refund, refundMinor: 1000 }
+  await post(admin, issue)
+  await assert.rejects(post(admin, issue), { status: 409 })
+  assert.throws(manual, { status: 409 })
+  assert.equal(view().requests[0].refundMinor, 1000)
+  assert.equal(keys.length, 0)
+  const submit = () => post(admin, { action: 'submitRefund', requestId: refund.requestId })
+  await submit()
+  assert.equal(responses[0].amount, 1000)
+  assert.ok(responses[0].metadata.classwell_refund)
+  responses[0].status = 'succeeded'
+  responses[0].amount = 999
+  await assert.rejects(submit(), { status: 409 })
+  assert.equal(view().balances[0].balanceMinor, 8334)
+  responses[0].amount = 1000
+  await Promise.all([submit(), submit()])
+  assert.equal(view().balances[0].balanceMinor, 9334)
+  const second = { ...issue, amountMinor: 3166, paymentId: 'PAY-002' }
+  await post(admin, second)
+  await submit()
+  assert.notEqual(keys[0], keys[1])
+  assert.equal(view().requests[0].refundStatus, 'Pending')
+  responses[1].status = 'succeeded'
+  await webhook(db, event('refund.updated', responses[1].id))
+  await runDue(db)
+  assert.equal(view().requests[0].refundableMinor, 2166)
+  assert.equal(view().requests[0].refundHistory.length, 2)
+  assert.equal(view().balances[0].balanceMinor, 10334)
+  assert.equal(keys.length, 2)
+  assert.equal(view(admin).requests[0].refundHistory[0].reference, 're_2')
+  assert.equal(db.prepare('SELECT count(*) n FROM payments WHERE voided=0').get().n, 1)
+})

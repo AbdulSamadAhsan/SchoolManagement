@@ -1,6 +1,6 @@
 import { field, RequestError } from './validation.mjs'
 import { transaction } from './sqlite.mjs'
-import { primarySchool } from './school-scope.mjs'
+import { services, schoolServices, siteId } from './school-scope.mjs'
 
 // The attendance register is updated by both teachers and administrators. Queue
 // new absences inside the same transaction, including multi-student edits.
@@ -61,8 +61,7 @@ function settings(db) {
 
 function mode(db) {
   if (db.prepare('SELECT mode FROM school').get()?.mode !== 'live') return 'Demo'
-  if (!primarySchool(db)) return 'Not configured'
-  const { TWILIO_ACCOUNT_SID: sid, TWILIO_AUTH_TOKEN: token, TWILIO_FROM_NUMBER: phone } = process.env
+  const { TWILIO_ACCOUNT_SID: sid, TWILIO_AUTH_TOKEN: token, TWILIO_FROM_NUMBER: phone } = services(db)
   return /^AC[a-f\d]{32}$/i.test(sid || '') && token && /^\+[1-9]\d{7,14}$/.test(phone || '')
     ? 'Live'
     : 'Not configured'
@@ -164,7 +163,7 @@ export async function checkDelivery(db, user, id, send = fetch) {
     )
     .get(id)
   if (!message || mode(db) !== 'Live') throw new RequestError('Delivery status unavailable.', 409)
-  const { TWILIO_ACCOUNT_SID: sid, TWILIO_AUTH_TOKEN: token } = process.env
+  const { TWILIO_ACCOUNT_SID: sid, TWILIO_AUTH_TOKEN: token } = services(db)
   let receipt
   try {
     const response = await send(
@@ -186,8 +185,9 @@ export async function checkDelivery(db, user, id, send = fetch) {
   )
 }
 
-async function submit(job, send) {
-  const { TWILIO_ACCOUNT_SID: sid, TWILIO_AUTH_TOKEN: token, TWILIO_FROM_NUMBER: from } = process.env
+async function submit(job, send, site) {
+  const { TWILIO_ACCOUNT_SID: sid, TWILIO_AUTH_TOKEN: token, TWILIO_FROM_NUMBER: from } = schoolServices(site)
+  if (site && (!sid || !token || !from)) return { status: 'Failed' }
   try {
     const response = await send('https://api.twilio.com/2010-04-01/Accounts/' + sid + '/Messages.json', {
       method: 'POST',
@@ -213,12 +213,12 @@ async function submit(job, send) {
   }
 }
 
-export async function sendAlerts(jobs, send = fetch) {
+export async function sendAlerts(jobs, send = fetch, site = '') {
   const result = []
   for (let index = 0; index < jobs.length; index += 8) {
     await Promise.all(
       jobs.slice(index, index + 8).map(async (job) => {
-        result.push({ id: job.id, ...(await submit(job, send)) })
+        result.push({ id: job.id, ...(await submit(job, send, site)) })
       }),
     )
   }
@@ -238,5 +238,5 @@ export function recordAlerts(db, results) {
 
 export async function deliverAlerts(db, jobs, send) {
   if (mode(db) !== 'Live' || !jobs.length) return
-  recordAlerts(db, await sendAlerts(jobs, send))
+  recordAlerts(db, await sendAlerts(jobs, send, siteId(db)))
 }

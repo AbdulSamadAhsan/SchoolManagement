@@ -1,3 +1,7 @@
+import { refreshInvoice } from './invoice-links.mjs'
+import { requestExpense, required } from './spending.mjs'
+import { edit as postLedger } from './transactions.mjs'
+import { assignBranch, owner, storageName, displayName } from './office-scope.mjs'
 import { schoolDate } from './academics.mjs'
 import { delegation } from './control.mjs'
 import { nextId, transaction } from './database.mjs'
@@ -44,6 +48,20 @@ export const schema = `
  );
  CREATE UNIQUE INDEX IF NOT EXISTS supplier_bills ON purchase_invoices(supplierId,reference) WHERE voided=0;
  CREATE INDEX IF NOT EXISTS invoices_by_order ON purchase_invoices(orderId);
+ CREATE TABLE IF NOT EXISTS invoice_allocations (
+   id INTEGER PRIMARY KEY, invoiceId TEXT NOT NULL REFERENCES purchase_invoices(id),
+   amountMinor INTEGER NOT NULL CHECK(amountMinor>0),paidOn TEXT NOT NULL,payment TEXT NOT NULL COLLATE NOCASE,
+   expenseId TEXT UNIQUE REFERENCES expense_requests(id),
+   transactionId TEXT UNIQUE REFERENCES ledger_transactions(id),
+   CHECK(expenseId IS NULL OR transactionId IS NULL)
+ );
+ CREATE INDEX IF NOT EXISTS settlements_by_invoice ON invoice_allocations(invoiceId);
+ CREATE VIEW IF NOT EXISTS invoice_history AS
+ SELECT a.id,a.invoiceId,a.amountMinor,a.paidOn,a.payment,a.expenseId,
+   COALESCE(a.transactionId,e.transactionId) AS transactionId,
+   CASE WHEN t.voided THEN 'Voided' WHEN e.status IN ('Declined','Withdrawn','Pending') THEN e.status ELSE 'Paid' END AS status
+ FROM invoice_allocations a LEFT JOIN expense_requests e ON e.id=a.expenseId
+ LEFT JOIN ledger_transactions t ON t.id=COALESCE(a.transactionId,e.transactionId);
 `
 
 function allowed(db, user) {
@@ -55,17 +73,41 @@ function allowed(db, user) {
 export function read(db, user) {
   if (!allowed(db, user)) return {}
   const suppliers = db
-    .prepare('SELECT * FROM suppliers ORDER BY archived,name')
+    .prepare(
+      'SELECT s.*,b.branchId FROM suppliers s LEFT JOIN branch_records b ON b.recordId=s.id ORDER BY archived,name',
+    )
     .all()
-    .map((row) => ({ ...row, archived: Boolean(row.archived) }))
+    .map((row) => ({ ...row, name: displayName(row.name), archived: Boolean(row.archived) }))
   const orders = db.prepare('SELECT * FROM purchase_orders ORDER BY rowid DESC').all()
   const lines = db.prepare('SELECT * FROM purchase_lines ORDER BY rowid').all()
   const deliveries = db.prepare('SELECT * FROM purchase_deliveries ORDER BY date DESC,rowid DESC').all()
+  const byInvoice = new Map()
+  for (const row of db.prepare('SELECT * FROM invoice_history ORDER BY id DESC').all()) {
+    const rows = byInvoice.get(row.invoiceId) || []
+    rows.push(row)
+    byInvoice.set(row.invoiceId, rows)
+  }
+  const grants = delegation(db, user)?.allowed
+  const canPost = (!grants || grants.includes('finance')) && !required(db)
+  const canRequest = !grants || grants.includes('finance') || grants.includes('expenses')
   const invoices = db
     .prepare('SELECT * FROM purchase_invoices ORDER BY dueDate,rowid')
     .all()
-    .map((row) => ({ ...row, voided: Boolean(row.voided) }))
-  return { purchasing: { suppliers, orders, lines, deliveries, invoices } }
+    .map((row) => {
+      const history = byInvoice.get(row.id) || []
+      const total = (status) => history.reduce((sum, r) => sum + (r.status === status ? r.amountMinor : 0), 0)
+      const paid = row.paidOn ? row.amountMinor : total('Paid')
+      const reserved = total('Pending')
+      return {
+        ...row,
+        voided: Boolean(row.voided),
+        paid,
+        reserved,
+        remaining: row.amountMinor - paid - reserved,
+        history,
+      }
+    })
+  return { purchasing: { suppliers, orders, lines, deliveries, invoices, canPost, canRequest } }
 }
 
 function conflict(message) {
@@ -83,7 +125,7 @@ function completedDate(value, label) {
 function supplierById(db, id) {
   const current = db.prepare('SELECT * FROM suppliers WHERE id=?').get(field(id, 'Supplier', true))
   if (!current) throw new RequestError('Supplier not found.', 404)
-  return current
+  return { ...current, name: displayName(current.name) }
 }
 
 function saveSupplier(db, input) {
@@ -114,11 +156,14 @@ function saveSupplier(db, input) {
     )
     return
   }
-  if (db.prepare('SELECT 1 FROM suppliers WHERE name=?').get(name))
+  const key = storageName(name, input.branchId)
+  if (db.prepare('SELECT 1 FROM suppliers WHERE name=?').get(key))
     conflict('This supplier already exists. Check the archived suppliers too.')
+  const supplierId = nextId(db, 'supplier')
+  assignBranch(db, supplierId, input.branchId)
   db.prepare('INSERT INTO suppliers(id,name,contact,email,phone,address) VALUES(?,?,?,?,?,?)').run(
-    nextId(db, 'supplier'),
-    name,
+    supplierId,
+    key,
     contact,
     email || '',
     phone,
@@ -140,6 +185,8 @@ function createOrder(db, input) {
   const lines = input.lines.map((line) => {
     const item = lookup.get(field(line?.itemId, 'Inventory item', true))
     if (!item) throw new RequestError('Choose an active inventory item.', 404)
+    if (owner(db, item.id) !== owner(db, supplier.id))
+      throw new RequestError('Choose inventory and a supplier from the same branch.', 403)
     if (items.has(item.id)) throw new RequestError('List each stock item just once.')
     items.add(item.id)
     const quantity = line.quantity
@@ -147,7 +194,7 @@ function createOrder(db, input) {
       throw new RequestError('Order a whole quantity between 1 and 999,999,999.')
     const unit = amount(line.unitMinor)
     total = amount(total + quantity * unit)
-    return [item.id, item.name, item.location, quantity, unit]
+    return [item.id, displayName(item.name), item.location, quantity, unit]
   })
   const id = nextId(db, 'purchase')
   db.prepare(
@@ -232,24 +279,65 @@ function bill(db, order, input) {
   ).run(nextId(db, 'invoice'), order.id, order.supplierId, reference, value, date, due)
 }
 
-function settle(db, order, input) {
+function settle(db, user, order, input) {
   const invoice = db
     .prepare('SELECT * FROM purchase_invoices WHERE id=? AND orderId=?')
     .get(field(input.invoiceId, 'Invoice', true), order.id)
   if (!invoice) throw new RequestError('Invoice not found on this order.', 404)
   if (invoice.voided || invoice.paidOn) conflict('This invoice is already closed.')
-  if (input.action === 'void') db.prepare('UPDATE purchase_invoices SET voided=1 WHERE id=?').run(invoice.id)
-  else {
-    const paidOn = completedDate(input.paidOn, 'Payment date')
-    if (paidOn < invoice.date) throw new RequestError('Payment cannot precede the invoice.')
-    // This reference reconciles a payment made elsewhere. Do not create a
-    // second ledger expense or bypass the school's spending approval process.
-    db.prepare('UPDATE purchase_invoices SET paidOn=?,payment=? WHERE id=?').run(
-      paidOn,
-      field(input.payment, 'Payment reference', true),
-      invoice.id,
+  const allocated = db
+    .prepare(
+      "SELECT COALESCE(SUM(amountMinor),0) AS total FROM invoice_history WHERE invoiceId=? AND status IN ('Pending','Paid')",
     )
+    .get(invoice.id).total
+  if (input.action === 'void') {
+    if (allocated) conflict('This invoice has a payment or open approval request.')
+    db.prepare('UPDATE purchase_invoices SET voided=1 WHERE id=?').run(invoice.id)
+    db.prepare('UPDATE purchase_orders SET revision=revision+1 WHERE id=?').run(order.id)
+    return
   }
+  const paidOn = completedDate(input.paidOn, 'Payment date')
+  if (paidOn < invoice.date) throw new RequestError('Payment cannot precede the invoice.')
+  const mode = input.mode ?? 'external'
+  if (!['external', 'approval', 'expense'].includes(mode)) throw new RequestError('Select a payment method.')
+  const payment = field(input.payment, 'Payment reference', true, mode === 'external' ? 120 : 100)
+  if (
+    db
+      .prepare(
+        "SELECT 1 FROM invoice_history WHERE invoiceId=? AND payment=? COLLATE NOCASE AND status IN ('Pending','Paid')",
+      )
+      .get(invoice.id, payment)
+  )
+    conflict('This payment reference has already been recorded on this invoice.')
+  const remaining = invoice.amountMinor - allocated
+  const amountMinor = amount(input.amountMinor === undefined ? remaining : input.amountMinor)
+  if (amountMinor > remaining) conflict('The payment exceeds the unallocated invoice balance.')
+  let expenseId = null,
+    transactionId = null
+  if (mode !== 'external') {
+    const entry = {
+      sessionId: input.sessionId,
+      branchId: owner(db, invoice.supplierId),
+      date: paidOn,
+      type: 'expense',
+      category: 'Purchasing',
+      amountMinor,
+      name: invoice.id + ' · ' + invoice.reference,
+      reference: payment,
+    }
+    if (mode === 'approval') expenseId = requestExpense(db, user, entry)
+    else {
+      const access = delegation(db, user)
+      if (access && !access.allowed.includes('finance'))
+        throw new RequestError('Finance access required.', 403)
+      if (required(db)) conflict('Submit the expense for approval first.')
+      transactionId = postLedger(db, 'POST', 'transactions', null, entry).id
+    }
+  }
+  db.prepare(
+    'INSERT INTO invoice_allocations(invoiceId,amountMinor,paidOn,payment,expenseId,transactionId) VALUES(?,?,?,?,?,?)',
+  ).run(invoice.id, amountMinor, paidOn, payment, expenseId, transactionId)
+  refreshInvoice(db, invoice.id)
 }
 
 export function edit(db, user, method, collection, id, input) {
@@ -271,7 +359,7 @@ export function edit(db, user, method, collection, id, input) {
       status = 'Cancelled'
     } else if (input.action === 'receive') status = receive(db, order, input)
     else if (input.action === 'invoice') bill(db, order, input)
-    else if (['settle', 'void'].includes(input.action)) settle(db, order, input)
+    else if (['settle', 'void'].includes(input.action)) return settle(db, user, order, input)
     else throw new RequestError('Choose a purchasing action.')
     db.prepare('UPDATE purchase_orders SET status=?,revision=revision+1 WHERE id=?').run(status, order.id)
   })

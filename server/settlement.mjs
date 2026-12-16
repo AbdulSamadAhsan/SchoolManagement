@@ -3,8 +3,8 @@ import { nextId, transaction } from './database.mjs'
 import { edit as editFee } from './fees.mjs'
 import { schoolDate } from './academics.mjs'
 import { balances, reconcile, settings, stripeConfig } from './online.mjs'
-import { field, RequestError } from './validation.mjs'
-import { schedulerEnabled } from './school-scope.mjs'
+import { amount, field, RequestError } from './validation.mjs'
+import { schedulerEnabled, services } from './school-scope.mjs'
 
 const today = () => new Date().toISOString().slice(0, 10)
 const timestamp = () => new Date().toISOString()
@@ -15,7 +15,7 @@ const requireThat = (ok, message, status = 409) => {
   if (!ok) throw new RequestError(message, status)
 }
 const planById = (db, id) => db.prepare('SELECT * FROM installment_plans WHERE id=?').get(id)
-const webhookConfigured = () => /^whsec_\S+$/.test(process.env.STRIPE_WEBHOOK_SECRET || '')
+const webhookConfigured = (db) => /^whsec_\S+$/.test(services(db).STRIPE_WEBHOOK_SECRET || '')
 function record(db, label, detail) {
   const now = timestamp()
   db.prepare('INSERT INTO reconciliation_log(created,label,detail) VALUES (?,?,?)').run(now, label, detail)
@@ -66,7 +66,7 @@ export function read(db, user) {
       today: today(),
       plans: plans.map((p) => ({ ...p, amountMinor: installment(p) })),
       ...(admin && {
-        webhook: !!(stripeConfig(db) && webhookConfigured()),
+        webhook: !!(stripeConfig(db) && webhookConfigured(db)),
         scheduled: schedulerEnabled(db),
         history: db.prepare('SELECT * FROM reconciliation_log ORDER BY id DESC LIMIT 40').all(),
       }),
@@ -135,8 +135,7 @@ function terms(db, user, input) {
     'Choose a first payment within the next year.',
     400,
   )
-  if (!demo(db))
-    requireThat(config.card && schedulerEnabled(db), 'Automatic card payments are unavailable.')
+  if (!demo(db)) requireThat(config.card && schedulerEnabled(db), 'Automatic card payments are unavailable.')
   return { feeId, cycles, starts, totalMinor: fee.balanceMinor, currency: config.currency, payerId: user.id }
 }
 async function enroll(db, user, input) {
@@ -162,8 +161,8 @@ async function enroll(db, user, input) {
         customer,
         'payment_method_types[0]': 'card',
         'setup_intent_data[metadata][classwell_plan]': id,
-        success_url: cfg.origin + '/?setup=' + id + '#online',
-        cancel_url: cfg.origin + '/#online',
+        success_url: cfg.landing + cfg.query + 'setup=' + id + '#online',
+        cancel_url: cfg.landing + '#online',
       },
       id + '-checkout',
     )
@@ -453,11 +452,14 @@ async function collect(db, plan, day, onlyVerify = false) {
 function refundable(db, requestId) {
   return db
     .prepare(
-      `SELECT o.*,f.sessionId,coalesce(plan.simulated,0) simulated,
-      r.status refundStatus,r.remoteId
+      `SELECT o.*,f.sessionId,(coalesce(plan.simulated,0) OR EXISTS(SELECT 1 FROM demo_checkouts d WHERE d.requestId=o.id)) simulated,
+      p.amountMinor receiptMinor,p.date receiptDate,
+      r.status refundStatus,r.remoteId,r.created refundCreated,
+      q.refundKey,coalesce(q.amountMinor,p.amountMinor) refundMinor
     FROM online_requests o JOIN payments p ON p.id=o.paymentId AND p.voided=0 JOIN fees f ON f.id=o.feeId
     LEFT JOIN installments i ON i.requestId=o.id LEFT JOIN installment_plans plan ON plan.id=i.planId
-    LEFT JOIN online_refunds r ON r.requestId=o.id WHERE o.id=? AND o.status='Approved'`,
+    LEFT JOIN online_refunds r ON r.requestId=o.id
+    LEFT JOIN partial_refunds q ON q.paymentId=p.id WHERE o.id=? AND o.status='Approved'`,
     )
     .get(requestId)
 }
@@ -470,18 +472,48 @@ function completeRefund(db, row, remoteId) {
     .run(now, remoteId, row.id)
   if (!changed.changes) return
   editFee(db, 'PATCH', 'payments', row.paymentId, { sessionId: row.sessionId, voided: true })
-  record(db, row.id, 'Full refund confirmed · receipt ' + row.paymentId + ' reversed')
+  const refunded = row.currency + ' ' + (row.refundMinor / 100).toFixed(2)
+  if (!row.refundKey) {
+    record(db, row.id, 'Refund confirmed · ' + refunded + ' · receipt ' + row.paymentId + ' reversed')
+    return
+  }
+  // Preserve the original receipt and its payment date. The replacement is
+  // the only live receipt for this checkout in fees, carry-forward and income.
+  const replacement = editFee(db, 'POST', 'payments', null, {
+    feeId: row.feeId,
+    sessionId: row.sessionId,
+    date: row.receiptDate,
+    amountMinor: row.receiptMinor - row.refundMinor,
+    reference: 'Replaces ' + row.paymentId + ' after refund of ' + refunded,
+  })
+  db.prepare('UPDATE partial_refunds SET replacementId=?,remoteId=?,completed=? WHERE paymentId=?').run(
+    replacement.name,
+    remoteId,
+    now,
+    row.paymentId,
+  )
+  db.prepare('UPDATE online_requests SET paymentId=? WHERE id=?').run(replacement.name, row.id)
+  db.prepare('DELETE FROM online_refunds WHERE requestId=?').run(row.id)
+  record(
+    db,
+    row.id,
+    'Partial refund confirmed · ' + refunded + ' · ' + row.paymentId + ' replaced by ' + replacement.name,
+  )
 }
 function refund(db, user, input) {
   const reason = field(input.reason, 'Refund reason', true, 240)
   const requestId = field(input.requestId, 'Request ID', true)
-  requireThat(input.confirm === true, 'Confirm the full refund.', 400)
+  requireThat(input.confirm === true, 'Confirm the refund.', 400)
   transaction(db, () => {
     const row = refundable(db, requestId)
     requireThat(
-      row && !row.refundStatus && row.amountMinor === input.amountMinor && row.paymentId === input.paymentId,
+      row && !row.refundStatus && row.receiptMinor === input.amountMinor && row.paymentId === input.paymentId,
       'Payment changed or refund already requested.',
     )
+    // Legacy clients request the entire payment. A new receipt ID after
+    // each partial refund also makes resubmitted approvals stale.
+    const refundMinor = input.refundMinor === undefined ? row.receiptMinor : amount(input.refundMinor)
+    requireThat(refundMinor <= row.receiptMinor, 'The refund exceeds the remaining payment.', 400)
     requireThat(
       !db
         .prepare("SELECT 1 FROM installment_plans WHERE feeId=? AND status IN ('Setup','Active','Paused')")
@@ -498,20 +530,39 @@ function refund(db, user, input) {
       'Finish the pending payment or refund first.',
     )
     const bank = row.method === 'transfer'
+    if (row.simulated) requireThat(demo(db), 'Simulated refunds are only available in demo schools.')
     if (!bank && !row.simulated)
       requireThat(stripeConfig(db) && /^pi_[a-zA-Z0-9]+$/.test(row.reference), 'Stripe refund unavailable.')
     const external = bank ? field(input.bankReference, 'Bank refund reference', true, 80) : null
     if (bank)
       requireThat(
-        !db.prepare('SELECT 1 FROM online_refunds WHERE remoteId=? COLLATE NOCASE').get('Bank ' + external),
+        !db.prepare('SELECT 1 FROM online_refunds WHERE remoteId=? COLLATE NOCASE').get('Bank ' + external) &&
+          !db
+            .prepare('SELECT 1 FROM partial_refunds WHERE remoteId=? COLLATE NOCASE')
+            .get('Bank ' + external),
         'Refund reference already used.',
       )
     const now = timestamp()
+    if (refundMinor < row.receiptMinor) {
+      db.prepare(
+        `INSERT INTO partial_refunds(paymentId,requestId,refundKey,amountMinor,actorId,reason,created)
+          VALUES(?,?,?,?,?,?,?)`,
+      ).run(row.paymentId, row.id, randomUUID(), refundMinor, user.id, reason, now)
+    }
     db.prepare(
       "INSERT INTO online_refunds(requestId,status,reason,created,actorId,updated) VALUES(?,'Pending',?,?,?,?)",
     ).run(row.id, reason, now, user.id, now)
-    record(db, row.id, 'Refund requested by ' + user.id)
-    if (bank || row.simulated) completeRefund(db, row, bank ? 'Bank ' + external : 'Simulation ' + row.id)
+    record(
+      db,
+      row.id,
+      'Refund of ' + row.currency + ' ' + (refundMinor / 100).toFixed(2) + ' requested by ' + user.id,
+    )
+    if (bank || row.simulated)
+      completeRefund(
+        db,
+        refundable(db, row.id),
+        bank ? 'Bank ' + external : 'Simulation ' + row.id + ' ' + row.paymentId,
+      )
   })
 }
 async function processRefund(db, requestId) {
@@ -521,27 +572,41 @@ async function processRefund(db, requestId) {
     row.method === 'card' && !row.simulated && /^pi_[A-Za-z0-9]+$/.test(row.reference),
     'Check the payment before refunding.',
   )
-  // The admin request is durable before this call, including on Vercel. An
-  // idempotency key plus the full captured amount prevents duplicate payouts.
+  // Each partial refund has its own durable key. Full refunds, including
+  // requests pending before the upgrade, keep their existing Stripe key.
+  const matches = (r) =>
+    r?.metadata?.classwell_request === row.id && (r.metadata.classwell_refund ?? null) === row.refundKey
+  async function lookup() {
+    const prior = await stripe(db, 'refunds?payment_intent=' + row.reference + '&limit=100')
+    const match = prior?.data?.find(matches)
+    requireThat(
+      match || (Array.isArray(prior?.data) && prior.has_more === false),
+      'Review the provider refund history before retrying.',
+    )
+    return match
+  }
   let ref
   if (row.remoteId) ref = await stripe(db, 'refunds/' + row.remoteId)
-  else {
+  // Don't blindly repeat a partial refund after Stripe may have evicted
+  // its idempotency key. Older attempts must first check provider history.
+  else if (row.refundKey && Date.now() - Date.parse(row.refundCreated) >= 20 * 3600000) ref = await lookup()
+  if (!ref) {
     try {
       ref = await stripe(
         db,
         'refunds',
         {
           payment_intent: row.reference,
-          amount: String(row.amountMinor),
+          amount: String(row.refundMinor),
           'metadata[classwell_request]': row.id,
+          ...(row.refundKey && { 'metadata[classwell_refund]': row.refundKey }),
         },
-        'classwell-refund-' + row.reference,
+        'classwell-refund-' + (row.refundKey || row.reference),
       )
     } catch (error) {
       // A prior attempt may have completed even when its response was lost.
       // Recover the exact request after Stripe's idempotency window expires.
-      const prior = await stripe(db, 'refunds?payment_intent=' + row.reference + '&limit=100')
-      ref = prior?.data?.find((r) => r.metadata?.classwell_request === row.id)
+      ref = await lookup()
       if (!ref) throw error
     }
   }
@@ -549,12 +614,22 @@ async function processRefund(db, requestId) {
     /^re_[A-Za-z0-9]+$/.test(ref.id) &&
       (!row.remoteId || row.remoteId === ref.id) &&
       ref.payment_intent === row.reference &&
-      ref.metadata?.classwell_request === row.id &&
-      ref.amount === row.amountMinor &&
+      matches(ref) &&
+      ref.amount === row.refundMinor &&
       ref.currency === row.currency.toLowerCase(),
     'The refund does not match this receipt.',
   )
   transaction(db, () => {
+    // A manual verification, webhook and scheduler can overlap. A delayed
+    // result must never settle a subsequent request against a new receipt.
+    const current = refundable(db, row.id)
+    if (
+      current?.refundStatus !== 'Pending' ||
+      current.paymentId !== row.paymentId ||
+      current.refundKey !== row.refundKey
+    )
+      return
+    requireThat(!current.remoteId || current.remoteId === ref.id, 'The refund provider ID changed.')
     if (ref.status === 'succeeded') completeRefund(db, row, ref.id)
     else {
       const failed = ['failed', 'canceled'].includes(ref.status)
@@ -674,7 +749,7 @@ async function rawBytes(req) {
 }
 async function signedEvent(db, req) {
   const cfg = stripeConfig(db)
-  requireThat(cfg && webhookConfigured(), 'Stripe webhooks unavailable.', 403)
+  requireThat(cfg && webhookConfigured(db), 'Stripe webhooks unavailable.', 403)
   const sig = req.headers?.['stripe-signature']
   requireThat(typeof sig === 'string' && sig.length <= 4096, 'Missing signature.', 400)
   const values = sig.split(',').map((s) => s.trim())
@@ -682,7 +757,7 @@ async function signedEvent(db, req) {
   requireThat(ts && Math.abs(Date.now() / 1000 - Number(ts)) <= 300, 'Expired signature.', 400)
   const raw = await rawBytes(req)
   requireThat(raw.length <= 512 * 1024, 'Event too large.', 413)
-  const expected = createHmac('sha256', process.env.STRIPE_WEBHOOK_SECRET)
+  const expected = createHmac('sha256', services(db).STRIPE_WEBHOOK_SECRET)
     .update(ts + '.')
     .update(raw)
     .digest()

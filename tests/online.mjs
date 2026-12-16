@@ -150,9 +150,46 @@ try {
   await student.getByText('No outstanding fees').waitFor()
   assert.equal((await state(student)).online.requests[0].status, 'Approved')
   assert.equal(new URL(student.url()).search, '')
+
+  // Test partial payments end to end without opening an external checkout.
+  assert.ok((await admin.request.post('/api/fees', { data: { ...fee, name: 'Art fee' } })).ok())
+  await admin.reload()
+  await btn(admin, 'Payment settings').click()
+  await dialog(admin).getByLabel('Simulate card payments').check()
+  assert.equal(await dialog(admin).getByLabel('Stripe Checkout').isChecked(), false)
+  await submit(admin, 'Save settings')
+  await parent.reload()
+  await btn(parent, 'Pay fee').click()
+  await dialog(parent).getByLabel('Amount to pay').fill('106')
+  assert.ok(await btn(dialog(parent), 'Simulate payment').isDisabled())
+  await dialog(parent).getByLabel('Amount to pay').fill('40.25')
+  await dialog(parent).getByText('Balance after payment · PKR 64.75').waitFor()
+  await submit(parent, 'Simulate payment')
+  await parent.getByText('PAY-003').waitFor()
+  await admin.reload()
+  const art = admin.locator('.online-row').filter({ hasText: 'Art fee' })
+  await btn(art, 'Refund').click()
+  await dialog(admin).getByLabel('Refund amount').fill('9.99')
+  await dialog(admin).getByLabel('Reason shared with payer').fill('Returned materials')
+  await dialog(admin).getByLabel('I confirm this partial refund.').check()
+  await submit(admin, 'Simulate refund')
+  await art.getByText('Net paid · PKR 30.26').waitFor()
+  await art.locator('summary').click()
+  await art.getByText(/Returned materials/).waitFor()
+  await layout(admin)
+  await parent.reload()
+  await parent.getByText('Partially refunded · PKR 9.99').waitFor()
+  await layout(parent)
+  assert.equal((await state(parent)).online.balances[0].balanceMinor, 7474)
+  assert.equal(
+    (await state(student)).learning.fees
+      .find((f) => f.name === 'Art fee')
+      .payments.filter((p) => !p.voided)[0].amountMinor,
+    3026,
+  )
   assert.deepEqual(errors, [])
   console.log(
-    'Passed payment settings, transfers, receipts, simulated card checkout and return, family controls and mobile layouts.',
+    'Passed settings, transfers, receipts, hosted checkout, partial card payments and refunds, family controls and mobile layouts.',
   )
 } finally {
   await browser?.close()

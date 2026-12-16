@@ -4,7 +4,7 @@ Classwell includes five built-in roles. Use **Search school** to find each tool.
 
 ## Classwell AI and Gemini
 
-Administrators, teachers, students and parents can use **Classwell AI** after signing in. Transporters and delegated staff accounts have no access. The server validates every request against the current role and school links. **School only** searches the available topics in English and works without an API key. It never contacts Google. Fee balances, attendance, grades, suggested check-ins and comparisons come from Classwell. Answers link back to the relevant school pages.
+Administrators, teachers, students and parents can use **Classwell AI** after signing in. Transporters use a separate local route assistant. Delegated staff with the assistant permission can ask for read-only summaries through **School only**. The server validates every request against the current role and school links. **School only** searches the available topics in English and works without an API key. It never contacts Google. Fee balances, attendance, grades, suggested check-ins and comparisons come from Classwell. Answers link back to the relevant school pages.
 
 1. Create a dedicated key in Google AI Studio. Restrict its use to the Gemini API and set appropriate provider quotas. Review provider terms, data handling, age requirements and school permissions before enabling access for your school. Use fictional examples in the shared demo.
 2. Set `GEMINI_API_KEY` in the environment of the Node server before starting it. For Vercel, set it as a sensitive production environment variable and redeploy. Keep it out of source files, browser settings and `VITE_` variables. If exposed, rotate it, replace the production value, redeploy and revoke the old key.
@@ -36,7 +36,7 @@ A live school with a verified Resend sender can set server-only `RESEND_API_KEY`
 
 ## Mobile and offline use
 
-**Mobile app** explains how to install the web app on iOS, Android and desktop. Installation depends on HTTPS and browser support. There is no separate app-store download. Sign-in and school operations require connectivity. A service worker caches the static shell and app assets only. It does not cache API responses.
+**Mobile app** explains how to install the web app on iOS, Android and desktop. Installation depends on HTTPS and browser support. There is no separate app-store download. Sign-in and synchronization require connectivity. Teachers can prepare [encrypted attendance and exam drafts](TEACHER-DRAFTS.md) to edit offline. A service worker caches the static shell and app assets only. It does not cache API responses.
 
 A student can open **Offline library**, choose a separate passphrase of at least eight characters and save selected study materials, including their attachments. Wait for the save confirmation before disconnecting. On the same device, reload the main school URL offline and unlock the library. One library is supported per browser profile. A random salt, PBKDF2-SHA256 with 600,000 iterations and AES-GCM protect the library in IndexedDB. Losing the passphrase requires deleting the device library and downloading the materials again. Browser storage limits, clearing site data or private browsing can also remove saved copies.
 
@@ -64,9 +64,19 @@ Applicants can attach one optional document when applying and add more while the
 
 Attachments use private Vercel Blob storage or local SQLite. File extensions, sizes and file signatures are validated. Treat uploads as untrusted and scan downloaded files before opening them. Use fictional documents in the demo.
 
+### Multiple staff roles and Classwell AI
+
+A full administrator can open **Roles & permissions → Add staff** or edit a staff account. **Role** sets the default at sign-in. **Additional roles** accepts compatible saved roles and presets. One branch selection covers all roles. Super Admin and alumni access each require a separate account. The five built-in account types keep their original sign-ins.
+
+Use **Account menu → Switch role**. Each session selects exactly one assignment. The API verifies the prior role, rechecks the selected role and branch, then returns a fresh dashboard. Tabs sharing a session reload after a switch. Other devices retain their own roles. Editing assignments or an assigned role revokes affected sessions. The switch event records the original acting role and target role ID. Later audited actions use the selected role.
+
+The **Ask Classwell AI for read-only summaries** permission is enabled in new general staff presets. Existing saved roles keep their original grants until a full administrator explicitly enables this permission. Select at least one additional tool. Summary counts and totals come from the same filtered records as the active role’s pages. An assigned cashier can ask about outstanding fees, while a librarian can ask about overdue loans. Staff prompts stay local. Gemini, action forms, reviews and confirmations are unavailable in this mode.
+
+Run `node --test server/control.test.mjs server/storage.test.mjs` for role assignment, session isolation and access checks. After building, run `node tests/staff-roles.mjs` for the browser flow.
+
 ### Branch access for delegated administrators
 
-Assign classes and teachers in **Branches**. **Staff access** opens **Roles & permissions**. Pick a branch-compatible preset or combine branch permissions for school summaries, reports, attendance, timetables, exams, fees, admissions and teacher payroll. Select that role and a branch on the staff account. Existing accounts keep all-branch access unless changed. School-wide permissions such as directory access, grading configuration and the finance ledger require all-branch access.
+Assign classes and teachers in **Branches**. **Staff access** opens **Roles & permissions**. Pick a branch-compatible preset or combine branch permissions for school summaries, reports, attendance, timetables, exams, fees, admissions, recruitment, employee records, payroll, inventory, purchasing, the finance ledger and expense approvals. Select that role and a branch on the staff account. Existing accounts keep all-branch access unless changed. Directory access and grading configuration require all-branch access. See [staff and branch operations](staff-operations.md) for record ownership, support payroll and invoice settlement.
 
 The server checks each request against current branch assignments. Students follow their class. The student's fee ledger and teacher's attendance history move with their current assignment. Class attendance and exam marks require both the class and the student to be in scope. A full administrator can update an exam that includes students who have left the branch. Reassign any linked staff accounts before deleting a branch.
 
@@ -97,12 +107,18 @@ A parent can choose **Online payments → New installment plan** for one outstan
 
 **Reconcile now** and the daily job check card payments, process queued refunds and collect due installments across all sessions. Each run handles up to 15 items. Check **Recent activity** for any waiting items or exceptions. Bank and mobile transfers still require staff verification. For prompt updates, register `POST /api/stripehook` with Stripe and set the server-only `STRIPE_WEBHOOK_SECRET` to the endpoint signing secret for the same mode. Subscribe to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.expired`, `payment_intent.succeeded`, `payment_intent.payment_failed`, `payment_intent.canceled`, `refund.created`, `refund.updated` and `refund.failed`. The endpoint authenticates the original request bytes, rejects stale signatures and checks the transaction with Stripe before changing the ledger.
 
-For a full refund of an approved online payment, cancel any open plan for its fee and choose **Refund**. For transfers, first return the money through the bank or wallet and record the bank refund reference. For cards, confirm the amount and reason to queue a refund to the original card. **Check refund** refreshes pending payments. A confirmed refund voids the receipt and restores that fee’s balance. An ordinary receipt void only corrects the ledger.
+For a full or partial refund of an approved online payment, cancel any open plan for its fee and choose **Refund**. Enter the amount to return and a reason that the payer can see. For transfers, first return that amount through the bank or wallet and record its unique refund reference. For Stripe, confirm the amount and reason to queue a refund to the original card. Use **Check refund** to refresh a pending refund. Each partial refund has a separate provider key so a retry can recover the same transaction.
+
+Confirmation restores the refunded amount to the outstanding fee balance and voids the previous receipt. A partial refund issues a replacement receipt for the remaining payment under the original payment date and session. Expand **Partially refunded** to see amounts, reasons and receipt history. You can refund the remaining amount in one or more operations. An ordinary receipt void only corrects the ledger.
 
 ### Notification center and bus alerts
 
-Each primary account has a private **Notification center** under the bell. Preferences control in-app reminders, email and browser push by topic. Email and push require individual opt-in. The demo school records preview receipts locally and never contacts delivery providers, even with provider credentials present. Direct messages, classroom updates and absence SMS keep their existing controls.
+Admin, teacher, student and parent accounts have a private **Notification center**. Preferences control in-app reminders, email and browser push by topic. Email and push require individual opt-in. The demo school records preview receipts locally and never contacts delivery providers, even with provider credentials present. Direct messages, classroom updates and absence SMS keep their existing controls.
 
+- **Preferences** has an account-wide switch for each delivery method and individual choices under each topic. Enable both to receive an email or push. New meeting changes, results, personal study tasks and backup SOS topics initially have external delivery off. Recheck these choices after a credential change.
+- **Meeting changes** covers requests, bookings, decisions, cancellations and rescheduling. The other participant receives the update. For a confirmed appointment select **Reschedule**. The current time stays booked and the alternative remains available until acceptance. Classwell checks schedule conflicts again when the other person accepts. If either time passes first, the proposed change expires.
+- **Exam and quiz results** covers published exam marks, corrections and released quizzes for participating students and linked parents. Draft marks stay private. Follow the inbox link to the protected result.
+- Students can turn on **Personal study tasks** and choose the task date alone or 1, 3 or 7 days in advance plus the task date. Daily checks use UTC. Changes made on a reminder day also trigger a check. Completed or deleted tasks drop out.
 - Students, parents and teachers can choose assignment reminders on the due date or 1, 3 or 7 days ahead plus the due date. Only outstanding work in the active session qualifies. Teachers see outstanding counts for their own work. Notices follow publication date and audience. Fee reminders use the school’s existing reminder policy and unsettled balances.
 - Parents can preview and subscribe to summaries for each linked child. Each report covers the last completed Monday–Sunday week or calendar month in UTC. It summarizes attendance, submissions and the percentage of total possible marks earned on graded exams. Late attendance counts as present and excused days are excluded. The first check includes the latest completed period.
 - In **Bus tracking**, an administrator can set a stop’s coordinates and arrival radius (50–1,000 m). A current GPS reading inside the zone with accuracy at least as precise as the radius creates one arrival per stop and trip. Administrators and the route’s assigned transporter can confirm arrival during a live trip and must explicitly confirm each student’s pickup or drop-off. Only parents linked to the corresponding rider receive updates. Pickup alerts do not confer pickup authorization.
@@ -113,6 +129,12 @@ For live delivery, configure a trusted HTTPS origin in `SCHOOL_URL` or use `VERC
 Browser push uses the latest connected browser per account. It requires notification permission, a service worker and a supported push service. Disable push before sharing a device. Changing credentials clears preferences and disconnects the subscription. External messages show the type of update and link to the authenticated inbox. Student names, marks, stop details and private message content stay inside the portal.
 
 An accepted provider request does not guarantee receipt. A pending request is eligible for a later check, with priority for bus updates and up to 32 external requests per pass. Use further scheduled checks or the admin action to drain large queues. Arrival requests expire after two minutes and pickup or drop-off requests after an hour. Other requests expire after one day. Submitting or unknown results require provider review before any manual resend. The inbox displays the latest 100 accessible entries. Scheduled checks remove entries older than 120 days and trip event markers older than 14 days.
+
+### Transport SOS escalation
+
+A full administrator can open **Fleet & trips → SOS escalation**, choose a backup account and set a delay from 1 to 15 minutes. An unacknowledged SOS escalates once on the next check after this delay. Teachers get a call-the-office notification in the portal without rider or location details and can acknowledge after contacting the office. Fleet coordinators receive the alert in Fleet while their default role grants fleet access. Teachers and full administrators can also opt in to email or push in **Notification center**. The office can check delivery statuses, acknowledge and resolve an SOS. The transporter sees status and timestamps for assigned routes. Resolution notes stay in the office.
+
+The portal checks while the reporting driver or fleet staff have the alert open, on GPS updates and during scheduled checks. Browser timers and network service can be interrupted. For unattended checks, use a scheduler to call `GET /api/daily?task=sos` every minute with the same bearer token as the daily job. For another school, append `&school=CODE` and use that school’s separate scheduling token. This task only handles SOS for the selected school. The built-in once-daily schedule alone cannot ensure fast escalation. Test the entire workflow with the school before use. SOS does not call emergency services. For immediate help, make a direct call.
 
 ### Study help, question drafts and career counseling
 
@@ -152,4 +174,29 @@ The gateway sends just these three fields. Keep fingerprints, templates and imag
 
 The school code selects an independent SQLite snapshot with a separate session cookie. Only the primary school provisions sites. Each change must match the saved site revision and the primary private Blob version. Each site has separate users, classes, finance records and files. This design shares the deployment’s storage and write capacity. Before scaling to large schools, migrate to managed transactional databases with separate per-school quotas and monitoring.
 
-The primary deployment's external credentials and scheduled jobs are disabled in additional schools. Sample schools retain simulated operations and local tools. Real payments, email, SMS, payroll and external AI in a secondary school require separate provider provisioning and routing. Never reuse payout destinations across schools.
+The main school keeps its existing environment settings. Each additional school starts without access to those keys. In **School network**, expand **Independent services** to check which settings are present. This screen never reveals provider credentials. Each school controls payment, delivery and opt-in settings inside its own portal.
+
+For additional schools, configure a sensitive server variable named `CLASSWELL_SCHOOL_SERVICES`. Supply a JSON object keyed by exact school code. Each entry uses the same string values as the primary environment. For example, the following enables daily scheduling for one school without enabling real external services.
+
+```json
+{"north":{"RUN_DAILY":"true"}}
+```
+
+Use dedicated accounts and secrets. The server ignores missing, malformed or duplicate credential settings for secondary schools. Store secret values only in the hosting environment. Redeploy after editing them. The public origin uses the deployment-wide trusted HTTPS URL. Provider return links include the school code.
+
+| Service | Fields in this school's entry |
+| --- | --- |
+| Stripe | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`. Register the webhook at `/api/stripehook?school=north`, replacing the school code. Each endpoint verifies its own signature. |
+| Notifications | `RESEND_API_KEY`, `EMAIL_FROM`, `VAPID_SUBJECT`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`. The email settings also control recovery. A browser may need a fresh push subscription when changing schools. |
+| Absence SMS | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`. |
+| Payroll | `PAYROLL_TRANSFERS_ENABLED`, `PAYROLL_TRANSFER_URL`, `PAYROLL_TRANSFER_SECRET`, `PAYROLL_TRANSFER_DESTINATIONS`. The destination map is a JSON-encoded string. Verify aliases separately for each school. |
+| Optional guidance | A dedicated `GEMINI_API_KEY` for the four supported primary account types. Delegated assistants use local summaries. |
+| Road traffic | `TRAFFIC_ENABLED`, `GOOGLE_ROUTES_API_KEY`. See below. |
+
+With the primary `CRON_SECRET` configured, `RUN_DAILY` set to the string `true` includes this school in the deployment's daily run. For a separate schedule, set a unique `CRON_SECRET` in the school entry and configure a trusted scheduler to send an authenticated GET to `/api/daily?school=north` with that school's bearer token. Choose one daily schedule per school. Paused schools are skipped. The per-school payment, notification and SMS logs stay with the relevant school. Delivery receipts are recorded after the snapshot containing the claim commits on Vercel. Demo restrictions still apply.
+
+## Traffic estimates
+
+The existing straight-line and timetable estimates work without a provider. For authorized live use, enable the Google Maps Routes API, configure billing and API restrictions, set a server-only `GOOGLE_ROUTES_API_KEY` and set `TRAFFIC_ENABLED=true`. Each school needs its own configuration. Review location sharing and consent before enabling. The shared demo does not send coordinates.
+
+Pin each stop in **Bus tracking** and start a pickup or drop-off trip. Valid live GPS updates request traffic-aware driving durations for the displayed stop order, with at most 26 remaining stops. The provider receives GPS and stop coordinates without student or staff identifiers. Each trip attempts at most one refresh per minute. A change of stops, an expired estimate, a failed provider check or missing coordinates can cause a fallback to estimated or scheduled times. The portal identifies the source. The cache stores durations and a digest of the stop order until the trip is removed. This estimate cannot guarantee an arrival time.

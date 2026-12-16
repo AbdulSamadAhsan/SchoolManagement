@@ -118,3 +118,106 @@ test('passkey enrollment binds the child school cookie, even alongside a primary
     assert.equal(pending.authHash, createHash('sha256').update(token).digest('hex'))
   }
 })
+
+test('independent provider credentials, payment redirects, jobs and delivery stay with their configured school', async (t) => {
+  const { services } = await import('./school-scope.mjs')
+  const network = await import('./network.mjs')
+  const { stripeConfig } = await import('./online.mjs')
+  const { deliver } = await import('./dispatch-delivery.mjs')
+  const password = randomBytes(3).toString('hex')
+  const db = openDatabase({
+    dbPath: ':memory:',
+    demo: false,
+    admin: { email: 'root@example.test', password },
+  })
+  t.after(() => db.close())
+  const root = db.prepare("SELECT id,role FROM users WHERE role='admin'").get()
+  const env = {
+    CRON_SECRET: 'scheduling-primary',
+    SCHOOL_URL: 'https://school.example',
+    RESEND_API_KEY: 'root-only',
+    STRIPE_SECRET_KEY: 'sk_live_test_parent',
+    CLASSWELL_SCHOOL_SERVICES: JSON.stringify({
+      north: {
+        CRON_SECRET: 'north-only',
+        RUN_DAILY: 'true',
+        RESEND_API_KEY: 'private-north',
+        EMAIL_FROM: 'north@example.test',
+        STRIPE_SECRET_KEY: 'sk_live_north_example',
+        STRIPE_WEBHOOK_SECRET: 'whsec_north',
+      },
+      south: { RESEND_API_KEY: 'root-only', STRIPE_SECRET_KEY: 'sk_live_test_parent' },
+    }),
+  }
+  for (const [k, v] of Object.entries(env)) {
+    const before = process.env[k]
+    process.env[k] = v
+    t.after(() => {
+      if (before === undefined) delete process.env[k]
+      else process.env[k] = before
+    })
+  }
+  for (const code of ['north', 'south'])
+    network.edit(db, root, 'POST', 'network', null, {
+      action: 'create',
+      code,
+      currentPassword: password,
+      name: code,
+      adminName: 'New admin',
+      email: code + '@example.test',
+      password,
+    })
+  assert.doesNotMatch(JSON.stringify(network.read(db, root)), /private-north|whsec_|sk_live_|north-only/)
+  await network.withSchool(db, 'south', (child) => {
+    assert.equal(stripeConfig(child), null)
+    assert.equal(services(child).RESEND_API_KEY, undefined)
+  })
+  let sent
+  await network.withSchool(db, 'north', async (child) => {
+    assert.equal(stripeConfig(child).landing, 'https://school.example/?school=north')
+    const state = readState(child, false, root.id)
+    assert.equal(state.online.cardAvailable, true)
+    assert.equal(state.online.settlement.webhook, true)
+    assert.equal(state.dispatch.automatized, true)
+    assert.doesNotMatch(JSON.stringify(state), /private-north|whsec_|sk_live_|north-only/)
+    await deliver(
+      child,
+      [
+        {
+          id: 500,
+          topic: 'test',
+          channel: 'email',
+          email: 'recipient@example.test',
+          userId: root.id,
+          code: 'test',
+        },
+      ],
+      {
+        fetcher: async (url, opts) => {
+          sent = opts
+          return { ok: true, json: async () => ({ id: 'message' }) }
+        },
+      },
+    )
+    assert.equal(sent.headers.Authorization, 'Bearer private-north')
+    assert.match(sent.body, /school=north#dispatch/)
+  })
+  const api = createApi(db, false)
+  const job = (code, secret) =>
+    api(
+      {
+        method: 'GET',
+        url: '/api/daily' + (code ? '?school=' + code : ''),
+        headers: { authorization: 'Bearer ' + secret },
+      },
+      {},
+      '/api/daily',
+    )
+  await assert.rejects(job('north', env.CRON_SECRET), { status: 403 })
+  await assert.rejects(job('south', 'north-only'), { status: 403 })
+  assert.deepEqual(await job('north', 'north-only'), { completed: 3, failed: [] })
+  assert.deepEqual(await job('', env.CRON_SECRET), { completed: 6, failed: [] })
+  db.exec("UPDATE network_schools SET enabled=0 WHERE code='north'")
+  assert.deepEqual(await job('', env.CRON_SECRET), { completed: 3, failed: [] })
+  await assert.rejects(job('north', 'north-only'), { status: 404 })
+})

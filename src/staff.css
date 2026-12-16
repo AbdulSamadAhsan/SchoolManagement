@@ -242,3 +242,13 @@
     margin-top: 20px;
   }
 }
+
+.staff-roster.att-tabs {
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 0 16px;
+  flex-wrap: wrap;
+}
+.staff-register .staff-roster.att-tabs {
+  margin: 16px 18px 0;
+}

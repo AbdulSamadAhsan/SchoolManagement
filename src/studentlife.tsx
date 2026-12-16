@@ -1,3 +1,4 @@
+import { workFiles } from './work-files'
 import { ShareButton } from './showcase'
 import { useState, type ReactNode } from 'react'
 import {
@@ -288,6 +289,9 @@ function Plans({ school, write }: Props) {
           Add task
         </button>
       </Heading>
+      <a href="#dispatch" className="text-btn">
+        Study reminders · {school.dispatch?.preferences.study ? 'On' : 'Off'} · Open notification preferences
+      </a>
       {all.length > 0 && (
         <progress
           className="sl-progress"
@@ -460,7 +464,9 @@ function Portfolio({ school, write }: Props) {
                 <details>
                   <summary>Submission · {work.title}</summary>
                   <p>{work.details}</p>
-                  {work.file && <small>Attachment in Homework & assignments · {work.file.name}</small>}
+                  {workFiles(work).map((file) => (
+                    <small key={file.id}>Attachment in Homework & assignments · {file.name}</small>
+                  ))}
                 </details>
               )}
             </div>

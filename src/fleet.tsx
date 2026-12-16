@@ -29,8 +29,8 @@ type Mark = {
   status: 'cancelled' | 'no-show' | 'confirmed'
   created: string
 }
-type Visit = { id: string; name: string; time: string; eta: number | null; done?: boolean }
-type Plan = { visits: Visit[]; pinned: boolean; saved?: number }
+type Visit = { id: string; name: string; time: string; eta: number | null; asOf?: number; done?: boolean }
+type Plan = { trafficAt?: number; visits: Visit[]; pinned: boolean; saved?: number }
 type Rider = { studentId: string; stopId: string; name: string }
 type TripRoute = {
   id: string
@@ -93,13 +93,29 @@ type SOS = {
   created: string
   note: string
   acknowledged: string | null
+  escalated?: string
+  resolved?: string
+  summary?: string
+  respondedBy?: string
+  closedBy?: string
+  backupId?: string
+  backupDue?: number
+  mailStatus?: string
+  pushStatus?: string
 }
 type Snapshot = {
+  traffic?: boolean
   today: string
   routes: TripRoute[]
   vehicles?: Vehicle[]
   phone?: string
   sos?: SOS[]
+  backup?: {
+    userId: string | null
+    minutes: number
+    revision: number
+    choices: { name: string; role: string; id: string }[]
+  }
   alerts: { key: string; label: string; detail: string }[]
 }
 export interface FleetState {
@@ -126,6 +142,27 @@ function remember(id: string) {
   }
 }
 
+function Escalation({ item }: { item: SOS }) {
+  if (item.escalated)
+    return (
+      <small>
+        Escalated {timestamp(item.escalated)}
+        {item.backupId && (
+          <>
+            {' '}
+            · Backup {item.backupId} · In app · Email {item.mailStatus || 'Off'} · Push{' '}
+            {item.pushStatus || 'Off'}
+          </>
+        )}
+      </small>
+    )
+  if (item.backupDue)
+    return (
+      <small>Backup check due {timestamp(item.backupDue)}. Call directly for immediate assistance.</small>
+    )
+  return null
+}
+
 function Safety({
   fleet,
   route,
@@ -137,7 +174,9 @@ function Safety({
   admin: boolean
   write: Write
 }) {
-  const [dialog, open] = useState<'phone' | 'sos' | SOS>()
+  const [dialog, open] = useState<'phone' | 'sos' | 'backup' | SOS>()
+  const backup = fleet.backup
+  const selected = backup?.choices.find((c) => c.id === backup.userId)
   const close = () => open(undefined)
   const active = fleet.sos?.filter((a) => !a.acknowledged && (admin || a.routeId === route?.id)) || []
   const contact = fleet.phone && (
@@ -154,6 +193,7 @@ function Safety({
           <div className="fleet-grow">
             <b>SOS · {a.routeName}</b>
             <small>{timestamp(a.created)} · Awaiting school acknowledgement</small>
+            <Escalation item={a} />
             {a.note && <p>{a.note}</p>}
           </div>
           {admin && (
@@ -163,7 +203,42 @@ function Safety({
           )}
         </div>
       ))}
+      {admin &&
+        fleet.sos
+          ?.filter((a) => a.acknowledged && !a.resolved)
+          .map((a) => (
+            <div className="panel fleet-row fleet-bar" key={a.id}>
+              <div className="fleet-grow">
+                <b>
+                  SOS #{a.id} · {a.routeName}
+                </b>
+                <small>
+                  Acknowledged {timestamp(a.acknowledged!)} by {a.respondedBy}
+                </small>
+                <Escalation item={a} />
+                {a.note && <p>{a.note}</p>}
+              </div>
+              <button className="secondary" onClick={() => open(a)}>
+                Resolve SOS
+              </button>
+            </div>
+          ))}
       <div className="fleet-row">
+        {backup && (
+          <>
+            <button className="secondary" onClick={() => open('backup')}>
+              <ShieldAlert />
+              SOS escalation
+            </button>
+            <small>
+              {selected
+                ? selected.name + ' · ' + backup.minutes + ' min'
+                : backup.userId
+                  ? 'Backup unavailable. Choose an active account.'
+                  : 'Backup off'}
+            </small>
+          </>
+        )}
         {admin ? (
           <button className="secondary" onClick={() => open('phone')}>
             <Phone />
@@ -183,7 +258,59 @@ function Safety({
           )
         )}
       </div>
-      {dialog === 'phone' ? (
+      {dialog === 'backup' && backup ? (
+        <Modal title="SOS escalation" close={close}>
+          <SubmitForm
+            close={close}
+            submit="Save escalation"
+            onSave={async (f) => {
+              await write(
+                'fleet',
+                {
+                  action: 'backup',
+                  userId: f.get('userId') || null,
+                  minutes: Number(f.get('minutes')),
+                  revision: backup.revision,
+                },
+                'POST',
+                'SOS escalation updated',
+              )
+              close()
+            }}
+          >
+            <label>
+              Backup staff member
+              <select name="userId" defaultValue={selected?.id || ''}>
+                <option value="">Off</option>
+                {backup.choices.map((c) => (
+                  <option value={c.id} key={c.id}>
+                    {c.name} · {c.id}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Wait for acknowledgement
+              <select name="minutes" defaultValue={backup.minutes}>
+                {[1, 2, 3, 5, 10, 15].map((n) => (
+                  <option value={n} key={n}>
+                    {n} minute{n !== 1 ? 's' : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p>
+              Unanswered alerts go to the backup on the next check after this delay. Teachers see a request to
+              call the office, with no rider details. Coordinators receive the alert in Fleet.
+            </p>
+            <small>
+              Teachers and full admins can opt in to email and push in Notification center. The demo simulates
+              delivery. Configure a frequent SOS job for checks when no one is online. For emergencies, call
+              directly.
+            </small>
+          </SubmitForm>
+        </Modal>
+      ) : dialog === 'phone' ? (
         <Modal title="School SOS number" close={close}>
           <SubmitForm
             close={close}
@@ -222,14 +349,39 @@ function Safety({
             }}
           >
             <p>
-              For immediate danger, call local emergency services. This in-app alert goes to the school when
-              staff check Classwell. It does not call anyone or send your location.
+              For immediate danger, call local emergency services. This alert appears in Classwell and can
+              escalate to designated staff. It does not call anyone or send your location.
             </p>
             {contact}
             <label>
               Details or location (optional)
               <input name="note" maxLength={250} />
             </label>
+          </SubmitForm>
+        </Modal>
+      ) : typeof dialog === 'object' && dialog.acknowledged ? (
+        <Modal title="Resolve SOS" close={close}>
+          <SubmitForm
+            close={close}
+            submit="Mark resolved"
+            onSave={async (f) => {
+              await write(
+                'fleet',
+                { action: 'resolve', alertId: dialog.id, summary: f.get('summary') },
+                'POST',
+                'SOS resolved',
+              )
+              close()
+            }}
+          >
+            <p>
+              {dialog.routeName} · {timestamp(dialog.created)}
+            </p>
+            <label>
+              Resolution for the office
+              <textarea name="summary" required maxLength={400} />
+            </label>
+            <small>The driver will see the resolution time only.</small>
           </SubmitForm>
         </Modal>
       ) : (
@@ -261,11 +413,11 @@ function Safety({
 }
 
 function arrival(stop: Visit, route: TripRoute, live: boolean) {
-  if (!live || stop.eta === null || !route.updated)
+  if (!live || stop.eta === null || !route.updated || (stop.asOf && serverTime() >= stop.asOf + 75000))
     return stop.time ? 'Scheduled ' + timeLabel(stop.time) : 'Time unavailable'
   return (
     'Est. ' +
-    clock(route.updated + stop.eta * 60000) +
+    clock((stop.asOf || route.updated) + stop.eta * 60000) +
     (stop.time ? ' · Scheduled ' + timeLabel(stop.time) : '')
   )
 }
@@ -367,8 +519,12 @@ function Trips({ fleet, route, parent, write, tracking }: TripProps) {
           <p>
             <Clock3 size={16} /> {liveLabel}
             {live
-              ? ' · Straight-line estimate at 25 km/h' +
-                (plan.pinned ? ', with 2 minutes per stop.' : ', direct to pinned stops.')
+              ? plan.trafficAt
+                ? now < plan.trafficAt + 75000
+                  ? ' · Road traffic at ' + clock(plan.trafficAt) + ' · 2 minutes per stop · Google Maps'
+                  : ' · Traffic estimate expired. Showing scheduled times.'
+                : ' · Straight-line estimate at 25 km/h' +
+                  (plan.pinned ? ', with 2 minutes per stop.' : ', direct to pinned stops.')
               : ' · Showing the school timetable.'}
           </p>
           {!parent && (
@@ -815,6 +971,14 @@ function TripHistory({ route, fleet, parent }: { route: TripRoute; fleet: Snapsh
                 {a.acknowledged ? 'Acknowledged ' + timestamp(a.acknowledged) : 'Awaiting acknowledgement'}
               </b>
               <p>{a.note}</p>
+              <Escalation item={a} />
+              {a.resolved && (
+                <small>
+                  Resolved {timestamp(a.resolved)}
+                  {a.closedBy && ' · ' + a.closedBy}
+                  {a.summary && ' · ' + a.summary}
+                </small>
+              )}
             </div>
           ))}
         </div>

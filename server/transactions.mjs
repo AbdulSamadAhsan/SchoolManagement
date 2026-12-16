@@ -1,3 +1,5 @@
+import { refreshInvoice } from './invoice-links.mjs'
+import { assignBranch } from './office-scope.mjs'
 import { schoolDate, schoolSession } from './academics.mjs'
 import { nextId } from './database.mjs'
 import { amount, field, RequestError } from './validation.mjs'
@@ -22,17 +24,22 @@ export const schema = `
 
 export function read(db, sessionId) {
   const entries = db
-    .prepare('SELECT * FROM ledger_transactions WHERE sessionId=? ORDER BY date DESC, rowid DESC')
+    .prepare(
+      'SELECT t.*,b.branchId FROM ledger_transactions t LEFT JOIN branch_records b ON b.recordId=t.id WHERE sessionId=? ORDER BY date DESC, t.rowid DESC',
+    )
     .all(sessionId)
   const locked = new Set(
     db
-      .prepare('SELECT transactionId FROM expense_requests WHERE sessionId=? AND transactionId IS NOT NULL')
+      .prepare(
+        'SELECT transactionId FROM expense_requests WHERE sessionId=? AND transactionId IS NOT NULL UNION ALL SELECT transactionId FROM invoice_allocations WHERE transactionId IS NOT NULL',
+      )
       .all(sessionId)
       .map((row) => row.transactionId),
   )
   return {
-    transactions: entries.map((entry) => ({
+    transactions: entries.map(({ branchId, ...entry }) => ({
       ...entry,
+      ...(branchId ? { branchId } : {}),
       voided: Boolean(entry.voided),
       ...(locked.has(entry.id) ? { approved: true } : {}),
     })),
@@ -42,7 +49,7 @@ export function read(db, sessionId) {
 const fields = ['type', 'name', 'category', 'date', 'amountMinor', 'reference']
 
 export function validate(input, current, session) {
-  const allowed = current ? [...fields, 'sessionId', 'revision'] : [...fields, 'sessionId']
+  const allowed = current ? [...fields, 'sessionId', 'revision'] : [...fields, 'sessionId', 'branchId']
   if (Object.keys(input).some((key) => !allowed.includes(key))) {
     throw new RequestError('Unexpected transaction fields.')
   }
@@ -81,6 +88,10 @@ export function edit(db, method, collection, id, input) {
         throw new RequestError('Void the transaction without changing its details.')
       }
       db.prepare('UPDATE ledger_transactions SET voided=1, revision=revision+1 WHERE id=?').run(id)
+      refreshInvoice(
+        db,
+        db.prepare('SELECT invoiceId FROM invoice_history WHERE transactionId=?').get(id)?.invoiceId,
+      )
       return { name: current.name, action: 'was voided (' + session.name + ')' }
     }
   }
@@ -93,6 +104,7 @@ export function edit(db, method, collection, id, input) {
     ).run(...values, id)
   } else {
     id = nextId(db, 'transaction')
+    assignBranch(db, id, input.branchId)
     db.prepare(
       `INSERT INTO ledger_transactions(id, sessionId, type, name, category, date, amountMinor, reference)
        VALUES (?,?,?,?,?,?,?,?)`,

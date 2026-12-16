@@ -1,3 +1,4 @@
+import { TeacherDrafts } from './teacher-drafts'
 import { useState } from 'react'
 import { CalendarDays, BookOpen } from 'lucide-react'
 import { Attendance } from './attendance'
@@ -24,6 +25,7 @@ function teachingScope({ school, ...actions }: TeachingProps): ManagementProps |
       periods,
       exams,
       attendance,
+      periodAttendance: school.teaching.periodAttendance,
     },
   }
 }
@@ -40,12 +42,26 @@ function NoClasses() {
 
 export function Register(props: TeachingProps) {
   const scope = teachingScope(props)
-  return scope ? <Attendance {...scope} /> : <NoClasses />
+  return scope ? (
+    <Attendance {...scope} />
+  ) : (
+    <>
+      <TeacherDrafts owner={props.school.user.id} write={props.write} />
+      <NoClasses />
+    </>
+  )
 }
 
 export function Marks(props: TeachingProps) {
   const scope = teachingScope(props)
-  return scope ? <Exams key={scope.session.id} {...scope} /> : <NoClasses />
+  return scope ? (
+    <Exams key={scope.session.id} {...scope} />
+  ) : (
+    <>
+      <TeacherDrafts owner={props.school.user.id} write={props.write} />
+      <NoClasses />
+    </>
+  )
 }
 
 export function Schedule(props: TeachingProps) {

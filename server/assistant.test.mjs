@@ -160,3 +160,27 @@ test('temporary overload uses a second model while key, billing and quota failur
     assert.equal(send.mock.callCount() - before, code === 503 ? 2 : 1)
   }
 })
+
+test('a secondary school uses its own Gemini key and never inherits or shares a key', async (t) => {
+  const db = setup(t)
+  db.exec("INSERT INTO school_identity VALUES ('north')")
+  const fetcher = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(options.headers['x-goog-api-key'], 'north-key')
+    assert.ok(!options.body.includes(admin.id))
+    return response()
+  })
+  assert.equal(read(db, admin).assistant.enabled, false)
+  for (const map of [
+    { north: { GEMINI_API_KEY: key } },
+    { north: { GEMINI_API_KEY: 'north-key' }, south: { GEMINI_API_KEY: 'north-key' } },
+  ]) {
+    process.env.CLASSWELL_SCHOOL_SERVICES = JSON.stringify(map)
+    assert.equal(read(db, admin).assistant.enabled, false)
+    assert.equal((await ask(db, admin, prompt)).mode, 'school')
+  }
+  assert.equal(fetcher.mock.callCount(), 0)
+  process.env.CLASSWELL_SCHOOL_SERVICES = JSON.stringify({ north: { GEMINI_API_KEY: 'north-key' } })
+  assert.equal(read(db, admin).assistant.enabled, true)
+  assert.equal((await ask(db, admin, prompt)).mode, 'gemini')
+  assert.equal(fetcher.mock.callCount(), 1)
+})

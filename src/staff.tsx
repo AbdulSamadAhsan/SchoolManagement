@@ -83,14 +83,47 @@ function TeacherName({ teacher }: { teacher: Teacher }) {
   )
 }
 
-function SearchTeachers({ value, change }: { value: string; change: (query: string) => void }) {
+function StaffGroup({
+  support,
+  change,
+  disabled,
+}: {
+  support: boolean
+  change: (support: boolean) => void
+  disabled?: boolean
+}) {
+  return (
+    <div className="att-tabs staff-roster" role="group" aria-label="Employee group">
+      {['Teachers', 'Support staff'].map((name, i) => (
+        <button
+          disabled={disabled}
+          key={name}
+          aria-pressed={support === Boolean(i)}
+          onClick={() => change(Boolean(i))}
+        >
+          {name}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function SearchTeachers({
+  value,
+  change,
+  support,
+}: {
+  support: boolean
+  value: string
+  change: (query: string) => void
+}) {
   return (
     <label className="filter-search">
       <Search size={18} />
       <input
-        aria-label="Search teachers"
+        aria-label={support ? 'Search support staff' : 'Search teachers'}
         type="search"
-        placeholder="Search teachers…"
+        placeholder={support ? 'Search support staff…' : 'Search teachers…'}
         value={value}
         onChange={(e) => change(e.target.value)}
       />
@@ -126,11 +159,18 @@ function StaffRegister({ school, session, open, write, onPendingChange }: Manage
     }
   }, [pending, onPendingChange])
 
-  if (!school.teachers.length) return <NoTeachers open={open} school={school} />
+  const [supportSelected, selectSupport] = useState(false)
+  const support = !!school.supportStaff?.length && (supportSelected || !school.teachers.length)
+  const roster: Teacher[] = support
+    ? school.supportStaff!.map((s) => ({ ...s, subjectIds: [], email: '' }))
+    : school.teachers
+  if (!roster.length) return <NoTeachers open={open} school={school} />
   const validDate = date >= session.startDate && date <= session.endDate
-  const records = (school.teacherAttendance || []).filter((r) => r.sessionId === session.id)
+  const records = ((support ? school.supportAttendance : school.teacherAttendance) || []).filter(
+    (r) => r.sessionId === session.id,
+  )
   const saved = new Map(records.filter((r) => r.date === date).map((r) => [r.teacherId, r.status]))
-  const teachers = [...school.teachers].sort(compare)
+  const teachers = [...roster].sort(compare)
   const visible = teachers.filter((t) => matches(t, query))
   const included = new Set(visible.map((t) => t.id))
   const filteredHistory = records.filter(
@@ -174,7 +214,7 @@ function StaffRegister({ school, session, open, write, onPendingChange }: Manage
         'staffattendance',
         { sessionId: session.id, date, records },
         'POST',
-        'Teacher attendance saved',
+        support ? 'Support attendance saved' : 'Teacher attendance saved',
       )
       reset()
     } catch (err) {
@@ -185,7 +225,24 @@ function StaffRegister({ school, session, open, write, onPendingChange }: Manage
   }
 
   return (
-    <section className="panel attendance staff-register" aria-label="Teacher attendance">
+    <section
+      className="panel attendance staff-register"
+      aria-label={support ? 'Support attendance' : 'Teacher attendance'}
+    >
+      {!!school.supportStaff?.length &&
+        (school.teachers.length ? (
+          <StaffGroup
+            disabled={pending}
+            support={support}
+            change={(value) => {
+              reset()
+              setQuery('')
+              selectSupport(value)
+            }}
+          />
+        ) : (
+          <h2>Support staff</h2>
+        ))}
       <div className="att-options">
         <div className="att-tabs" role="group" aria-label="Attendance view">
           <button aria-pressed={!history} disabled={saving} onClick={() => history && move(false)}>
@@ -199,7 +256,7 @@ function StaffRegister({ school, session, open, write, onPendingChange }: Manage
         </div>
         {history ? (
           <>
-            <SearchTeachers value={query} change={setQuery} />
+            <SearchTeachers support={support} value={query} change={setQuery} />
             <select
               aria-label="Filter by attendance status"
               value={statusFilter}
@@ -252,7 +309,7 @@ function StaffRegister({ school, session, open, write, onPendingChange }: Manage
           </div>
           <div className="att-toolbar">
             <div className="att-actions">
-              <SearchTeachers value={query} change={setQuery} />
+              <SearchTeachers support={support} value={query} change={setQuery} />
               <button
                 className="secondary"
                 disabled={saving || visible.every((t) => current(t) === 'present')}
@@ -316,7 +373,7 @@ function StaffRegister({ school, session, open, write, onPendingChange }: Manage
               )
             })
           ) : (
-            <Empty title="No matching teachers">
+            <Empty title={support ? 'No matching employees' : 'No matching teachers'}>
               <button className="text-btn" onClick={() => setQuery('')}>
                 Clear search
               </button>
@@ -389,15 +446,24 @@ function MonthlyPayroll({ school, session, write, open, navigate }: ManagementPr
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('')
   const [dialog, setDialog] = useState<PayDialog | null>(null)
-  if (!school.teachers.length) return <NoTeachers open={open} school={school} />
+  const [supportSelected, selectSupport] = useState(false)
+  const support = !!school.supportStaff?.length && (supportSelected || !school.teachers.length)
+  const roster: Teacher[] = support
+    ? school.supportStaff!.map((s) => ({ ...s, subjectIds: [], email: '' }))
+    : school.teachers
+  if (!roster.length) return <NoTeachers open={open} school={school} />
 
   const start = session.startDate.slice(0, 7)
   const end = session.endDate.slice(0, 7)
   const validMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(month) && month >= start && month <= end
-  const teachers = [...school.teachers].sort(compare)
+  const teachers = [...roster].sort(compare)
   const people = new Map(teachers.map((t) => [t.id, t]))
-  const attendance = monthAttendance(school.teacherAttendance || [], session.id, month)
-  const slips = (school.payroll || [])
+  const attendance = monthAttendance(
+    (support ? school.supportAttendance : school.teacherAttendance) || [],
+    session.id,
+    month,
+  )
+  const slips = ((support ? school.supportPayroll : school.payroll) || [])
     .filter((p) => p.sessionId === session.id && p.month === month)
     .map((p) => ({
       ...p,
@@ -417,6 +483,18 @@ function MonthlyPayroll({ school, session, write, open, navigate }: ManagementPr
 
   return (
     <>
+      {!!school.supportStaff?.length &&
+        (school.teachers.length ? (
+          <StaffGroup
+            support={support}
+            change={(value) => {
+              reset()
+              selectSupport(value)
+            }}
+          />
+        ) : (
+          <h2>Support staff</h2>
+        ))}
       <div className="staff-month">
         <label>
           Pay month
@@ -437,7 +515,7 @@ function MonthlyPayroll({ school, session, write, open, navigate }: ManagementPr
             {slips.length} of {teachers.length} payslips created
           </span>
         )}
-        {transfers && (
+        {transfers && !support && (
           <button className="secondary" onClick={() => navigate('payouts')}>
             Payroll transfers
           </button>
@@ -459,7 +537,7 @@ function MonthlyPayroll({ school, session, write, open, navigate }: ManagementPr
           <section className="panel staff-payroll" aria-label="Payslips">
             <div className="staff-filters">
               <h2>{monthName(month)}</h2>
-              <SearchTeachers value={query} change={setQuery} />
+              <SearchTeachers support={support} value={query} change={setQuery} />
               <select
                 aria-label="Filter by payment status"
                 value={status}
@@ -475,7 +553,7 @@ function MonthlyPayroll({ school, session, write, open, navigate }: ManagementPr
                 title="No payslips yet"
                 hint={
                   prepare
-                    ? 'Create a payslip for a teacher to start this month’s payroll.'
+                    ? 'Create a payslip to start this month’s payroll.'
                     : 'No payroll entries are available for this month.'
                 }
               />
@@ -488,7 +566,7 @@ function MonthlyPayroll({ school, session, write, open, navigate }: ManagementPr
             ) : (
               <>
                 <div className="staff-pay-row staff-columns" aria-hidden="true">
-                  <span>Teacher</span>
+                  <span>{support ? 'Employee' : 'Teacher'}</span>
                   <span>Attendance</span>
                   <span>Net pay</span>
                   <span>Status</span>
@@ -648,15 +726,17 @@ function PayEditor({
           <TeacherName teacher={slip.teacher} />
         ) : (
           <label>
-            Teacher
+            {available[0]?.id.startsWith('APL-') ? 'Support employee' : 'Teacher'}
             <select
-              aria-label="Teacher"
+              aria-label={available[0]?.id.startsWith('APL-') ? 'Support employee' : 'Teacher'}
               value={teacherId}
               required
               onChange={(e) => setTeacherId(e.target.value)}
               data-focus
             >
-              <option value="">Select a teacher</option>
+              <option value="">
+                {available[0]?.id.startsWith('APL-') ? 'Select employee' : 'Select a teacher'}
+              </option>
               {available.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.name} · {t.id}
@@ -775,7 +855,7 @@ function PayDetails({
             <input name="reference" maxLength={120} placeholder="Optional" />
           </label>
           <p className="staff-confirm">
-            Confirm only after paying the teacher. This records the payment and locks the payslip. No money
+            Confirm only after paying the employee. This records the payment and locks the payslip. No money
             will be sent.
           </p>
         </SubmitForm>

@@ -1,3 +1,4 @@
+import { assignBranch, owner } from './office-scope.mjs'
 import { nextId, transaction } from './database.mjs'
 import { accountFields, field, RequestError } from './validation.mjs'
 
@@ -66,7 +67,12 @@ export function read(db, user) {
   return {
     campusRooms: list('hostel_rooms').map(status),
     campusStays: list('hostel_stays'),
-    vacancies: list('job_vacancies').map(status),
+    vacancies: db
+      .prepare(
+        'SELECT j.*,b.branchId FROM job_vacancies j LEFT JOIN branch_records b ON b.recordId=j.id ORDER BY j.rowid DESC',
+      )
+      .all()
+      .map(status),
     applicants: list('job_applicants'),
     visitors: list('campus_visits'),
   }
@@ -218,7 +224,7 @@ function vacancy(db, method, id, input) {
   const used = id && db.prepare('SELECT 1 FROM job_applicants WHERE vacancyId=?').get(id)
   const change = statusChange(db, method, 'job_vacancies', old, input, 'vacancy', used)
   if (change) return change
-  only(input, ['name', 'department', 'type', 'openings'])
+  only(input, ['name', 'department', 'type', 'openings', ...(old ? [] : ['branchId'])])
   const values = { ...old, ...input }
   const name = field(values.name, 'Job title', true)
   const department = field(values.department, 'Department')
@@ -236,8 +242,10 @@ function vacancy(db, method, id, input) {
       id,
     )
   } else {
+    const vacancyId = nextId(db, 'vacancy')
+    assignBranch(db, vacancyId, input.branchId)
     db.prepare('INSERT INTO job_vacancies(id,name,department,type,openings) VALUES(?,?,?,?,?)').run(
-      nextId(db, 'vacancy'),
+      vacancyId,
       name,
       department,
       type,
@@ -289,6 +297,9 @@ function applicant(db, method, id, input, now) {
     // A hire creates a directory profile only. Admins enable sign-in and assign subjects in Teachers.
     teacherId = nextId(db, 'teacher')
     db.prepare("INSERT INTO users(id,role,name,email) VALUES(?,'teacher',?,?)").run(teacherId, name, email)
+    const branchId = owner(db, job.id)
+    if (branchId)
+      db.prepare('INSERT INTO branch_teachers(branchId,teacherId) VALUES(?,?)').run(branchId, teacherId)
   }
   db.prepare(
     'UPDATE job_applicants SET name=?,email=?,phone=?,notes=?,stage=?,teacherId=?,updated=? WHERE id=?',

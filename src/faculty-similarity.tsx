@@ -1,3 +1,4 @@
+import { workFiles } from './work-files'
 import type { Source } from './studio-text'
 import { useMemo, useState } from 'react'
 import { ScanSearch } from 'lucide-react'
@@ -209,12 +210,16 @@ function OverlapResults({ submissions: responses, instructions, web }: CheckProp
   const [files, setFiles] = useState<Map<string, string>>()
   const [busy, setBusy] = useState(false)
   const [skipped, setSkipped] = useState<string[]>([])
-  const filesCount = responses.filter((s) => s.file).length
+  const attachments = responses.flatMap((s) => workFiles(s).map((file) => ({ s, file })))
+  const filesCount = attachments.length
   const submissions = useMemo(
     () =>
       files
         ? responses.map((s) => {
-            const text = files.get(s.id + ':' + s.revision)
+            const text = workFiles(s)
+              .map((file) => files.get(s.id + ':' + s.revision + ':' + file.id))
+              .filter(Boolean)
+              .join('\n')
             return text ? { ...s, details: (s.details + '\n' + text).trim() } : s
           })
         : responses,
@@ -227,22 +232,21 @@ function OverlapResults({ submissions: responses, instructions, web }: CheckProp
     const map = new Map<string, string>()
     const missing = []
     let budget = 1000000
-    for (const s of responses) {
-      if (!s.file) continue
-      const label = s.studentName + ' · ' + s.file.name
+    for (const { s, file } of attachments) {
+      const label = s.studentName + ' · ' + file.name
       if (budget <= 0) {
         missing.push(label + ' (batch limit)')
         continue
       }
-      if (!/\.(txt|csv|docx|xlsx|pptx|pdf)$/i.test(s.file.name)) {
+      if (!/\.(txt|csv|docx|xlsx|pptx|pdf)$/i.test(file.name)) {
         missing.push(label + ' (image)')
         continue
       }
       try {
         const { extract } = await import('./studio-text')
-        const text = (await extract(s.id)).slice(0, budget)
+        const text = (await extract(file.id)).slice(0, budget)
         if (!text) throw new Error()
-        map.set(s.id + ':' + s.revision, text)
+        map.set(s.id + ':' + s.revision + ':' + file.id, text)
         budget -= text.length
       } catch {
         missing.push(label + ' (unavailable or no readable text)')
@@ -269,8 +273,8 @@ function OverlapResults({ submissions: responses, instructions, web }: CheckProp
           </small>
           {files && (
             <small role="status">
-              {responses.filter((s) => files.has(s.id + ':' + s.revision)).length} of {filesCount} files
-              included.
+              {attachments.filter(({ s, file }) => files.has(s.id + ':' + s.revision + ':' + file.id)).length}{' '}
+              of {filesCount} files included.
             </small>
           )}
           {!!skipped.length && (

@@ -1,3 +1,4 @@
+import { BranchField, branchName } from './office-branch'
 import { useState, type ReactNode } from 'react'
 import {
   BedSingle,
@@ -39,6 +40,7 @@ interface Stay extends Visit {
   bed: number
 }
 interface Vacancy extends Entry {
+  branchId?: string | null
   type: 'Teaching' | 'Support'
   department: string
   openings: number
@@ -747,13 +749,16 @@ export function Recruitment({ school, write, open }: Actions) {
               placeholder="e.g. Science teacher"
             />
           </label>
+          {!job && <BranchField school={school} />}
           <label>
             Staff type
             <select name="type" defaultValue={job?.type} disabled={!!(job && jobs.get(job.id)?.count)}>
               <option>Teaching</option>
               <option>Support</option>
             </select>
-            <small>Teaching hires appear in Teachers. Support hires stay in Recruitment.</small>
+            <small>
+              Teaching hires appear in Teachers. Support hires appear in the staff register and Payroll.
+            </small>
           </label>
           <label>
             Department <span className="muted">(optional)</span>
@@ -838,7 +843,11 @@ export function Recruitment({ school, write, open }: Actions) {
                       </span>
                       <div>
                         <b>{job.name}</b>
-                        <small>{[job.type, job.department, job.id].filter(Boolean).join(' · ')}</small>
+                        <small>
+                          {[job.type, job.department, job.id, branchName(school, job.branchId)]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </small>
                       </div>
                     </div>
                     <Capacity value={job.hired} total={job.openings} label="hired" />

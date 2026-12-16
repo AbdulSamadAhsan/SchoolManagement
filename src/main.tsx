@@ -12,6 +12,7 @@ import {
   CircleHelp,
   Command,
   ShieldCheck,
+  ArrowLeftRight,
   Smartphone,
   LayoutDashboard,
   LogOut,
@@ -28,6 +29,7 @@ import {
   isManagementPage,
   schoolYear,
   accessible,
+  setActingRole,
   collections,
   labelFor,
   request,
@@ -46,11 +48,11 @@ import {
   type State,
   type Write,
 } from './model'
-import { Avatar, Brand, Popup } from './ui'
+import { Avatar, Brand, Popup, Modal } from './ui'
 import { ActivityList, Dashboard } from './dashboard'
 import { ActivityPage, Directory } from './directory'
 import { Dialogs } from './dialogs'
-import { Login } from './forms'
+import { Login, SubmitForm } from './forms'
 import { Portal } from './portal'
 import { BrandContext, defaultBranding, colors } from './school-brand'
 import { Office } from './office'
@@ -63,10 +65,16 @@ import './transport.css'
 import './management.css'
 import './office.css'
 
+const VerifyTranscript = lazy(() => import('./transcripts').then((m) => ({ default: m.VerifyTranscript })))
 const SharedPortfolio = lazy(() => import('./showcase').then((m) => ({ default: m.SharedPortfolio })))
 const PublicSite = lazy(() => import('./registry').then((m) => ({ default: m.PublicSite })))
-function currentRoute(): { page: Page; feeSessionId?: string; external?: 'website' | 'apply' | 'showcase' } {
+function currentRoute(): {
+  page: Page
+  feeSessionId?: string
+  external?: 'website' | 'apply' | 'showcase' | 'verify'
+} {
   const hash = window.location.hash.slice(1)
+  if (hash === 'verify' || hash.startsWith('verify/')) return { page: 'dashboard', external: 'verify' }
   if (hash.startsWith('showcase/')) return { page: 'dashboard', external: 'showcase' }
   if (hash === 'website' || hash === 'apply') return { page: 'dashboard', external: hash }
   const financial = hash.match(/^(fees|finance|analytics|myfees)\/(.*)$/)
@@ -279,10 +287,14 @@ function Header({
   school,
   open,
   navigate,
+  write,
   expand,
   logout,
 }: Actions & { expand: () => void; logout: () => void }) {
   const { user } = school
+  const [switching, setSwitching] = useState(false)
+  const office = school.officeAccess
+  const closeSwitch = () => setSwitching(false)
   const [seen, markSeen] = useState(() => localStorage.getItem('activitySeen'))
   const latest = school.activity[0]?.time
   return (
@@ -347,6 +359,12 @@ function Header({
           </>
         }
       >
+        {office && office.roles.length > 1 && (
+          <button onClick={() => setSwitching(true)}>
+            <ArrowLeftRight />
+            Switch role
+          </button>
+        )}
         <button onClick={() => open({ type: 'account' })}>
           <Settings />
           Account settings
@@ -365,6 +383,47 @@ function Header({
           Sign out
         </button>
       </Popup>
+      {switching && office && (
+        <Modal title="Switch role" close={closeSwitch}>
+          <SubmitForm
+            close={closeSwitch}
+            submit="Switch role"
+            onSave={async (data) => {
+              await write(
+                'switchrole',
+                {
+                  action: 'switch',
+                  roleId: data.get('roleId'),
+                  previous: office.roleId,
+                },
+                'POST',
+                'Active role changed',
+              )
+              closeSwitch()
+            }}
+          >
+            <p className="muted">
+              Current role · {user.customTitle}. Changing roles updates all tabs in this browser. Your other
+              devices stay in their current role.
+            </p>
+            <label>
+              Switch to
+              <select data-focus required name="roleId" defaultValue="">
+                <option value="" disabled>
+                  Select an assigned role
+                </option>
+                {office.roles
+                  .filter((r) => r.id !== office.roleId)
+                  .map((role) => (
+                    <option key={role.id} value={role.id}>
+                      {role.name}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          </SubmitForm>
+        </Modal>
+      )}
     </header>
   )
 }
@@ -375,6 +434,9 @@ registerApp()
 
 function App() {
   const [state, setState] = useState<State>()
+  useEffect(() => {
+    setActingRole(state?.officeAccess?.roleId)
+  }, [state?.officeAccess?.roleId])
   const [loadError, setLoadError] = useState('')
   const [{ page, feeSessionId, external }, setRoute] = useState(currentRoute)
   const pendingAttendance = useRef<Page | null>(null)
@@ -455,7 +517,9 @@ function App() {
         .then((current) => {
           if (
             active &&
-            (current.sessionExpiresAt !== expires || !!current.enrollFactor !== !!state?.enrollFactor)
+            (current.sessionExpiresAt !== expires ||
+              !!current.enrollFactor !== !!state?.enrollFactor ||
+              current.officeAccess?.roleId !== state?.officeAccess?.roleId)
           )
             window.location.reload()
         })
@@ -472,7 +536,7 @@ function App() {
       clearInterval(siteCheck)
       document.removeEventListener('visibilitychange', checkAccount)
     }
-  }, [state?.sessionExpiresAt, state?.user?.id])
+  }, [state?.sessionExpiresAt, state?.user?.id, state?.officeAccess?.roleId])
   useEffect(() => {
     if (!notice) return
     const timer = window.setTimeout(() => setNotice(undefined), 3400)
@@ -497,12 +561,36 @@ function App() {
     const version = ++refreshVersion.current
     const next = await request('state')
     if (version !== refreshVersion.current) return
-    if (next.sessionExpiresAt !== state?.sessionExpiresAt || next.user?.id !== state?.user?.id) {
+    if (
+      next.sessionExpiresAt !== state?.sessionExpiresAt ||
+      next.user?.id !== state?.user?.id ||
+      next.officeAccess?.roleId !== state?.officeAccess?.roleId
+    ) {
       window.location.reload()
       return
     }
     setState(next)
-  }, [state?.sessionExpiresAt, state?.user?.id])
+  }, [state?.sessionExpiresAt, state?.user?.id, state?.officeAccess?.roleId])
+  // Supplement the server's scheduled and GPS checks while a driver or fleet
+  // officer is signed in. The server alone determines whether a backup is due.
+  const nextSOS = state?.fleet?.sos?.reduce((next, a) => Math.min(next, a.backupDue ?? Infinity), Infinity)
+  useEffect(() => {
+    if (!nextSOS || !Number.isFinite(nextSOS)) return
+    let closed = false
+    async function check() {
+      try {
+        await request('fleet', { action: 'checkSOS' }, 'POST')
+        if (!closed && page === 'fleet' && !document.querySelector('dialog')) await refresh()
+      } catch {
+        if (!closed) timer = window.setTimeout(check, 15000)
+      }
+    }
+    let timer = window.setTimeout(check, Math.max(2000, nextSOS - serverTime() + 1000))
+    return () => {
+      closed = true
+      window.clearTimeout(timer)
+    }
+  }, [nextSOS, refresh, page])
   useEffect(() => {
     if (!state?.user || !accessible(state.user, page)) return
     if (
@@ -565,6 +653,7 @@ function App() {
       'transportReports',
       'fleet',
       'tracking',
+      'dispatch',
     ].includes(page)
       ? window.setInterval(update, 60000)
       : undefined
@@ -576,12 +665,12 @@ function App() {
     }
   }, [page, refresh, state?.user?.id])
   const write: Write = async (url, data = {}, method = 'POST', message) => {
-    if (url === 'logout' && !canLeave()) return
+    if ((url === 'logout' || url === 'switchrole') && !canLeave()) return
     const updated = await request(url, data, method)
     refreshVersion.current++
     setState(updated)
     if (!/^(messages|chat)(\/|$)/.test(url)) open(null)
-    if (url === 'login' || url === 'logout') {
+    if (url === 'login' || url === 'logout' || url === 'switchrole') {
       if (!(
         url === 'login' &&
         updated.user &&
@@ -627,7 +716,9 @@ function App() {
             </div>
           }
         >
-          {external === 'showcase' ? (
+          {external === 'verify' ? (
+            <VerifyTranscript key={location.hash} />
+          ) : external === 'showcase' ? (
             <SharedPortfolio key={location.hash} />
           ) : (
             <PublicSite page={external} school={state} />
@@ -655,6 +746,15 @@ function App() {
               logout={() => write('logout').catch(alert)}
             />
             <main className="content">
+              {active !== 'dispatch' && !!state.dispatch?.backup?.length && (
+                <button
+                  className="secondary"
+                  style={{ color: '#b21a2e', marginBottom: 16 }}
+                  onClick={() => navigate('dispatch')}
+                >
+                  Transport SOS · Contact the office now
+                </button>
+              )}
               {state.user.role === 'admin' &&
                 active !== 'fleet' &&
                 state.fleet?.sos?.some((a) => !a.acknowledged) && (
@@ -663,7 +763,10 @@ function App() {
                     style={{ color: '#b21a2e', marginBottom: 16 }}
                     onClick={() => navigate('fleet')}
                   >
-                    Urgent bus alert · Open Fleet &amp; trips
+                    {state.fleet.sos.some((a) => !a.acknowledged && a.backupId === state.user?.id)
+                      ? 'Escalated SOS'
+                      : 'Urgent bus alert'}{' '}
+                    · Open Fleet &amp; trips
                   </button>
                 )}
               {active === 'dashboard' ? (

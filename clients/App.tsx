@@ -252,7 +252,7 @@ function Shell() {
         route.vehicle +
         ' · ' +
         (leg === 'pickup' ? 'Pickup' : 'Drop-off') +
-        '\n\nAdministrators, the assigned transporter and linked families can see this device’s live location. Updates continue when you switch apps or lock the screen. Stop in Bus GPS at any time. Trips end within two hours.\n\n' +
+        '\n\nAdministrators, the assigned transporter and linked families can see this device’s live location. If the school enables traffic estimates, Google Maps receives bus and stop coordinates. Updates continue when you switch apps or lock the screen. Stop in Bus GPS at any time. Trips end within two hours.\n\n' +
         (Platform.OS === 'android'
           ? 'Choose Allow all the time in Settings to enable background updates.'
           : 'Choose Always when asked for background location access.'),

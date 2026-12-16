@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { CreditCard, Landmark, Search, Settings2 } from 'lucide-react'
-import { displayAmount, displayDate, parseAmount } from './billing'
+import { amountPattern, displayAmount, displayDate, parseAmount } from './billing'
 import { SubmitForm } from './forms'
 import type { Actions, Write } from './model'
 import { Empty, Modal } from './ui'
@@ -29,6 +29,16 @@ export interface PaymentRequest extends Charge {
   refundStatus: 'Pending' | 'Failed' | 'Refunded' | null
   refundReason: string | null
   refundReference: string | null
+  refundableMinor: number
+  refundMinor: number | null
+  refundHistory?: {
+    paymentId: string
+    replacementId: string
+    amountMinor: number
+    reason: string
+    reference: string | null
+    completed: string
+  }[]
   simulated: number
   paymentId: string | null
   checkoutUrl: string | null
@@ -44,6 +54,7 @@ export interface Payments extends SettlementState {
   instructions: string
   transfer: boolean
   card: boolean
+  simulateCards: boolean
   cardAvailable?: boolean
   balances: Balance[]
   requests: PaymentRequest[]
@@ -80,6 +91,8 @@ const currencies = [
 
 function Settings({ write, close, payments, demo }: DialogProps) {
   const [transfer, setTransfer] = useState(payments.transfer)
+  const [stripe, setStripe] = useState(payments.card)
+  const [simulation, setSimulation] = useState(payments.simulateCards)
   const locked = payments.currencyLocked
   return (
     <Modal title="Payment settings" close={close}>
@@ -96,6 +109,7 @@ function Settings({ write, close, payments, demo }: DialogProps) {
               transfer,
               instructions: data.get('instructions'),
               card: data.has('card'),
+              simulateCards: simulation,
               installments: data.has('installments'),
             },
             'POST',
@@ -134,7 +148,11 @@ function Settings({ write, close, payments, demo }: DialogProps) {
             <input
               type="checkbox"
               name="card"
-              defaultChecked={payments.card}
+              checked={stripe}
+              onChange={(event) => {
+                setStripe(event.target.checked)
+                setSimulation(false)
+              }}
               disabled={!payments.cardAvailable}
             />
             Stripe Checkout
@@ -143,12 +161,31 @@ function Settings({ write, close, payments, demo }: DialogProps) {
             {payments.cardAvailable
               ? demo
                 ? 'Test cards only. No money moves.'
-                : 'Families can pay the full outstanding balance by card.'
+                : 'Families can pay some or all of a fee by card.'
               : 'Set a ' +
                 (demo ? 'test' : 'live') +
                 ' STRIPE_SECRET_KEY and a secure school URL on the server to enable card payments.'}
           </small>
         </div>
+        {demo && (
+          <div>
+            <label className="online-switch">
+              <input
+                type="checkbox"
+                checked={simulation}
+                onChange={(event) => {
+                  setSimulation(event.target.checked)
+                  setStripe(false)
+                }}
+              />
+              Simulate card payments
+            </label>
+            <small>
+              Try one-time payments and refunds locally. No money moves. Enabling this turns off Stripe
+              Checkout.
+            </small>
+          </div>
+        )}
         <div>
           <label className="online-switch">
             <input type="checkbox" name="installments" defaultChecked={payments.installments} />
@@ -176,27 +213,34 @@ function Pay({
   fee,
   redirect,
 }: DialogProps & { fee: Balance; redirect: () => void }) {
-  const [card, setCard] = useState(payments.card)
+  const [card, setCard] = useState(payments.card || payments.simulateCards)
+  const simulate = card && payments.simulateCards
+  const [value, setValue] = useState((fee.balanceMinor / 100).toFixed(2))
+  const minor = amountPattern.test(value) ? parseAmount(value) : 0
+  const valid = minor > 0 && minor <= fee.balanceMinor
   return (
     <Modal title="Pay fee" close={close}>
       <SubmitForm
         close={close}
-        submit={card ? 'Continue to Stripe' : 'Submit transfer'}
+        submit={simulate ? 'Simulate payment' : card ? 'Continue to Stripe' : 'Submit transfer'}
+        disabled={!valid}
         onSave={async (data) => {
           await write(
             'online',
             {
               action: 'submit',
               method: card ? 'card' : 'transfer',
+              simulate,
               revision: payments.revision,
               feeId: fee.feeId,
-              amountMinor: card ? fee.balanceMinor : parseAmount(data.get('amount')),
+              amountMinor: minor,
+              expectedBalanceMinor: fee.balanceMinor,
               reference: data.get('reference'),
             },
             'POST',
-            card ? undefined : 'Transfer submitted for review',
+            simulate ? 'Simulated payment recorded' : card ? undefined : 'Transfer submitted for review',
           )
-          if (card) redirect()
+          if (card && !simulate) redirect()
           close()
         }}
       >
@@ -208,16 +252,35 @@ function Pay({
             {fee.sessionName} · {fee.feeId} · Due {displayDate(fee.dueDate)}
           </small>
         </div>
-        {payments.card && payments.transfer && (
+        {(payments.card || payments.simulateCards) && payments.transfer && (
           <label>
             Payment method
             <select value={card ? 'card' : 'transfer'} onChange={(e) => setCard(e.target.value === 'card')}>
-              <option value="card">Card via Stripe</option>
+              <option value="card">{payments.simulateCards ? 'Simulated card' : 'Card via Stripe'}</option>
               <option value="transfer">Bank or mobile transfer</option>
             </select>
           </label>
         )}
-        {card ? (
+        <label>
+          {card ? 'Amount to pay' : 'Amount sent'} ({payments.currency})
+          <input
+            name="amount"
+            inputMode="decimal"
+            required
+            value={value}
+            onChange={(event) => setValue(event.target.value)}
+          />
+        </label>
+        <small aria-live="polite">
+          {valid
+            ? 'Balance after payment · ' + payments.currency + ' ' + displayAmount(fee.balanceMinor - minor)
+            : 'Enter a positive amount up to ' +
+              displayAmount(fee.balanceMinor) +
+              ' with at most two decimal places.'}
+        </small>
+        {simulate ? (
+          <p>Demo card payment. No card details are required and no money moves.</p>
+        ) : card ? (
           <p>
             {demo ? 'Use a Stripe test card. No money moves. ' : ''}Stripe handles your card details. Return
             here after payment to confirm the receipt.
@@ -228,15 +291,6 @@ function Pay({
               <b>Transfer to the school</b>
               <p>{payments.instructions}</p>
             </div>
-            <label>
-              Amount sent ({payments.currency})
-              <input
-                name="amount"
-                inputMode="decimal"
-                required
-                defaultValue={(fee.balanceMinor / 100).toFixed(2)}
-              />
-            </label>
             <label>
               Transaction reference
               <input
@@ -375,7 +429,7 @@ export function Online({ school, write }: Actions) {
       )
   }, [admin, payments, redirect, write])
   if (!payments) return null
-  const enabled = payments.transfer || payments.card
+  const enabled = payments.transfer || payments.card || payments.simulateCards
   const plansEnabled = !!payments.installments
   const sessions = new Map(
     [...payments.balances, ...payments.requests, ...(payments.settlement?.plans || [])].map((r) => [
@@ -390,8 +444,21 @@ export function Online({ school, write }: Actions) {
   const rows = payments.requests.filter(
     (r) =>
       inSession(r) &&
-      (!status || status === r.status) &&
-      [r.id, r.feeId, r.name, name(r), r.studentId, r.reference, r.payer, r.paymentId]
+      (!status ||
+        status === r.status ||
+        (status === 'Partially refunded' && r.status === 'Approved' && r.refundHistory?.length)) &&
+      [
+        r.id,
+        r.feeId,
+        r.name,
+        name(r),
+        r.studentId,
+        r.reference,
+        r.payer,
+        r.paymentId,
+        r.refundReference,
+        ...(r.refundHistory || []).flatMap((item) => [item.paymentId, item.reference]),
+      ]
         .join(' ')
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
@@ -433,6 +500,7 @@ export function Online({ school, write }: Actions) {
                 ? [
                     payments.transfer && 'Bank or mobile transfer',
                     payments.card && (school.demo ? 'Test cards' : 'Card payments'),
+                    payments.simulateCards && 'Simulated cards',
                     plansEnabled &&
                       (school.demo && !payments.card ? 'Simulated installments' : 'Monthly installments'),
                   ]
@@ -518,9 +586,11 @@ export function Online({ school, write }: Actions) {
             </label>
             <select aria-label="Payment status" value={status} onChange={(e) => setStatus(e.target.value)}>
               <option value="">All statuses</option>
-              {['Pending', 'Approved', 'Declined', 'Expired', 'Voided', 'Refunded'].map((s) => (
-                <option key={s}>{s}</option>
-              ))}
+              {['Pending', 'Approved', 'Declined', 'Expired', 'Voided', 'Refunded', 'Partially refunded'].map(
+                (s) => (
+                  <option key={s}>{s}</option>
+                ),
+              )}
             </select>
           </div>
           {rows.map((r) => (
@@ -538,10 +608,31 @@ export function Online({ school, write }: Actions) {
                   </small>
                 )}
                 {r.note && <p>{r.note}</p>}
+                {r.refundHistory && (
+                  <details className="refund-list">
+                    <summary>
+                      {r.status === 'Approved' ? 'Partially refunded' : 'Previous refunds'} · {r.currency}{' '}
+                      {displayAmount(r.refundHistory.reduce((sum, item) => sum + item.amountMinor, 0))}
+                    </summary>
+                    {r.refundHistory.map((item) => (
+                      <p key={item.paymentId}>
+                        {displayDate(item.completed.slice(0, 10))} · {r.currency}{' '}
+                        {displayAmount(item.amountMinor)} · {item.reason}
+                        <small>
+                          {item.paymentId} → {item.replacementId}
+                          {item.reference && ' · ' + item.reference}
+                        </small>
+                      </p>
+                    ))}
+                  </details>
+                )}
                 {r.refundStatus && (
                   <p>
                     {r.refundStatus === 'Refunded' ? 'Refund' : 'Refund ' + r.refundStatus.toLowerCase()} ·{' '}
                     {r.refundReason}
+                    <small>
+                      {r.currency} {displayAmount(r.refundMinor ?? r.amountMinor)}
+                    </small>
                   </p>
                 )}
                 {!!r.refundReference && <small>Refund reference · {r.refundReference}</small>}
@@ -551,11 +642,16 @@ export function Online({ school, write }: Actions) {
                   {r.currency} {displayAmount(r.amountMinor)}
                 </b>
                 <small>{r.paymentId || (r.method === 'card' ? 'Stripe Checkout' : 'Transfer')}</small>
+                {!!r.refundHistory && r.status === 'Approved' && (
+                  <small>
+                    Net paid · {r.currency} {displayAmount(r.refundableMinor)}
+                  </small>
+                )}
               </div>
               <span className={'online-badge ' + r.status}>{r.status}</span>
               <div className="online-actions">
                 {admin && r.status === 'Approved' && (
-                  <Refund row={r} demo={school.demo} write={write} onError={setError} />
+                  <Refund key={r.paymentId} row={r} demo={school.demo} write={write} onError={setError} />
                 )}
                 {r.checkoutUrl && (
                   <button className="text-btn" onClick={() => window.location.assign(r.checkoutUrl!)}>

@@ -109,7 +109,9 @@ test('only hired support applicants are eligible for support contracts and manua
   save(leave)
   assert.equal(state().personnel.contracts[0].used, 3)
   assert.throws(() => save(leave), { status: 409 })
-  assert.throws(() => save(draft), { status: 400 })
+  save(draft)
+  assert.equal(state().supportPayroll[0].teacherId, hire.employeeId)
+  assert.equal(state().personnel.slips[0].slipId, state().supportPayroll[0].id)
   assert.equal(state().teachers.length, 1)
 })
 

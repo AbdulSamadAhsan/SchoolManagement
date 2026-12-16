@@ -1,3 +1,4 @@
+import { assignBranch, owner, storageName, displayName } from './office-scope.mjs'
 import { nextId } from './database.mjs'
 import { schoolDate } from './academics.mjs'
 import { field, RequestError } from './validation.mjs'
@@ -48,9 +49,14 @@ export function read(db) {
   const books = db.prepare('SELECT * FROM books ORDER BY rowid DESC').all()
   for (const book of books) book.archived = Boolean(book.archived)
   const loans = db.prepare('SELECT * FROM loans ORDER BY rowid DESC').all()
-  const inventory = db.prepare('SELECT * FROM inventory ORDER BY rowid DESC').all()
+  const inventory = db
+    .prepare(
+      'SELECT i.*,b.branchId FROM inventory i LEFT JOIN branch_records b ON b.recordId=i.id ORDER BY i.rowid DESC',
+    )
+    .all()
   const movements = new Map()
   for (const item of inventory) {
+    item.name = displayName(item.name)
     item.archived = Boolean(item.archived)
     item.movements = []
     movements.set(item.id, item.movements)
@@ -75,6 +81,7 @@ function getRecord(db, table, id, label) {
     .prepare('SELECT ' + fields + ' FROM ' + table + ' WHERE id=?')
     .get(field(id, label + ' ID', true))
   if (!row) throw new RequestError(label + ' not found.', 404)
+  if (table === 'inventory') row.name = displayName(row.name)
   return row
 }
 
@@ -301,12 +308,13 @@ function editItem(db, method, id, input) {
   const name = field(data.name, 'Item name', true)
   const location = field(data.location, 'Location')
   const minimum = count(data.minimum === undefined ? 0 : data.minimum, 'Low stock level')
-  const duplicate = db.prepare('SELECT id FROM inventory WHERE name=? AND location=?').get(name, location)
+  const key = storageName(name, id ? owner(db, id) : input.branchId)
+  const duplicate = db.prepare('SELECT id FROM inventory WHERE name=? AND location=?').get(key, location)
   if (duplicate && duplicate.id !== id)
     conflict('This item already exists at this location. Update or restore that record.')
   if (previous) {
     db.prepare('UPDATE inventory SET name=?, location=?, minimum=? WHERE id=?').run(
-      name,
+      key,
       location,
       minimum,
       id,
@@ -316,10 +324,11 @@ function editItem(db, method, id, input) {
     const quantity = count(data.quantity === undefined ? 0 : data.quantity, 'Opening quantity')
     db.prepare('INSERT INTO inventory (id,name,location,minimum,quantity) VALUES (?,?,?,?,0)').run(
       itemId,
-      name,
+      key,
       location,
       minimum,
     )
+    assignBranch(db, itemId, input.branchId)
     if (quantity)
       moveStock(db, 'POST', null, {
         itemId,

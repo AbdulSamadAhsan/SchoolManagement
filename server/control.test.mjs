@@ -66,7 +66,7 @@ test('presets create ordinary roles atomically, never silently replace an existi
       )
   const head = staff('principal')
   const report = state(head)
-  assert.deepEqual(report.user.pages, ['oversight', 'reports', 'approvals'])
+  assert.deepEqual(report.user.pages, ['oversight', 'reports', 'approvals', 'assistant'])
   assert.equal(report.spending.review, true)
   assert.equal(report.spending.submit, false)
   assert.equal(report.accessControl, undefined)
@@ -258,4 +258,73 @@ test('payroll preparation, manual payment, transport review and hostel access do
   denied(transport, 'tracking', {}, 'RTE-001')
   denied(transport, 'transporters')
   assert.throws(() => staff('transport-coordinator', 'BRN-001'), { status: 409 })
+})
+
+test('the additional roles of a staff account cannot widen its branch or include dedicated accounts', (t) => {
+  const { db, state, create, branch } = setup(t)
+  branch('001')
+  const basic = {
+    name: 'Library officer',
+    email: 'trial@example.test',
+    enabled: true,
+    password: password(),
+    roleId: 'preset:librarian',
+  }
+  const invalid = (input, status) =>
+    assert.throws(() => create('officers', { ...basic, ...input }), { status })
+  invalid({ additionalRoleIds: ['preset:branch-manager'] }, 409)
+  invalid({ additionalRoleIds: ['preset:fee-cashier'], branchId: 'BRN-001' }, 409)
+  invalid({ additionalRoleIds: ['preset:librarian'] }, 400)
+  invalid({ additionalRoleIds: ['preset:alumni-member'] }, 400)
+  invalid({ additionalRoleIds: ['preset:super-admin'] }, 400)
+  assert.deepEqual(state().accessControl.roles, [])
+  create('officers', { ...basic, additionalRoleIds: ['preset:receptionist'] })
+  const {
+    accounts: [account],
+    roles,
+  } = state().accessControl
+  for (const role of roles) {
+    for (const grants of [['network'], ['graduates']]) {
+      assert.throws(() => edit(db, admin, 'PATCH', 'accessroles', role.id, { ...role, grants }), {
+        status: 409,
+      })
+    }
+  }
+  const [id] = account.additionalRoleIds
+  assert.throws(
+    () => edit(db, admin, 'PATCH', 'officers', account.id, { ...account, additionalRevisions: { [id]: 0 } }),
+    { status: 409 },
+  )
+  assert.throws(() => delegation(db, { id: account.id, role: 'admin', staffRoleId: 'ACL-999' }), {
+    status: 403,
+  })
+})
+
+test('every staff AI suggestion uses an assigned tool and summarizes the current projection locally', async (t) => {
+  const { state, db, branch, staff } = setup(t)
+  const { ask } = await import('./assistant.mjs')
+  branch('001')
+  const fetcher = t.mock.method(globalThis, 'fetch', async () => assert.fail('Unexpected network call'))
+  t.mock.property(process, 'env', { GEMINI_API_KEY: 'mock-key' })
+  const templates = state().accessControl.presets.filter((p) => p.grants.includes('assistant'))
+  assert.equal(templates.length, 17)
+  for (const preset of templates) {
+    const user = staff(preset.id.slice(7), preset.branchRequired ? 'BRN-001' : undefined)
+    const view = state(user)
+    assert.equal(view.assistant.enabled, false)
+    assert.deepEqual(view.assistant.actions, [])
+    assert.ok(view.assistant.ideas.length >= 2, preset.name)
+    for (const question of view.assistant.ideas) {
+      const result = await ask(db, user, { question, mode: 'school' }, undefined, () => view)
+      assert.equal(result.mode, 'school')
+      assert.equal(result.action, undefined)
+      assert.ok(view.user.pages.includes(result.cards[0]?.page), preset.name + ' ' + question)
+      assert.doesNotMatch(JSON.stringify(result), /NaN|undefined|STU-|OFC-|ADM-|TCH-/)
+    }
+    await assert.rejects(
+      ask(db, user, { question: 'Help', mode: 'gemini' }, undefined, () => view),
+      { status: 403 },
+    )
+  }
+  assert.equal(fetcher.mock.callCount(), 0)
 })

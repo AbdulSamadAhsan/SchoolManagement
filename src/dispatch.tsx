@@ -5,10 +5,28 @@ import { SubmitForm } from './forms'
 import { Empty, Modal } from './ui'
 import './dispatch.css'
 
-type Topic = 'homework' | 'notices' | 'fees' | 'pickup' | 'dropoff' | 'arrival' | 'weekly' | 'monthly'
-type Prefs = { revision: number; inApp: boolean; email: boolean; push: boolean; lead?: number } & Partial<
-  Record<Topic, boolean>
->
+type Topic =
+  | 'homework'
+  | 'notices'
+  | 'fees'
+  | 'pickup'
+  | 'dropoff'
+  | 'arrival'
+  | 'weekly'
+  | 'monthly'
+  | 'meetings'
+  | 'results'
+  | 'study'
+  | 'sos'
+type Prefs = {
+  revision: number
+  inApp: boolean
+  email: boolean
+  push: boolean
+  lead?: number
+  studyLead?: number
+  routing: Partial<Record<Topic, { email: boolean; push: boolean }>>
+} & Partial<Record<Topic, boolean>>
 type Provider = 'Demo' | 'Live' | 'Paused' | 'Unconfigured'
 type DispatchItem = {
   id: number
@@ -21,6 +39,7 @@ type DispatchItem = {
   subject: string
   body: string
   topic: Topic | 'test'
+  target?: 'quizzes' | 'assessment'
 }
 interface Period {
   studentId: string
@@ -44,6 +63,7 @@ interface Settings {
   sites?: { stopId: string; routeId: string; lat: number; lon: number; radius: number }[]
   events?: { tripId: string; stopId: string; studentId: string; event: string; created: string }[]
   automatized?: boolean
+  backup?: { alertId: number; escalated: string }[]
 }
 export interface DispatchState {
   dispatch?: Settings
@@ -57,6 +77,10 @@ const labels: Record<Topic, string> = {
   dropoff: 'Child dropped off',
   weekly: 'Weekly performance',
   monthly: 'Monthly performance',
+  meetings: 'Meeting changes',
+  results: 'Exam and quiz results',
+  study: 'Personal study tasks',
+  sos: 'Transport SOS backup',
 }
 const topics = Object.keys(labels) as Topic[]
 async function subscription(publicKey: string) {
@@ -102,7 +126,14 @@ function Preferences({ data, close, write }: { data: Settings; close: () => void
           if (input.push && data.publicKey && (!p.push || !data.device || f.has('connect')))
             input.subscription = await subscription(data.publicKey)
           if (p.lead !== undefined) input.lead = Number(f.get('lead'))
-          for (const topic of topics) if (p[topic] !== undefined) input[topic] = f.has(topic)
+          if (p.studyLead !== undefined) input.studyLead = Number(f.get('studyLead'))
+          const routing: Prefs['routing'] = {}
+          for (const topic of topics)
+            if (p[topic] !== undefined) {
+              input[topic] = f.has(topic)
+              routing[topic] = { email: f.has(topic + '-email'), push: f.has(topic + '-push') }
+            }
+          input.routing = routing
           await write('dispatch', input, 'POST', 'Preferences updated')
           close()
         }}
@@ -143,18 +174,56 @@ function Preferences({ data, close, write }: { data: Settings; close: () => void
             ? 'The demo records simulated email and push previews in your inbox. No external messages are sent.'
             : 'Email and push direct you to this private inbox. Only the most recently connected browser receives push. Disable delivery before sharing a device.'}
         </small>
-        <fieldset className="dispatch-prefs">
+        <fieldset className="dispatch-prefs dispatch-routing">
           <legend>Notify me about</legend>
+          <small>
+            Choose a topic and its delivery methods. Email and push also need to be on in Delivery channels.
+          </small>
+          <div className="dispatch-route" aria-hidden="true">
+            <b>Topic</b>
+            <b>Email</b>
+            <b>Push</b>
+          </div>
           {topics.map(
             (t) =>
               p[t] !== undefined && (
-                <label key={t}>
-                  <input type="checkbox" name={t} defaultChecked={p[t]} />
-                  {labels[t]}
-                </label>
+                <div className="dispatch-route" key={t}>
+                  <label>
+                    <input type="checkbox" name={t} defaultChecked={p[t]} />
+                    {labels[t]}
+                  </label>
+                  {(['email', 'push'] as const).map((channel) => (
+                    <input
+                      key={channel}
+                      type="checkbox"
+                      name={t + '-' + channel}
+                      aria-label={labels[t] + ' by ' + channel}
+                      defaultChecked={
+                        p.routing?.[t]?.[channel] ?? !['meetings', 'results', 'study', 'sos'].includes(t)
+                      }
+                    />
+                  ))}
+                </div>
               ),
           )}
         </fieldset>
+        {p.studyLead !== undefined && (
+          <label>
+            Study task reminders
+            <select name="studyLead" defaultValue={p.studyLead}>
+              <option value="0">On the task date</option>
+              {[1, 3, 7].map((n) => (
+                <option key={n} value={n}>
+                  {n} day{n === 1 ? '' : 's'} ahead and on the task date
+                </option>
+              ))}
+            </select>
+            <small>
+              Enable Personal study tasks above. Checks run on task changes and the daily schedule in UTC.
+              Completed tasks stop reminders.
+            </small>
+          </label>
+        )}
         {p.lead !== undefined && (
           <label>
             Homework reminders
@@ -221,17 +290,22 @@ function Periods({ rows }: { rows: Period[] }) {
 
 function Receipt({ entry, parent, close }: { entry: DispatchItem; parent: boolean; close: () => void }) {
   const target =
-    entry.topic === 'homework'
-      ? parent
-        ? 'diary'
-        : 'homework'
-      : entry.topic === 'notices'
-        ? 'notices'
-        : entry.topic === 'fees'
-          ? 'online'
-          : ['pickup', 'arrival', 'dropoff'].includes(entry.topic)
-            ? 'tracking'
-            : ''
+    entry.target ||
+    (entry.topic === 'meetings'
+      ? 'meetings'
+      : entry.topic === 'study'
+        ? 'studentlife'
+        : entry.topic === 'homework'
+          ? parent
+            ? 'diary'
+            : 'homework'
+          : entry.topic === 'notices'
+            ? 'notices'
+            : entry.topic === 'fees'
+              ? 'online'
+              : ['pickup', 'arrival', 'dropoff'].includes(entry.topic)
+                ? 'tracking'
+                : '')
   return (
     <Modal title={entry.subject} close={close}>
       <div className="form-body">
@@ -355,6 +429,7 @@ export function Dispatch({ school, write }: Actions) {
   const [busy, lock] = useState(false)
   const [error, report] = useState('')
   const [topic, filter] = useState('')
+  const [respond, setRespond] = useState<number>()
   const p = data.preferences
   const entries = data.items.filter((r) => !topic || r.topic === topic)
   const unread = data.items.filter((r) => !r.seen && r.inApp).length
@@ -395,6 +470,35 @@ export function Dispatch({ school, write }: Actions) {
         <div className="error" role="alert">
           {error}
         </div>
+      )}
+      {data.backup?.map((item) => (
+        <section className="panel dispatch-block" key={item.alertId}>
+          <h2>Unanswered transport SOS #{item.alertId}</h2>
+          <p>
+            Escalated {new Date(item.escalated).toLocaleString()}. Contact the school office immediately. Call
+            local emergency services for immediate help.
+          </p>
+          <button className="secondary" onClick={() => setRespond(item.alertId)}>
+            Acknowledge SOS
+          </button>
+        </section>
+      ))}
+      {respond && (
+        <Modal title="Acknowledge SOS" close={() => setRespond(undefined)}>
+          <SubmitForm
+            submit="Confirm response"
+            close={() => setRespond(undefined)}
+            onSave={async () => {
+              await write('dispatch', { action: 'respondSOS', alertId: respond }, 'POST', 'Response recorded')
+              setRespond(undefined)
+            }}
+          >
+            <p>
+              Confirm that you contacted the school office and someone is responding to SOS #{respond}. This
+              marks the alert as acknowledged for the driver.
+            </p>
+          </SubmitForm>
+        </Modal>
       )}
       <div className="dispatch-grid">
         <div>

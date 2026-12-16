@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import { CalendarClock, RefreshCw } from 'lucide-react'
-import { displayAmount, displayDate } from './billing'
+import { amountPattern, displayAmount, displayDate, parseAmount } from './billing'
 import { SubmitForm } from './forms'
 import type { Write } from './model'
 import type { Balance, Payments, PaymentRequest } from './online'
@@ -367,7 +367,15 @@ export function Refund({
 }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
-  const close = () => setOpen(false)
+  const fullAmount = (row.refundableMinor / 100).toFixed(2)
+  const [value, setValue] = useState(fullAmount)
+  const refundMinor = amountPattern.test(value) ? parseAmount(value) : 0
+  const valid = refundMinor > 0 && refundMinor <= row.refundableMinor
+  const partial = refundMinor < row.refundableMinor
+  const close = () => {
+    setOpen(false)
+    setValue(fullAmount)
+  }
   async function check() {
     setBusy(true)
     onError('')
@@ -393,10 +401,11 @@ export function Refund({
         Refund
       </button>
       {open && (
-        <Modal title="Full payment refund" close={close}>
+        <Modal title="Refund payment" close={close}>
           <SubmitForm
             close={close}
             submit={bank ? 'Record refund' : demo ? 'Simulate refund' : 'Issue refund'}
+            disabled={!valid}
             danger
             onSave={async (data) => {
               await write(
@@ -404,7 +413,8 @@ export function Refund({
                 {
                   action: 'refund',
                   requestId: row.id,
-                  amountMinor: row.amountMinor,
+                  amountMinor: row.refundableMinor,
+                  refundMinor,
                   paymentId: row.paymentId,
                   reason: data.get('reason'),
                   bankReference: data.get('bankReference'),
@@ -419,7 +429,7 @@ export function Refund({
           >
             <div className="online-summary">
               <strong>
-                {row.currency} {displayAmount(row.amountMinor)} · {row.paymentId}
+                {row.currency} {displayAmount(row.refundableMinor)} available · {row.paymentId}
               </strong>
               <small>
                 {row.name} · {row.sessionName} · {row.feeId} · {row.payer}
@@ -431,9 +441,31 @@ export function Refund({
                 : demo
                   ? 'This is a simulation. No money moves.'
                   : 'Stripe will refund the original card. This cannot be undone.'}{' '}
-              Once confirmed, the receipt will be voided and the fee balance restored. Cancel any open plan
-              for this fee first.
+              Cancel any open plan for this fee first.
             </p>
+            <label>
+              Refund amount ({row.currency})
+              <input
+                name="amount"
+                inputMode="decimal"
+                required
+                value={value}
+                onChange={(e) => setValue(e.target.value)}
+              />
+            </label>
+            <small aria-live="polite">
+              {valid
+                ? partial
+                  ? 'A replacement receipt will show the remaining payment of ' +
+                    row.currency +
+                    ' ' +
+                    displayAmount(row.refundableMinor - refundMinor) +
+                    '.'
+                  : 'The receipt will be voided and the balance restored.'
+                : 'Enter a positive amount up to ' +
+                  displayAmount(row.refundableMinor) +
+                  ' with at most two decimal places.'}
+            </small>
             <label>
               Reason shared with payer
               <input data-focus name="reason" required maxLength={240} />
@@ -445,8 +477,14 @@ export function Refund({
               </label>
             )}
             <label className="online-switch">
-              <input name="confirm" type="checkbox" required />
-              {bank ? 'I have returned the full payment.' : 'I confirm the full refund.'}
+              <input key={value} name="confirm" type="checkbox" required />
+              {partial
+                ? bank
+                  ? 'I have returned this amount.'
+                  : 'I confirm this partial refund.'
+                : bank
+                  ? 'I have returned the full payment.'
+                  : 'I confirm the full refund.'}
             </label>
           </SubmitForm>
         </Modal>

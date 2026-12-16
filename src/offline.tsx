@@ -1,3 +1,4 @@
+import { TeacherDrafts } from './teacher-drafts'
 import { schoolCode } from './school-code'
 import { useEffect, useState } from 'react'
 import { BookOpen, Download, LockKeyhole, RefreshCw, Trash2 } from 'lucide-react'
@@ -366,6 +367,7 @@ export function OfflineReader({ failure }: { failure: string }) {
         </button>
       </div>
       <p className="device-note">{failure}</p>
+      <TeacherDrafts />
       <Library />
     </main>
   )

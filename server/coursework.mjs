@@ -66,6 +66,24 @@ export const schema = `
     submissionId TEXT NOT NULL REFERENCES submissions(id) ON DELETE CASCADE,
     content BLOB NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS work_attachments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    courseworkId TEXT REFERENCES coursework(id) ON DELETE CASCADE,
+    submissionId TEXT REFERENCES submissions(id) ON DELETE CASCADE,
+    fileKey TEXT NOT NULL UNIQUE,
+    fileName TEXT NOT NULL,
+    fileSize INTEGER NOT NULL,
+    content BLOB,
+    retired INTEGER NOT NULL DEFAULT 0,
+    CHECK ((courseworkId IS NULL) <> (submissionId IS NULL))
+  );
+  CREATE INDEX IF NOT EXISTS work_files_publication ON work_attachments(courseworkId);
+  CREATE INDEX IF NOT EXISTS work_files_answer ON work_attachments(submissionId);
+  CREATE TABLE IF NOT EXISTS history_attachments (
+    historyId INTEGER NOT NULL REFERENCES submission_history(id) ON DELETE CASCADE,
+    fileId INTEGER NOT NULL REFERENCES work_attachments(id) ON DELETE CASCADE,
+    PRIMARY KEY(historyId,fileId)
+  );
   CREATE TABLE IF NOT EXISTS local_attachments (
     id TEXT PRIMARY KEY REFERENCES coursework(id) ON DELETE CASCADE,
     content BLOB NOT NULL
@@ -96,15 +114,54 @@ function visible(db, user, id = null) {
     .all(user.id, id, id)
 }
 
+// The original attachment slot stays readable at the existing file URL.
+// Extra files have opaque database IDs. Resolve access through the owning
+// publication or submission, including archived submission versions.
+function extras(db, id) {
+  const fields = "'AUX-'||id AS id,fileName AS name,fileSize AS size"
+  if (id.startsWith('HST-'))
+    return db
+      .prepare(
+        `SELECT ${fields} FROM work_attachments
+      JOIN history_attachments ON fileId=id WHERE historyId=? ORDER BY fileId`,
+      )
+      .all(id.slice(4))
+  const owner = id.startsWith('ANS-') ? 'submissionId' : 'courseworkId'
+  return db
+    .prepare(
+      `SELECT ${fields} FROM work_attachments WHERE ${owner}=? AND retired=0 ORDER BY work_attachments.id`,
+    )
+    .all(id)
+}
+
+function additional(db, id) {
+  const extraFiles = extras(db, id)
+  return extraFiles.length ? { extraFiles } : {}
+}
+
 export function readCoursework(db, user) {
   return visible(db, user).map(({ fileKey, fileName, fileSize, hasSubmissions, ...row }) => ({
     ...row,
     ...(user.role === 'teacher' && hasSubmissions ? { hasSubmissions: true } : {}),
     file: fileKey ? { name: fileName, size: fileSize } : null,
+    ...additional(db, row.id),
   }))
 }
 
 export async function downloadFile(db, user, id, files) {
+  if (id.startsWith('AUX-')) {
+    const entry = db.prepare('SELECT * FROM work_attachments WHERE id=?').get(id.slice(4))
+    if (
+      !entry ||
+      !(
+        entry.courseworkId
+          ? visible(db, user, entry.courseworkId)
+          : visibleSubmissions(db, user, entry.submissionId)
+      ).length
+    )
+      throw new RequestError('Attachment unavailable.', 404)
+    return download(entry, files ? await files.read(entry.fileKey) : entry.content)
+  }
   if (id.startsWith('HST-')) {
     const past = db
       .prepare('SELECT submissionId,fileKey,fileName,fileSize FROM submission_history WHERE id=?')
@@ -139,7 +196,7 @@ function download(entry, bytes) {
 }
 
 const limit = 3 * 1024 * 1024
-function attachment(input) {
+export function attachment(input) {
   const name = field(input?.name, 'File name', true, 180)
   if (
     /[/\\\u202a-\u202e\u2066-\u2069]/u.test(name) ||
@@ -171,6 +228,78 @@ function attachment(input) {
   if (!valid)
     throw new RequestError('The file content does not match its extension. Use UTF-8 for text files.')
   return { fileKey: randomUUID(), fileName: name, fileSize: bytes.length, bytes }
+}
+
+// A replacement set contains new uploads or references to files already on
+// this exact revision. Never accept a storage key or another record's ID.
+function planFiles(db, current, input, material = false) {
+  const existing = current ? extras(db, current.id) : []
+  const legacy = !Object.hasOwn(input, 'files')
+  if (legacy && !Object.hasOwn(input, 'file'))
+    return { file: current, hasFiles: !!current?.fileKey || !!existing.length }
+  if (!legacy && Object.hasOwn(input, 'file')) throw new RequestError('Choose one set of attachments.')
+  const items = legacy ? (input.file === null ? [] : [input.file]) : input.files
+  if (!Array.isArray(items) || items.length > (material ? 1 : 5))
+    throw new RequestError(material ? 'Choose one study material file.' : 'Choose up to five files.')
+  let file = null
+  const kept = new Set()
+  const added = []
+  let size = 0
+  for (const [index, item] of items.entries()) {
+    if (!legacy && item && Object.hasOwn(item, 'id')) {
+      if (!index && current?.fileKey && current.id === item.id) {
+        file = current
+        size += current.fileSize
+      } else {
+        const old = existing.find((f) => f.id === item.id)
+        if (!old || kept.has(old.id)) throw new RequestError('Choose files already attached to this work.')
+        kept.add(old.id)
+        size += old.size
+      }
+    } else {
+      const upload = attachment(item)
+      if (!index) file = upload
+      else added.push(upload)
+      size += upload.fileSize
+    }
+    if (size > limit) throw new RequestError('Attachments must total 3 MB or less.')
+  }
+  const removed = existing.filter((f) => !kept.has(f.id))
+  return {
+    file,
+    hasFiles: !!items.length,
+    replacing: file !== current && !!(file || current?.fileKey),
+    removed,
+    added,
+  }
+}
+
+function saveExtras(db, files, id, plan) {
+  const answer = id.startsWith('ANS-')
+  for (const file of plan.removed ?? []) {
+    // Submission files still belong to the archived answer.
+    if (answer) db.prepare('UPDATE work_attachments SET retired=1 WHERE id=?').run(file.id.slice(4))
+    else {
+      const old = db
+        .prepare('DELETE FROM work_attachments WHERE id=? RETURNING fileKey')
+        .get(file.id.slice(4))
+      files?.replace(old.fileKey, null)
+    }
+  }
+  for (const file of plan.added ?? []) {
+    db.prepare(
+      `INSERT INTO work_attachments(courseworkId,submissionId,fileKey,fileName,fileSize,content)
+      VALUES (?,?,?,?,?,?)`,
+    ).run(
+      answer ? null : id,
+      answer ? id : null,
+      file.fileKey,
+      file.fileName,
+      file.fileSize,
+      files ? null : file.bytes,
+    )
+    files?.replace(null, file)
+  }
 }
 
 function validate(db, user, input) {
@@ -216,19 +345,33 @@ export function editCoursework(db, user, method, id, input, files) {
       }
     }
     if (method === 'DELETE') {
+      if (files)
+        for (const { fileKey } of db
+          .prepare('SELECT fileKey FROM work_attachments WHERE courseworkId=?')
+          .iterate(id))
+          files.replace(fileKey, null)
       db.prepare('DELETE FROM coursework WHERE id=?').run(id)
       if (current.fileKey) files?.replace(current.fileKey, null)
       return
     }
-    const allowed = ['type', 'sessionId', 'subjectId', 'classId', 'title', 'details', 'dueDate', 'file']
+    const allowed = [
+      'type',
+      'sessionId',
+      'subjectId',
+      'classId',
+      'title',
+      'details',
+      'dueDate',
+      'file',
+      'files',
+    ]
     if (current) allowed.push('revision')
     if (Object.keys(input).some((k) => !allowed.includes(k)))
       throw new RequestError('Unexpected publication fields.')
     const values = validate(db, user, { ...current, ...input })
-    const replacing = Object.hasOwn(input, 'file')
-    const upload = replacing && input.file !== null ? attachment(input.file) : null
-    const file = replacing ? upload : current
-    if (!values[5] && !file?.fileKey) throw new RequestError('Add instructions or a file.')
+    const plan = planFiles(db, current, input, values[3] === 'material')
+    const { file, replacing } = plan
+    if (!values[5] && !plan.hasFiles) throw new RequestError('Add instructions or a file.')
     values.push(file?.fileKey ?? null, file?.fileName ?? null, file?.fileSize ?? null)
     if (current) {
       db.prepare(
@@ -246,7 +389,8 @@ export function editCoursework(db, user, method, id, input, files) {
       `,
       ).run(...values, id, user.id, new Date().toISOString())
     }
-    if (replacing) saveFile(db, files, 'local_attachments', id, current?.fileKey, upload)
+    if (replacing) saveFile(db, files, 'local_attachments', id, current?.fileKey, file)
+    saveExtras(db, files, id, plan)
   })
 }
 
@@ -288,22 +432,29 @@ function feedbackOf({ score, comment, reviewedAt, assessment }) {
 // replaces it. The current row remains authoritative for grades and reports.
 function archive(db, entry, action, changedAt) {
   const answer = action === 'revised'
-  db.prepare(
-    `INSERT INTO submission_history
+  const result = db
+    .prepare(
+      `INSERT INTO submission_history
     (submissionId,revision,action,changedAt,submittedAt,details,fileKey,fileName,fileSize,feedback)
     VALUES (?,?,?,?,?,?,?,?,?,?)`,
-  ).run(
-    entry.id,
-    entry.revision,
-    action,
-    changedAt,
-    entry.submittedAt,
-    answer ? entry.details : null,
-    answer ? entry.fileKey : null,
-    answer ? entry.fileName : null,
-    answer ? entry.fileSize : null,
-    answer ? null : JSON.stringify(feedbackOf(entry)),
-  )
+    )
+    .run(
+      entry.id,
+      entry.revision,
+      action,
+      changedAt,
+      entry.submittedAt,
+      answer ? entry.details : null,
+      answer ? entry.fileKey : null,
+      answer ? entry.fileName : null,
+      answer ? entry.fileSize : null,
+      answer ? null : JSON.stringify(feedbackOf(entry)),
+    )
+  if (answer)
+    db.prepare(
+      `INSERT INTO history_attachments (historyId,fileId)
+    SELECT ?,id FROM work_attachments WHERE submissionId=? AND retired=0`,
+    ).run(result.lastInsertRowid, entry.id)
 }
 
 export function readSubmissions(db, user) {
@@ -317,10 +468,12 @@ export function readSubmissions(db, user) {
       history: history.all(row.id).map(({ fileName, fileSize, feedback, ...event }) => ({
         ...event,
         file: fileName ? { name: fileName, size: fileSize } : null,
+        ...additional(db, event.id),
         ...(feedback ? { feedback: JSON.parse(feedback) } : {}),
       })),
       late: row.submittedAt.slice(0, 10) > dueDate,
       file: fileKey ? { name: fileName, size: fileSize } : null,
+      ...additional(db, row.id),
     }),
   )
 }
@@ -337,7 +490,7 @@ export function editSubmission(db, user, method, id, input, files) {
   if (user.role !== 'student') throw new RequestError('Student access required.', 403)
   if (method !== 'POST' && method !== 'PATCH') throw new RequestError('Method not allowed.', 405)
   return transaction(db, () => {
-    const allowed = ['details', 'file', id ? 'revision' : 'courseworkId']
+    const allowed = ['details', 'file', 'files', id ? 'revision' : 'courseworkId']
     if (Object.keys(input).some((k) => !allowed.includes(k)))
       throw new RequestError('Unexpected submission fields.')
     const current = id && visibleSubmissions(db, user, id)[0]
@@ -357,10 +510,9 @@ export function editSubmission(db, user, method, id, input, files) {
       throw new RequestError('Already submitted. Edit your submission to update it.', 409)
     }
     const details = plainText(input.details ?? '')
-    const replacing = Object.hasOwn(input, 'file')
-    const upload = replacing && input.file !== null ? attachment(input.file) : null
-    const file = replacing ? upload : current
-    if (!details && !file?.fileKey) throw new RequestError('Enter an answer or attach a file.')
+    const plan = planFiles(db, current, input)
+    const { file, replacing } = plan
+    if (!details && !plan.hasFiles) throw new RequestError('Enter an answer or attach a file.')
     const submittedAt = new Date().toISOString()
     const values = [
       details,
@@ -386,7 +538,8 @@ export function editSubmission(db, user, method, id, input, files) {
       ).run(...values, id, courseworkId, user.id)
     }
     // Historical versions still reference the previous private blob.
-    if (replacing) saveFile(db, files, 'local_submission_files', id, null, upload)
+    if (replacing) saveFile(db, files, 'local_submission_files', id, null, file)
+    saveExtras(db, files, id, plan)
   })
 }
 

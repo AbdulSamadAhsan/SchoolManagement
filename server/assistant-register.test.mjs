@@ -78,17 +78,14 @@ test('attendance uses the live register, previews SMS effects and preserves conc
   assert.equal(ask('attendance', '', selected(preview)).change, undefined)
 })
 
-test('whole-class reviews include changed students only and keep transferred marks private', (t) => {
+test('whole-class reviews skip saved marks and keep transferred marks private', (t) => {
   const { db, ask } = setup(t)
   const all = () => ask('attendance', 'Mark West all present')
   const first = all()
   assert.equal(first.fields[0].refresh, true)
   assert.equal(selected(first).studentId, 'all')
-  assert.deepEqual(first.change.data.records, [
-    { studentId: 'STU-001', status: 'present', previous: 'late' },
-    { studentId: 'STU-003', status: 'present', previous: null },
-  ])
-  assert.match(first.change.rows.flat().join(' '), /2 of 3.*Ari.*Cal/)
+  assert.deepEqual(first.change.data.records, [{ studentId: 'STU-003', status: 'present', previous: null }])
+  assert.match(first.change.rows.flat().join(' '), /1 of 3.*Cal.*Ari.*skipped/)
   db.exec(`INSERT INTO attendance VALUES ('ACY-001','2026-03-10','CLS-002','STU-004','excused');
     UPDATE users SET classId='CLS-001' WHERE id='STU-004'`)
   const current = all()
@@ -225,4 +222,23 @@ test('staff attendance is limited to real administrators, for one current teache
   editRecord(db, method, path, null, data)
   assert.equal(staff().change, undefined)
   assert.throws(() => editRecord(db, method, path, null, data), { status: 409 })
+})
+
+test('whole-class actions skip approved leave and allow individual corrections without exposing reasons', (t) => {
+  const { db, ask } = setup(t)
+  db.exec(`INSERT INTO student_leave_requests (id,studentId,type,startDate,endDate,reason,submittedAt,status,resolvedAt)
+    VALUES('LEV-001','STU-003','sick','2026-03-10','2026-03-10','private reason','2026-03-10','approved','2026-03-10')`)
+  for (const user of [teacher, admin]) {
+    const preview = ask('attendance', 'Mark all West absent', {}, { user })
+    assert.equal(preview.change, undefined)
+    assert.match(preview.hint, /approved leave/)
+    const single = ask('attendance', 'Mark STU-003 excused', {}, { user })
+    assert.match(single.change.warning, /approved leave/)
+    assert.doesNotMatch(JSON.stringify(single), /private reason/)
+    db.exec("UPDATE student_leave_requests SET status='declined'")
+    assert.deepEqual(ask('attendance', 'Mark all West absent', {}, { user }).change.data.records, [
+      { studentId: 'STU-003', previous: null, status: 'absent' },
+    ])
+    db.exec("UPDATE student_leave_requests SET status='approved'")
+  }
 })

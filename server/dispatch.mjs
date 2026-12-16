@@ -3,12 +3,25 @@ import { transaction } from './sqlite.mjs'
 import { schedulerEnabled } from './school-scope.mjs'
 import { channels, validateSubscription, preview } from './dispatch-delivery.mjs'
 import { transporterRouteIds } from './connect.mjs'
-import { confirmDispatch } from './fleet.mjs'
+import { confirmDispatch, escalateSOS, backupRespond } from './fleet.mjs'
 import { balances } from './online.mjs'
 import { read as settings } from './settings.mjs'
 export { deliver } from './dispatch-delivery.mjs'
 
 export const schema = `
+ -- Queue actual publications only. Draft marks never enter exam_results.
+ CREATE TABLE IF NOT EXISTS dispatch_publications(
+   id INTEGER PRIMARY KEY AUTOINCREMENT, studentId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+   examId TEXT REFERENCES exams(id) ON DELETE CASCADE,quizId TEXT REFERENCES quizzes(id) ON DELETE CASCADE);
+ CREATE TRIGGER IF NOT EXISTS dispatch_first_mark AFTER INSERT ON exam_results BEGIN
+   INSERT INTO dispatch_publications(studentId,examId) VALUES(NEW.studentId,NEW.examId);
+ END;
+ CREATE TRIGGER IF NOT EXISTS dispatch_changed_mark AFTER UPDATE OF marks ON exam_results WHEN NEW.marks IS NOT OLD.marks BEGIN
+   INSERT INTO dispatch_publications(studentId,examId) VALUES(NEW.studentId,NEW.examId);
+ END;
+ CREATE TRIGGER IF NOT EXISTS dispatch_quiz_release AFTER UPDATE OF status ON quizzes WHEN NEW.status='released' AND OLD.status!='released' BEGIN
+   INSERT INTO dispatch_publications(studentId,quizId) SELECT studentId,NEW.id FROM quiz_attempts WHERE quizId=NEW.id;
+ END;
  CREATE TABLE IF NOT EXISTS dispatch_control(id INTEGER PRIMARY KEY CHECK(id=1),enabled INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS dispatch_preferences(
  userId TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, prefs TEXT NOT NULL, revision INTEGER NOT NULL);
@@ -62,18 +75,45 @@ function prefs(db, user) {
     ...(user.role === 'parent'
       ? { arrival: true, pickup: true, dropoff: true, weekly: false, monthly: false }
       : {}),
+    ...(['teacher', 'parent'].includes(user.role) ? { meetings: true } : {}),
+    ...(['student', 'parent'].includes(user.role) ? { results: true } : {}),
+    ...(user.role === 'student' ? { study: false, studyLead: 1 } : {}),
+    ...(['admin', 'teacher'].includes(user.role) ? { sos: true } : {}),
     ...saved,
+    routing: saved.routing || {},
   }
+}
+// Existing topics inherit the original channels. New topics require separate external consent.
+function channelEnabled(p, topic, channel) {
+  return (
+    p[channel] && (p.routing[topic]?.[channel] ?? !['results', 'meetings', 'study', 'sos'].includes(topic))
+  )
 }
 function savePrefs(db, user, input) {
   const current = prefs(db, user)
   ensure(current.revision === input.revision, 'Reload the latest preferences.', 409)
-  const options = {}
+  const options = { routing: { ...current.routing } }
+  if (input.routing !== undefined) {
+    ensure(
+      input.routing && typeof input.routing === 'object' && !Array.isArray(input.routing),
+      'Invalid channel selection.',
+    )
+    for (const [key, value] of Object.entries(input.routing)) {
+      ensure(
+        Object.hasOwn(current, key) &&
+          !['inApp', 'email', 'push', 'lead', 'studyLead', 'routing', 'revision'].includes(key) &&
+          typeof value?.email === 'boolean' &&
+          typeof value?.push === 'boolean',
+        'Invalid channel selection.',
+      )
+      options.routing[key] = { email: value.email, push: value.push }
+    }
+  }
   for (const key of Object.keys(current)) {
-    if (key === 'revision') continue
+    if (key === 'revision' || key === 'routing') continue
     const val = input[key] ?? current[key]
     ensure(
-      key === 'lead' ? [0, 1, 3, 7].includes(val) : typeof val === 'boolean',
+      ['lead', 'studyLead'].includes(key) ? [0, 1, 3, 7].includes(val) : typeof val === 'boolean',
       'Invalid notification preference.',
     )
     options[key] = val
@@ -119,7 +159,9 @@ function queue(
   now,
   { studentId = null, workId = null, stopId = null, noticeId = null } = {},
 ) {
-  if (!allowed(user) || (topic !== 'test' && !p[topic]) || !(p.inApp || p.push || p.email)) return
+  const email = channelEnabled(p, topic, 'email'),
+    push = channelEnabled(p, topic, 'push')
+  if (!allowed(user) || (topic !== 'test' && !p[topic]) || !(p.inApp || push || email)) return
   db.prepare(
     `INSERT INTO dispatch_items(userId,studentId,code,topic,detail,created,inApp,mailStatus,pushStatus,workId,stopId,noticeId)
  VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(userId,code) DO NOTHING`,
@@ -131,15 +173,83 @@ function queue(
     detail,
     new Date(now).toISOString(),
     +p.inApp,
-    p.email ? 'Pending' : 'Off',
-    p.push ? 'Pending' : 'Off',
+    email ? 'Pending' : 'Off',
+    push ? 'Pending' : 'Off',
     workId,
     stopId,
     noticeId,
   )
 }
+// Recheck family and teaching links at read and delivery time.
+export function meetingNotice(db, actor, id, action) {
+  const m = db.prepare('SELECT teacherId,parentId,studentId,revision FROM parent_meetings WHERE id=?').get(id)
+  const parent = actor.role === 'teacher'
+  const user = { id: parent ? m.parentId : m.teacherId, role: parent ? 'parent' : 'teacher' }
+  const reason =
+    {
+      reschedule: 'A new time was proposed. The original booking is still confirmed.',
+      withdrawChange: 'A proposed time change was withdrawn.',
+      declineChange: 'The original meeting time was kept.',
+      acceptChange: 'A new meeting time was confirmed.',
+      accept: 'A meeting was confirmed.',
+      book: 'A meeting was booked.',
+      cancel: 'A meeting was cancelled.',
+      decline: 'A meeting invitation was declined.',
+      propose: 'An alternative meeting time was proposed.',
+    }[action] || 'You have a new meeting invitation.'
+  queue(db, user, prefs(db, user), 'meetings', id + ':' + m.revision, reason, Date.now(), {
+    studentId: parent ? m.studentId : null,
+  })
+}
+function releaseNotices(db, now) {
+  const rows = db
+    .prepare(
+      `SELECT p.*, u.name FROM dispatch_publications p JOIN users u ON u.id=p.studentId
+    WHERE p.quizId IS NOT NULL OR EXISTS(SELECT 1 FROM exam_results r WHERE r.studentId=p.studentId AND r.examId=p.examId)`,
+    )
+    .all()
+  if (!rows.length) {
+    db.exec('DELETE FROM dispatch_publications')
+    return
+  }
+  const recipients = db.prepare(`SELECT u.id,u.role FROM users u WHERE u.password IS NOT NULL AND
+    (u.id=? OR u.id IN (SELECT parentId FROM parent_students WHERE studentId=?))
+    AND NOT EXISTS(SELECT 1 FROM inactive_students WHERE studentId=?)`)
+  for (const row of rows) {
+    const source = row.quizId ? 'quiz' : 'exam'
+    for (const user of recipients.all(row.studentId, row.studentId, row.studentId)) {
+      const detail =
+        (user.role === 'parent' ? row.name + ' · ' : '') +
+        (row.quizId ? 'Quiz results were released.' : 'A published exam result is available.')
+      queue(
+        db,
+        user,
+        prefs(db, user),
+        'results',
+        source + ':' + (row.quizId || row.examId) + ':' + row.id,
+        detail,
+        now,
+        row,
+      )
+    }
+  }
+  db.exec('DELETE FROM dispatch_publications')
+}
 const visible = `
  (d.studentId IS NULL OR d.userId=d.studentId OR EXISTS(SELECT 1 FROM parent_students l WHERE l.studentId=d.studentId AND l.parentId=d.userId))
+ AND (d.topic<>'meetings' OR EXISTS (
+ SELECT 1 FROM parent_meetings m JOIN users t ON t.id=m.teacherId JOIN users p ON p.id=m.parentId
+ JOIN users child ON child.id=m.studentId JOIN teacher_subjects ts ON ts.teacherId=m.teacherId
+ JOIN subject_classes sc ON sc.subjectId=ts.subjectId AND sc.classId=child.classId
+ JOIN parent_students ps ON ps.parentId=m.parentId AND ps.studentId=m.studentId
+ WHERE m.id=substr(d.code,1,instr(d.code,':')-1) AND d.userId IN (m.teacherId,m.parentId)
+ AND t.password IS NOT NULL AND p.password IS NOT NULL))
+ AND (d.topic<>'results' OR d.code LIKE 'quiz:%' OR EXISTS(
+ SELECT 1 FROM exam_results r WHERE r.studentId=d.studentId AND d.code LIKE 'exam:'||r.examId||':%'))
+ AND (d.topic<>'study' OR EXISTS(SELECT 1 FROM study_plans t WHERE t.studentId=d.userId AND t.done=0
+  AND d.code=t.id||':'||t.date||':'||t.time||':'||substr(d.code,-10)))
+ AND (d.topic<>'sos' OR EXISTS(SELECT 1 FROM fleet_escalations b JOIN fleet_sos s ON s.id=b.alertId
+  WHERE b.userId=d.userId AND d.code='sos-'||b.alertId))
  AND (d.workId IS NULL OR EXISTS (
  SELECT 1 FROM coursework w JOIN academic_sessions a ON a.id=w.sessionId AND a.active=1
  JOIN teacher_subjects t ON t.teacherId=w.teacherId AND t.subjectId=w.subjectId
@@ -258,9 +368,43 @@ function feeDue(db, user, now) {
       ].join('-'),
     }))
 }
+export function studyReminders(db, user, now = Date.now()) {
+  if (user?.role !== 'student') return
+  const p = prefs(db, user)
+  if (!p.study) return
+  const today = date(now)
+  for (const task of db
+    .prepare('SELECT * FROM study_plans WHERE studentId=? AND done=0 AND date IN (?,?)')
+    .all(user.id, today, date(now + p.studyLead * day))) {
+    queue(
+      db,
+      user,
+      p,
+      'study',
+      [task.id, task.date, task.time, today].join(':'),
+      [task.name, task.date, task.time].filter(Boolean).join(' · '),
+      now,
+    )
+  }
+}
+function escalations(db, now) {
+  escalateSOS(db, now, (backup, id) => {
+    const p = prefs(db, backup)
+    queue(
+      db,
+      backup,
+      p,
+      'sos',
+      'sos-' + id,
+      'Unanswered transport SOS #' + id + '. Contact the school office immediately.',
+      now,
+    )
+  })
+}
 function scheduleFor(db, user, now) {
   const p = prefs(db, user)
   const today = date(now)
+  studyReminders(db, user, now)
   for (const r of due(db, user, p, now)) {
     queue(db, user, p, 'homework', workCode(r, today), r.detail, now, r)
   }
@@ -287,6 +431,8 @@ function scheduleFor(db, user, now) {
   }
 }
 function scheduleAll(db, now) {
+  releaseNotices(db, now)
+  escalations(db, now)
   for (const user of db
     .prepare(
       "SELECT id,role FROM users WHERE password IS NOT NULL AND id NOT LIKE 'OFC-%' AND id NOT IN(SELECT studentId FROM inactive_students)",
@@ -416,6 +562,8 @@ export function edit(db, user, method, collection, id, input) {
   transaction(db, () => {
     const now = Date.now()
     switch (input.action) {
+      case 'respondSOS':
+        return backupRespond(db, user, input)
       case 'settings':
         savePrefs(db, user, input)
         scheduleFor(db, user, now)
@@ -468,16 +616,19 @@ export function edit(db, user, method, collection, id, input) {
   })
 }
 
-export function claim(db, actor) {
+export function claim(db, actor, onlySOS = false) {
   return transaction(db, () => {
     const mode = channels(db)
+    escalations(db, Date.now())
+    if (!onlySOS && actor?.role !== 'transporter') releaseNotices(db, Date.now())
     const jobs = []
     // A device reporting its position can flush stop alerts on its assigned
     // routes only. Other pending deliveries wait for the usual school checks.
     const scoped = actor?.role === 'transporter'
     const scope = scoped
-      ? `AND d.topic IN ('arrival','pickup','dropoff') AND d.stopId IN (
-          SELECT id FROM stops WHERE routeId IN (${transporterRouteIds}))`
+      ? `AND ((d.topic IN ('arrival','pickup','dropoff') AND d.stopId IN (
+          SELECT id FROM stops WHERE routeId IN (${transporterRouteIds}))) OR (d.topic='sos' AND EXISTS(
+          SELECT 1 FROM fleet_sos so WHERE so.reporter=? AND d.code='sos-'||so.id)))`
       : ''
     // Limit paid requests per function. Pending jobs are drained on the next check.
     const rows = db
@@ -488,10 +639,10 @@ export function claim(db, actor) {
  FROM dispatch_items d JOIN users u ON d.userId=u.id
  LEFT JOIN inactive_students i ON i.studentId=u.id
  LEFT JOIN dispatch_devices s ON s.userId=d.userId
- WHERE (d.mailStatus='Pending' OR d.pushStatus='Pending') ${scope}
- ORDER BY (d.topic IN ('arrival','pickup','dropoff')) DESC, d.id`,
+ WHERE (d.mailStatus='Pending' OR d.pushStatus='Pending') ${scope} ${onlySOS ? "AND d.topic='sos'" : ''}
+ ORDER BY (d.topic='sos') DESC,(d.topic IN ('arrival','pickup','dropoff')) DESC, d.id`,
       )
-      .all(...(scoped ? [actor.id] : []))
+      .all(...(scoped ? [actor.id, actor.id] : []))
     const update = db.prepare('UPDATE dispatch_items SET mailStatus=?,pushStatus=? WHERE id=?')
     const now = Date.now()
     const dueCodes = new Map()
@@ -501,6 +652,11 @@ export function claim(db, actor) {
       const p = prefs(db, user)
       let enabled =
         allowed(user) && !!row.authorized && !row.disabled && (row.topic === 'test' || p[row.topic])
+      if (enabled && row.topic === 'sos')
+        enabled = !!db
+          .prepare("SELECT 1 FROM fleet_sos WHERE 'sos-'||id=? AND acknowledged IS NULL")
+          .get(row.code)
+      if (enabled && row.topic === 'study') enabled = row.code.endsWith(date(now))
       if (enabled && ['fees', 'homework'].includes(row.topic)) {
         const key = row.topic + '-' + user.id
         if (!dueCodes.has(key)) {
@@ -516,7 +672,8 @@ export function claim(db, actor) {
         if (previous !== 'Pending') return previous
         const maxAge =
           row.topic === 'arrival' ? 120000 : ['pickup', 'dropoff'].includes(row.topic) ? 3600000 : day
-        if (!enabled || !p[channel] || now - Date.parse(row.created) > maxAge) return 'Skipped'
+        if (!enabled || !channelEnabled(p, row.topic, channel) || now - Date.parse(row.created) > maxAge)
+          return 'Skipped'
         if (mode[channel] !== 'Live') return mode[channel]
         if ((channel === 'email' && !row.email) || (channel === 'push' && !row.subscription)) return 'Skipped'
         if (jobs.length >= 32) return 'Pending'
@@ -557,7 +714,8 @@ export function read(db, user) {
   const now = Date.now()
   const rows = db
     .prepare(
-      `SELECT d.id,d.topic,d.detail,d.created,d.inApp,d.mailStatus,d.pushStatus,d.seen FROM dispatch_items d
+      `SELECT d.id,d.topic,d.detail,d.created,d.inApp,d.mailStatus,d.pushStatus,d.seen,
+       CASE WHEN d.topic='results' THEN CASE WHEN d.code LIKE 'quiz:%' THEN 'quizzes' ELSE 'assessment' END END AS target FROM dispatch_items d
  WHERE d.userId=? AND ${visible} ORDER BY d.id DESC LIMIT 100`,
     )
     .all(user.id)
@@ -568,6 +726,13 @@ export function read(db, user) {
     items: rows.map((row) => ({ ...row, inApp: !!row.inApp, seen: !!row.seen, ...preview(row.topic) })),
     deadlines: due(db, user, p, now),
   }
+  if (user.role === 'teacher')
+    dispatch.backup = db
+      .prepare(
+        `SELECT b.alertId,b.escalated FROM fleet_escalations b
+  JOIN fleet_sos s ON s.id=b.alertId WHERE b.userId=? AND s.acknowledged IS NULL`,
+      )
+      .all(user.id)
   if (user.role === 'parent')
     dispatch.periods = ['weekly', 'monthly'].flatMap((kind) => periodSummary(db, user.id, kind, now))
   if (user.role === 'admin') {

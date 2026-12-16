@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import test from 'node:test'
+import { readFamily } from './family.mjs'
+import { readLearning } from './learning.mjs'
 import { openDatabase } from './database.mjs'
 import { editRecord } from './records.mjs'
 import { editTeaching, readTeaching } from './teaching.mjs'
@@ -171,4 +173,78 @@ test('mark permission cannot change scheduling, other subjects, or an inactive s
   )
   assert.throws(() => grade([result]), { status: 403 })
   assert.throws(() => register([{ studentId: 'STU-001', status: 'present' }]), { status: 403 })
+})
+
+test('period registers follow assigned lessons, stay separate from daily reports and retain old slots', (t) => {
+  const { db, day, register, read, change, add } = setup(t)
+  const monday = new Date(day.date + 'T12:00Z')
+  monday.setUTCDate(monday.getUTCDate() + ((8 - monday.getUTCDay()) % 7))
+  const date = monday.toISOString().slice(0, 10)
+  const lesson = db.prepare('SELECT * FROM periods WHERE day=1').get()
+  const slot = 'SUB-001/09:00/10:00'
+  const first = { studentId: 'STU-001', previous: null, status: 'absent' }
+  const data = { periodId: lesson.id, slot, date }
+  const payload = { ...day, ...data, records: [first] }
+  assert.throws(() => editTeaching(db, 'TCH-002', 'POST', 'register', null, payload), { status: 403 })
+  assert.throws(
+    () =>
+      register([first], {
+        ...data,
+        date: date.slice(0, 8) + String(monday.getUTCDate() + 1).padStart(2, '0'),
+      }),
+    { status: 409 },
+  )
+  assert.throws(() => register([first], { ...data, slot: 'stale' }), { status: 409 })
+  register([first], data)
+  register([{ ...first, status: 'present' }], { date })
+  assert.equal(read().attendance[0].status, 'present')
+  assert.equal(read().periodAttendance[0].status, 'absent')
+  add('parents', { name: 'Sam', studentIds: ['STU-001'] })
+  const family = { id: 'PAR-001', role: 'parent' }
+  assert.deepEqual(readFamily(db, family, 'STU-001').periodAttendance[0], read().periodAttendance[0])
+  assert.throws(() => readFamily(db, family, 'STU-002'), { status: 403 })
+  assert.deepEqual(readLearning(db, 'STU-002').periodAttendance, [])
+  assert.equal(readLearning(db, 'STU-001').periodAttendance[0].subjectName, 'Science')
+  assert.equal(read('TCH-002').periodAttendance.length, 0)
+  assert.throws(() => register([first], data), { status: 409 })
+  assert.throws(() => register([{ ...first, studentId: 'STU-003' }], data), { status: 403 })
+  const slots = { ...lesson, startTime: '11:00', endTime: '12:00' }
+  add('periods', slots)
+  const next = db.prepare("SELECT id FROM periods WHERE startTime='11:00'").get()
+  add('attendance', { ...payload, periodId: next.id, slot: 'SUB-001/11:00/12:00' })
+  assert.equal(read().periodAttendance.length, 2)
+  change('periods', lesson.id, { endTime: '10:30' })
+  assert.equal(read().periodAttendance[0].endTime, '10:00')
+  assert.throws(
+    () =>
+      register([{ ...first, previous: 'absent', status: 'late' }], { ...data, slot: 'SUB-001/09:00/10:30' }),
+    { status: 409 },
+  )
+  editRecord(db, 'DELETE', 'periods', lesson.id, {})
+  assert.equal(read().periodAttendance.length, 2)
+  change('students', 'STU-001', { classId: 'CLS-002' })
+  assert.equal(read().periodAttendance.length, 0)
+})
+
+test('offline writes validate the owner, approved leave, grade scale and exam scope in addition to old values', (t) => {
+  const { db, register, grade, read, day } = setup(t)
+  const owner = 'TCH-001'
+  const row = { studentId: 'STU-001', previous: null, status: 'present' }
+  db.prepare(
+    `INSERT INTO student_leave_requests (id,studentId,type,startDate,endDate,reason,submittedAt,status,resolvedAt)
+ VALUES('LEV-001','STU-001','sick',?,?,'private','now','approved','now')`,
+  ).run(day.date, day.date)
+  assert.throws(() => register([row], { sync: { owner } }), { status: 409 })
+  assert.throws(() => register([row], { sync: { owner: 'TCH-002', leave: [row.studentId] } }), {
+    status: 409,
+  })
+  register([{ ...row, status: 'excused' }], { sync: { owner, leave: [row.studentId] } })
+  const exam = read().exams[0],
+    scores = [{ studentId: row.studentId, previous: null, marks: 10 }]
+  assert.throws(() => grade(scores, exam.id, { sync: { owner, ...exam, totalMarks: 20 } }), { status: 409 })
+  assert.throws(() => grade(scores, exam.id, { sync: { owner, ...exam, classId: 'CLS-002' } }), {
+    status: 409,
+  })
+  grade(scores, exam.id, { sync: { owner, ...exam } })
+  assert.equal(read().exams[0].results[0].marks, 10)
 })

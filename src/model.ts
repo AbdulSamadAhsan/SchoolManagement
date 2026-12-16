@@ -82,7 +82,7 @@ import {
   NotepadText,
   ArrowUpFromLine,
 } from 'lucide-react'
-import type { AttendanceRecord } from './attendance'
+import type { AttendanceRecord, PeriodRecord } from './attendance'
 import type { StudentTransport } from './learning'
 import type { Coursework, Submission } from './coursework'
 import type { LeaveState } from './leave'
@@ -781,7 +781,12 @@ export interface State
     enabled: boolean
     revision: number
   }[]
-  assistant?: { enabled: boolean; remaining: number; actions: { kind: string; title: string }[] }
+  assistant?: {
+    enabled: boolean
+    remaining: number
+    actions: { kind: string; title: string }[]
+    ideas?: string[]
+  }
   branding?: Branding
   familyWork?: { studentId: string; coursework: Coursework[]; submissions: Submission[] }[]
   demo: boolean
@@ -802,6 +807,7 @@ export interface State
     subjects: Subject[]
     classes: Classroom[]
     attendance: AttendanceRecord[]
+    periodAttendance?: PeriodRecord[]
     lockedDates: { studentId: string; date: string }[]
     periods: Period[]
     exams: Exam[]
@@ -813,6 +819,7 @@ export interface State
     classes: Classroom[]
     subjects: Subject[]
     attendance: AttendanceRecord[]
+    periodAttendance?: PeriodRecord[]
     periods: Period[]
     exams: Exam[]
     gradingScales: { sessionId: string; bands: { grade: string; min: number }[] }[]
@@ -821,7 +828,12 @@ export interface State
     transport: StudentTransport | null
   }
   attendance?: AttendanceRecord[]
+  periodAttendance?: PeriodRecord[]
   approvedLeave?: { studentId: string; startDate: string; endDate: string }[]
+  supportStaff?: { id: string; name: string }[]
+  supportAttendance?: TeacherAttendanceRecord[]
+  supportPayroll?: PayrollRecord[]
+  officeBranches?: { id: string; name: string }[]
   teacherAttendance?: TeacherAttendanceRecord[]
   payroll?: PayrollRecord[]
   events?: SchoolEvent[]
@@ -939,6 +951,10 @@ export function labelFor(user: User, kind: Collection) {
 }
 
 let clockOffset = 0
+let actingRole: string | undefined
+export function setActingRole(roleId?: string) {
+  actingRole = roleId
+}
 export function serverTime() {
   return Date.now() + clockOffset
 }
@@ -948,7 +964,11 @@ export async function request<T = State>(url: string, data?: object, method = 'G
   try {
     result = await fetch('/api/' + url, {
       method,
-      headers: data ? { ...schoolHeaders, 'Content-Type': 'application/json' } : schoolHeaders,
+      headers: {
+        ...schoolHeaders,
+        ...(data ? { 'Content-Type': 'application/json' } : {}),
+        ...(actingRole ? { 'X-Classwell-Role': actingRole } : {}),
+      },
       body: data ? JSON.stringify(data) : undefined,
     })
   } catch {

@@ -8,7 +8,7 @@ import { openDatabase, transaction } from './database.mjs'
 import { RequestError, field, checkCredentials } from './validation.mjs'
 import { delegation } from './control.mjs'
 import { edit as configure } from './settings.mjs'
-import { validCode, primarySchool } from './school-scope.mjs'
+import { validCode, primarySchool, schoolServices, dailyEnabled } from './school-scope.mjs'
 export { schoolCode, cookieName } from './school-scope.mjs'
 
 export const schema = `
@@ -22,6 +22,28 @@ function enabled(db, user) {
     (!user.id.startsWith('OFC-') || delegation(db, user)?.allowed.includes('network'))
   )
 }
+function serviceStatus(code) {
+  const env = schoolServices(code)
+  return {
+    card: Boolean(env.STRIPE_SECRET_KEY),
+    webhook: Boolean(env.STRIPE_WEBHOOK_SECRET),
+    email: Boolean(env.RESEND_API_KEY && env.EMAIL_FROM),
+    sms: Boolean(env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN && env.TWILIO_FROM_NUMBER),
+    push: Boolean(env.VAPID_PRIVATE_KEY && env.VAPID_PUBLIC_KEY && env.VAPID_SUBJECT),
+    payroll: Boolean(
+      env.PAYROLL_TRANSFER_SECRET &&
+      env.PAYROLL_TRANSFER_DESTINATIONS &&
+      env.PAYROLL_TRANSFER_URL &&
+      env.PAYROLL_TRANSFERS_ENABLED === 'true',
+    ),
+    traffic: Boolean(env.TRAFFIC_ENABLED === 'true' && env.GOOGLE_ROUTES_API_KEY),
+    schedule: !dailyEnabled(code)
+      ? 'Off'
+      : env.RUN_DAILY === 'true' && process.env.CRON_SECRET
+        ? 'Daily at 06:15 UTC'
+        : 'Independent scheduler',
+  }
+}
 export function read(db, user) {
   if (!enabled(db, user)) return {}
   return {
@@ -30,7 +52,8 @@ export function read(db, user) {
         .prepare(
           'SELECT code,name,created,enabled,revision,students,teachers FROM network_schools ORDER BY name',
         )
-        .all(),
+        .all()
+        .map((site) => ({ ...site, services: serviceStatus(site.code) })),
     },
   }
 }

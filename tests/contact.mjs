@@ -119,6 +119,18 @@ try {
   await teacher.reload()
   await teacher.locator('.meeting-row').getByText('Midterm goals').waitFor()
   assert.equal(await teacher.locator('.meeting-slot').count(), 0)
+  await btn(teacher, 'Reschedule').click()
+  await dialog(teacher)
+    .getByLabel('Meeting time')
+    .fill(future + 'T16:00')
+  await submit(teacher, 'Propose change')
+  await parent.reload()
+  await btn(parent, 'Review change').click()
+  await dialog(parent).getByLabel('Decision').selectOption('acceptChange')
+  await submit(parent, 'Send response')
+  await layout(parent)
+  const [confirmed] = (await state(parent)).meetings.filter((m) => m.status === 'Scheduled')
+  assert.equal(confirmed.startsAt, await parent.evaluate((s) => new Date(s).toISOString(), future + 'T16:00'))
   assert.deepEqual(errors, [])
   console.log(
     'Passed teacher and student chat, private parent scheduling, alternate times, cancellation and mobile layouts.',

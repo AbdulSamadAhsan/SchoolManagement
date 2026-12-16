@@ -1,3 +1,4 @@
+import { TranscriptActions, type TranscriptRecord } from './transcripts'
 import { useState } from 'react'
 import {
   Building2,
@@ -21,9 +22,26 @@ type Site = {
   revision: number
   students: number
   teachers: number
+  services?: {
+    card: boolean
+    webhook: boolean
+    email: boolean
+    sms: boolean
+    push: boolean
+    payroll: boolean
+    traffic: boolean
+    schedule: string
+  }
 }
 type Member = { id: string; name: string; className: string; year: number }
-type RequestRow = { id: number; name?: string; detail: string; created: string; response: string | null }
+type RequestRow = {
+  transcript?: TranscriptRecord
+  id: number
+  name?: string
+  detail: string
+  created: string
+  response: string | null
+}
 type AlumniLogin = { id: string; name: string; email: string; alumnus: string | null }
 type Terminal = { id: number; name: string; active: number; lastSeen: number | null }
 export interface OperationsState {
@@ -96,6 +114,35 @@ export function Network({ school, write }: Actions) {
               {s.students} students · {s.teachers} teachers
             </p>
             <p>{portal(s.code)}</p>
+            {s.services && (
+              <details className="op-services">
+                <summary>Independent services</summary>
+                <p>Schedule · {s.enabled ? s.services.schedule : 'Paused'}</p>
+                {(
+                  [
+                    ['card', 'Card payments'],
+                    ['webhook', 'Payment updates'],
+                    ['payroll', 'Salary transfers'],
+                    ['email', 'Email'],
+                    ['sms', 'Absence SMS'],
+                    ['push', 'Browser push'],
+                    ['traffic', 'Road traffic'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <div className="op-row" key={key}>
+                    <span>{label}</span>
+                    <strong>{s.services![key] ? 'Settings supplied' : 'No settings'}</strong>
+                  </div>
+                ))}
+                <p>
+                  Supply private provider settings for <b>{s.code}</b> on the server, then enable delivery and
+                  payment methods in the school’s own portal. Provider connections require testing.
+                </p>
+                {school.demo && (
+                  <p>Demo schools simulate delivery and payroll. Card checkout requires test mode.</p>
+                )}
+              </details>
+            )}
             <div className="op-row">
               {!!s.enabled && (
                 <a href={portal(s.code)} target="_blank" rel="noopener noreferrer">
@@ -450,6 +497,13 @@ export function Graduates({ school, write, navigate }: Actions) {
               <span className="op-tag">{r.response ? 'Answered' : 'Pending'}</span>
             </div>
             <p>{r.detail}</p>
+            <TranscriptActions
+              write={write}
+              id={r.id}
+              record={r.transcript}
+              admin={!!accounts}
+              demo={school.demo}
+            />
             {r.response ? (
               <p>School response · {r.response}</p>
             ) : (

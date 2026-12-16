@@ -1,8 +1,10 @@
 import { transaction } from './sqlite.mjs'
-import { primarySchool } from './school-scope.mjs'
+import { services } from './school-scope.mjs'
 import { RequestError, field } from './validation.mjs'
 import { staffCards } from './assistant-staff.mjs'
 import { learningCards } from './assistant-learning.mjs'
+import { officeIdeas, officeCards, officeTopic } from './assistant-office.mjs'
+import { delegation } from './control.mjs'
 import { command, menu, prepare } from './assistant-actions.mjs'
 
 // Keep transcripts out of storage. Each database has its own key for signing
@@ -20,7 +22,7 @@ export const schema = `
 const perAccount = 12
 const perSchool = 60
 const utcDay = (now) => now.toISOString().slice(0, 10)
-const configured = (db) => Boolean(process.env.GEMINI_API_KEY?.trim()) && primarySchool(db)
+const providerKey = (db) => services(db).GEMINI_API_KEY?.trim()
 const regular = (user) =>
   ['admin', 'teacher', 'student', 'parent'].includes(user?.role) && !user.id.startsWith('OFC-')
 function remaining(db, id, day) {
@@ -35,11 +37,13 @@ function remaining(db, id, day) {
   return Math.max(0, Math.min(perAccount - mine, perSchool - total))
 }
 export function read(db, user) {
-  if (!regular(user)) return {}
+  const staff = delegation(db, user)
+  if (!regular(user) && !staff?.allowed.includes('assistant')) return {}
   return {
     assistant: {
-      enabled: configured(db),
-      remaining: remaining(db, user.id, utcDay(new Date())),
+      ...(staff ? { ideas: officeIdeas(staff.allowed) } : {}),
+      enabled: !staff && Boolean(providerKey(db)),
+      remaining: staff ? 0 : remaining(db, user.id, utcDay(new Date())),
       actions: menu(user),
     },
   }
@@ -145,8 +149,7 @@ async function providerError(response) {
 
 // This is the entire Google integration. It has no database or student context.
 // The answer can select a preauthorized topic, never a query, a URL or a record ID.
-async function google(role, question, topics, previousTopic) {
-  const key = process.env.GEMINI_API_KEY.trim()
+async function google(role, question, topics, previousTopic, key) {
   const instruction = [
     'You are Classwell, a school assistant for a user with role ' + role + '.',
     'Answer school and learning questions in the language of the question. Be specific, supportive and concise. Use plain text, at most 110 words.',
@@ -245,11 +248,19 @@ function inferSubject(db, user, question) {
   return found.length === 1 ? found[0].id : ''
 }
 
-export async function ask(db, user, input, files) {
-  if (!regular(user)) throw new RequestError('Access denied.', 403)
+export async function ask(db, user, input, files, projectedState) {
+  const staff = delegation(db, user)
+  if (!regular(user) && !(staff?.allowed.includes('assistant') && projectedState))
+    throw new RequestError('Access denied.', 403)
+  if (staff && input?.mode !== 'school') throw new RequestError('This role uses school-only summaries.', 403)
   const scope = inputs(user, input)
   const { question } = scope
   const requested = command(question, user)
+  if (staff && requested)
+    throw new RequestError(
+      'Your role can ask for summaries only. Use the assigned tool to make a change.',
+      403,
+    )
   const actionForm = (kind) => prepare(db, { current: user }, { stage: 'form', kind, ...scope })
   if (requested) {
     const action = actionForm(requested)
@@ -264,17 +275,19 @@ export async function ask(db, user, input, files) {
   }
   if (user.role === 'teacher' && !scope.subjectId) scope.subjectId = inferSubject(db, user, question)
   const now = new Date()
-  const cards = ['teacher', 'admin'].includes(user.role)
-    ? staffCards(db, user, { ...scope, now })
-    : learningCards(db, user, { ...scope, now })
+  const cards = staff
+    ? officeCards(projectedState(), now)
+    : ['teacher', 'admin'].includes(user.role)
+      ? staffCards(db, user, { ...scope, now })
+      : learningCards(db, user, { ...scope, now })
   const prior = input.previousTopic
   if (
     prior !== undefined &&
     (typeof prior !== 'string' || (!Object.hasOwn(cards, prior) && prior !== 'general'))
   )
     throw new RequestError('Start a new conversation for this selection.')
-  const topic = localTopic(question, cards, prior)
-  const left = remaining(db, user.id, utcDay(now))
+  const topic = (staff && officeTopic(question, cards)) || localTopic(question, cards, prior)
+  const left = staff ? 0 : remaining(db, user.id, utcDay(now))
   const build = (result, remaining) => {
     const online = !!result.answer
     if (online && result.topic.startsWith('act_')) {
@@ -303,7 +316,8 @@ export async function ask(db, user, input, files) {
     }
   }
   if (input.mode === 'school') return build({}, left)
-  if (!configured(db)) return build({ notice: 'Gemini is not configured for this school.' }, left)
+  const key = providerKey(db)
+  if (!key) return build({ notice: 'Gemini is not configured for this school.' }, left)
   if (personal.test(question))
     throw new RequestError('Remove contact details, links, school IDs or credentials, or use School only.')
   const available = reserve(db, user.id, now)
@@ -312,7 +326,7 @@ export async function ask(db, user, input, files) {
   // Vercel closes the database before the provider call. A model may suggest
   // an allowed form by kind only. The client must fetch it with a fresh login check.
   const topics = [...Object.keys(cards), 'general', ...menu(user).map((t) => 'act_' + t.kind)]
-  const run = async () => build(await google(user.role, question, topics, prior), available)
+  const run = async () => build(await google(user.role, question, topics, prior, key), available)
   if (files?.afterAssistant) {
     files.afterAssistant(run)
     return null

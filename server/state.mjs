@@ -64,7 +64,7 @@ function profile({ id, name, email, avatar }) {
 }
 
 // All API responses go through this projection, including the result of a write.
-export function readState(db, demo, userId, feeSessionId) {
+export function readState(db, demo, userId, feeSessionId, staffRoleId) {
   const result = {
     demo,
     ...settings.publicBranding(db),
@@ -79,6 +79,7 @@ export function readState(db, demo, userId, feeSessionId) {
   if (!userId) return result
   const user = db.prepare('SELECT id,name,email,avatar,role FROM users WHERE id=?').get(userId)
   if (!user) return result
+  if (staffRoleId && user.id.startsWith('OFC-')) user.staffRoleId = staffRoleId
   result.user = { ...profile(user), role: user.role }
   if (policy.needsEnrollment(db, user)) return { ...result, enrollFactor: true }
   if (user.role === 'transporter') {

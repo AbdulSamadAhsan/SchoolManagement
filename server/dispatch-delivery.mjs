@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { gzipSync, gunzipSync } from 'node:zlib'
 import { BlobPreconditionFailedError } from '@vercel/blob'
 import { transaction } from './sqlite.mjs'
-import { primarySchool } from './school-scope.mjs'
+import { siteId, schoolServices, schoolPath } from './school-scope.mjs'
 import { RequestError, field } from './validation.mjs'
 
 // Web Push subscriptions come from browsers. Never turn a user-supplied URL
@@ -44,30 +44,30 @@ export function validateSubscription(value) {
   return { endpoint: parsed.href, keys: { auth, p256dh } }
 }
 
-function provider() {
+function provider(site) {
   const {
     RESEND_API_KEY: token,
     EMAIL_FROM: from,
     VAPID_PUBLIC_KEY: publicKey,
     VAPID_PRIVATE_KEY: privateKey,
     VAPID_SUBJECT: subject,
-  } = process.env
+  } = schoolServices(site)
   let root
   try {
     const url = new URL(
       process.env.SCHOOL_URL || 'https://' + (process.env.VERCEL_PROJECT_PRODUCTION_URL || ''),
     )
-    if (url.protocol === 'https:' && !url.username && !url.password) root = url.origin
+    if (url.protocol === 'https:' && !url.username && !url.password) root = url.origin + schoolPath(site)
   } catch {}
   return { token, from, root, vapid: { publicKey, privateKey, subject } }
 }
 export function channels(db) {
   const demo = db.prepare('SELECT mode FROM school').get()?.mode !== 'live'
-  if (!primarySchool(db)) {
+  if (siteId(db) && !Object.keys(schoolServices(siteId(db))).length) {
     const status = demo ? 'Demo' : 'Unconfigured'
     return { demo, enabled: false, email: status, push: status, publicKey: null }
   }
-  const { token, from, root, vapid } = provider()
+  const { token, from, root, vapid } = provider(siteId(db))
   const enabled = !!db.prepare('SELECT enabled FROM dispatch_control WHERE id=1').get()?.enabled
   const mode = (ok) => (demo ? 'Demo' : !ok ? 'Unconfigured' : enabled ? 'Live' : 'Paused')
   const email = mode(root && token && from)
@@ -78,6 +78,10 @@ export function channels(db) {
 }
 
 const headings = {
+  meetings: 'Parent meeting update',
+  results: 'New results available',
+  study: 'Personal study reminder',
+  sos: 'Urgent transport SOS · Call the school office immediately',
   homework: 'Homework deadline reminder',
   notices: 'New school notice',
   fees: 'Fee reminder',
@@ -97,8 +101,9 @@ export function preview(topic) {
   }
 }
 
-async function send(job, fetcher, pusher) {
-  const { token, from, root, vapid } = provider()
+async function send(job, fetcher, pusher, site) {
+  const { token, from, root, vapid } = provider(site)
+  if (site && (!root || (job.channel === 'email' ? !token || !from : !vapid.privateKey))) return 'Failed'
   const { subject, body } = preview(job.topic)
   const key = createHash('sha256')
     .update(JSON.stringify([root, job.userId, job.code, job.channel]))
@@ -114,7 +119,7 @@ async function send(job, fetcher, pusher) {
           'Content-Type': 'application/json',
           'Idempotency-Key': 'classwell-' + key,
         },
-        body: JSON.stringify({ from, to: [job.email], subject, text: body + '\n\n' + root + '/#dispatch' }),
+        body: JSON.stringify({ from, to: [job.email], subject, text: body + '\n\n' + root + '#dispatch' }),
       })
       if (!response.ok) return 'Failed'
       return (await response.json())?.id ? 'Accepted' : 'Unknown'
@@ -122,12 +127,12 @@ async function send(job, fetcher, pusher) {
     const sendPush = pusher || (await import('web-push')).default.sendNotification
     const result = await sendPush(
       validateSubscription(job.sub),
-      JSON.stringify({ subject, body, tag: key.slice(0, 30) }),
+      JSON.stringify({ subject, body, tag: key.slice(0, 30), ...(site ? { school: site } : {}) }),
       {
         TTL: job.topic === 'arrival' ? 120 : 3600,
         vapidDetails: vapid,
         timeout: 5000,
-        urgency: ['arrival', 'pickup', 'dropoff'].includes(job.topic) ? 'high' : 'normal',
+        urgency: ['sos', 'arrival', 'pickup', 'dropoff'].includes(job.topic) ? 'high' : 'normal',
       },
     )
     return result?.statusCode >= 200 && result.statusCode < 300 ? 'Accepted' : 'Failed'
@@ -137,21 +142,19 @@ async function send(job, fetcher, pusher) {
   }
 }
 
-async function sendJobs(jobs, { fetcher = fetch, pusher } = {}) {
+async function sendJobs(jobs, { fetcher = fetch, pusher } = {}, site = '') {
   const results = []
   for (let i = 0; i < jobs.length; i += 8) {
     await Promise.all(
-      jobs
-        .slice(i, i + 8)
-        .map(async (job) =>
-          results.push({
-            id: job.id,
-            userId: job.userId,
-            channel: job.channel,
-            endpoint: job.sub?.endpoint,
-            status: await send(job, fetcher, pusher),
-          }),
-        ),
+      jobs.slice(i, i + 8).map(async (job) =>
+        results.push({
+          id: job.id,
+          userId: job.userId,
+          channel: job.channel,
+          endpoint: job.sub?.endpoint,
+          status: await send(job, fetcher, pusher, site),
+        }),
+      ),
     )
   }
   return results
@@ -171,15 +174,15 @@ function record(db, results) {
 }
 export async function deliver(db, jobs, options) {
   if (!jobs.length || channels(db).demo) return
-  record(db, await sendJobs(jobs, options))
+  record(db, await sendJobs(jobs, options, siteId(db)))
 }
 
 // Only the winning Vercel snapshot can dispatch. Retry persistence of
 // receipts on conflict without repeating a network send.
-export async function commitDispatch(jobs, { key, load, save, folder, demo }, options) {
+export async function commitDispatch(jobs, { key, load, save, folder, demo, site = '' }, options) {
   if (demo !== false || !jobs?.length) return
   try {
-    const results = await sendJobs(jobs, options)
+    const results = await sendJobs(jobs, options, site)
     for (let i = 0; i < 3; i++) {
       const file = await load(key, { access: 'private', useCache: false })
       if (!file?.blob?.etag) return
@@ -187,7 +190,9 @@ export async function commitDispatch(jobs, { key, load, save, folder, demo }, op
       await writeFile(path, gunzipSync(new Uint8Array(await new Response(file.stream).arrayBuffer())))
       const db = new DatabaseSync(path)
       try {
-        record(db, results)
+        if (site)
+          await (await import('./network.mjs')).withSchool(db, site, (child) => record(child, results))
+        else record(db, results)
       } finally {
         db.close()
       }

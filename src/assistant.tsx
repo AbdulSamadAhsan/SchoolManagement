@@ -61,6 +61,26 @@ const starters: Partial<Record<Role, [LucideIcon, string][]>> = {
   ],
 }
 const destinations: Partial<Record<Page, string>> = {
+  timetable: 'Timetable',
+  branding: 'School branding',
+  audit: 'Audit logs',
+  approvals: 'Expense approvals',
+  assessment: 'Exam review',
+  reports: 'Report cards',
+  wellbeing: 'Health & wellbeing',
+  hostel: 'Hostel',
+  oversight: 'School overview',
+  library: 'Library',
+  inventory: 'Inventory',
+  purchasing: 'Purchasing',
+  fleet: 'Fleet & trips',
+  transport: 'Transport',
+  transportReports: 'Transport reports',
+  personnel: 'Employee records',
+  recruitment: 'Recruitment',
+  visitors: 'Visitors',
+  calendar: 'School calendar',
+  notices: 'Notice board',
   leave: 'Leave',
   childleave: 'Child leave',
   safety: 'Contacts & pickup',
@@ -146,6 +166,10 @@ function Results({ reply, school, navigate }: { reply: Reply } & Pick<Actions, '
 
 export function Assistant({ school, navigate, write }: Actions) {
   const role = school.user.role
+  const readOnly = !!school.officeAccess
+  const suggestions = readOnly
+    ? school.assistant?.ideas?.slice(0, 4).map((idea): [LucideIcon, string] => [ClipboardCheck, idea])
+    : starters[role]
   const isParent = role === 'parent'
   const students = isParent ? [...school.students].sort(compare) : []
   const [child, selectChild] = useState(isParent && students.length === 1 ? students[0].id : '')
@@ -299,7 +323,7 @@ export function Assistant({ school, navigate, write }: Actions) {
         <div>
           <h1>Classwell AI</h1>
           <p className="date">
-            {roles[role]} · {schoolYear(school)}
+            {school.user.customTitle || roles[role]} · {schoolYear(school)}
           </p>
         </div>
         <button
@@ -385,7 +409,7 @@ export function Assistant({ school, navigate, write }: Actions) {
                 )}
               </div>
             )}
-            <Shortcuts items={tools} disabled={busy || !validChild} choose={choose} />
+            {!!tools.length && <Shortcuts items={tools} disabled={busy || !validChild} choose={choose} />}
             {blank ? (
               <div className="cw-ai-intro">
                 <div className="cw-ai-emblem">
@@ -394,14 +418,16 @@ export function Assistant({ school, navigate, write }: Actions) {
                 </div>
                 <h2>How can I help?</h2>
                 <p>
-                  {validChild
-                    ? 'Ask a question or choose an action above. You’ll review any changes before saving.'
-                    : students.length
-                      ? 'Choose a child above to see their records.'
-                      : 'Ask your school to link your child to your parent account.'}
+                  {readOnly
+                    ? 'Ask for a read-only summary of records available to your active role.'
+                    : validChild
+                      ? 'Ask a question or choose an action above. You’ll review any changes before saving.'
+                      : students.length
+                        ? 'Choose a child above to see their records.'
+                        : 'Ask your school to link your child to your parent account.'}
                 </p>
                 <div className="cw-ai-ideas">
-                  {starters[role]?.map(([Icon, text]) => (
+                  {suggestions?.map(([Icon, text]) => (
                     <button key={text} disabled={!validChild} onClick={() => fill(text)}>
                       <Icon size={20} />
                       <span>{text}</span>
@@ -448,7 +474,9 @@ export function Assistant({ school, navigate, write }: Actions) {
                   aria-label="Your question"
                   ref={input}
                   rows={2}
-                  placeholder="Ask a question or describe a change…"
+                  placeholder={
+                    readOnly ? 'Ask about your assigned tools…' : 'Ask a question or describe a change…'
+                  }
                   maxLength={600}
                   disabled={busy || !validChild}
                   value={draft}
@@ -459,11 +487,13 @@ export function Assistant({ school, navigate, write }: Actions) {
                 />
                 <div className="cw-ai-actions">
                   <small>
-                    {enabled
-                      ? remaining
-                        ? remaining + ' Gemini question' + (remaining === 1 ? '' : 's') + ' left today'
-                        : 'Gemini limit reached for today'
-                      : 'Gemini is not configured'}
+                    {readOnly
+                      ? 'Read-only access'
+                      : enabled
+                        ? remaining
+                          ? remaining + ' Gemini question' + (remaining === 1 ? '' : 's') + ' left today'
+                          : 'Gemini limit reached for today'
+                        : 'Gemini is not configured'}
                   </small>
                   <button className="secondary" disabled={disabled} onClick={() => submit('school')}>
                     <LockKeyhole />
@@ -485,7 +515,10 @@ export function Assistant({ school, navigate, write }: Actions) {
                 {enabled
                   ? 'Ask Gemini sends your question, role and previous topic to Google. Omit names and private details. Check AI answers against your records. '
                   : ''}
-                Use School only for names and record changes. Leaving this page clears the chat.
+                {readOnly
+                  ? 'Only your active role’s tools are included.'
+                  : 'Use School only for names and record changes.'}{' '}
+                Leaving this page clears the chat.
               </p>
             </div>
           </>

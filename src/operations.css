@@ -98,3 +98,21 @@
     display: none;
   }
 }
+
+.op-services {
+  font-size: 0.87rem;
+  padding-block: 0.65rem;
+  border-block: 1px solid #dfebe8;
+}
+.op-services summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: #176658;
+}
+.op-services .op-row {
+  gap: 6px;
+  padding-block: 0.3rem;
+}
+.op-services p {
+  margin: 0.6rem 0;
+}

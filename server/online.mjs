@@ -1,5 +1,5 @@
 import * as settlement from './settlement.mjs'
-import { primarySchool } from './school-scope.mjs'
+import { services, schoolPath, siteId } from './school-scope.mjs'
 import { settlementSchema, reservation } from './settlement-schema.mjs'
 import { randomUUID } from 'node:crypto'
 import { nextId, transaction } from './database.mjs'
@@ -36,6 +36,12 @@ export const schema = `
   CREATE UNIQUE INDEX IF NOT EXISTS online_pending ON online_requests(feeId) WHERE status='Pending';
   CREATE UNIQUE INDEX IF NOT EXISTS online_reference ON online_requests(reference)
     WHERE method='transfer' AND status IN ('Pending','Approved');
+  CREATE TABLE IF NOT EXISTS demo_card_settings (
+    id INTEGER PRIMARY KEY CHECK(id=1)
+  );
+  CREATE TABLE IF NOT EXISTS demo_checkouts (
+    requestId TEXT PRIMARY KEY REFERENCES online_requests(id)
+  );
   ${settlementSchema}
 `
 
@@ -124,16 +130,23 @@ export function balances(db, user, feeId = null) {
 }
 
 export function stripeConfig(db) {
-  if (!primarySchool(db)) return null
+  const code = siteId(db)
   // Only a server-configured origin may receive checkout returns.
-  const key = process.env.STRIPE_SECRET_KEY || ''
+  const key = services(db).STRIPE_SECRET_KEY || ''
   const demo = db.prepare('SELECT mode FROM school').get()?.mode === 'demo'
   if (!key.startsWith(demo ? 'sk_test_' : 'sk_live_')) return null
   try {
     const url = new URL(
       process.env.SCHOOL_URL || 'https://' + (process.env.VERCEL_PROJECT_PRODUCTION_URL || ''),
     )
-    if (url.protocol === 'https:' && !url.username && !url.password) return { key, origin: url.origin, demo }
+    if (url.protocol === 'https:' && !url.username && !url.password)
+      return {
+        key,
+        origin: url.origin,
+        demo,
+        landing: url.origin + schoolPath(code),
+        query: code ? '&' : '?',
+      }
   } catch {
     // A missing or invalid school URL leaves transfers available.
   }
@@ -147,6 +160,10 @@ export function settings(db) {
     instructions: row?.instructions || '',
     transfer: Boolean(row?.transfer),
     card: Boolean(row?.card && stripeConfig(db)),
+    simulateCards:
+      !row?.card &&
+      db.prepare('SELECT mode FROM school').get()?.mode === 'demo' &&
+      !!db.prepare('SELECT 1 FROM demo_card_settings').get(),
     revision: row?.revision || 0,
   }
 }
@@ -159,6 +176,7 @@ export function read(db, user) {
   if (user.role === 'parent' && !db.prepare('SELECT 1 FROM parent_students WHERE parentId=?').get(user.id)) {
     config.transfer = false
     config.card = false
+    config.simulateCards = false
   }
   if (!admin && !config.transfer) config.instructions = ''
   const requests = db
@@ -166,7 +184,10 @@ export function read(db, user) {
       `
     SELECT o.id,o.feeId,o.method,o.currency,o.amountMinor,o.reference,o.createdAt,o.resolvedAt,o.note,
       o.paymentId,CASE WHEN r.status='Refunded' THEN 'Refunded' WHEN p.voided=1 THEN 'Voided' ELSE o.status END AS status,
-      r.status AS refundStatus,r.reason AS refundReason,i.cycle,coalesce(plan.simulated,0) AS simulated,
+      r.status AS refundStatus,r.reason AS refundReason,i.cycle,
+      (coalesce(plan.simulated,0) OR EXISTS(SELECT 1 FROM demo_checkouts d WHERE d.requestId=o.id)) AS simulated,
+      CASE WHEN p.voided=0 THEN p.amountMinor ELSE 0 END AS refundableMinor,
+      CASE WHEN r.status IS NOT NULL THEN coalesce(q.amountMinor,p.amountMinor) END AS refundMinor,
       f.studentId,f.name,f.sessionId,s.name AS sessionName,
       CASE WHEN o.payerId=? AND o.status='Pending' THEN o.checkoutUrl END AS checkoutUrl,
       CASE WHEN o.payerId=? AND o.status='Pending' THEN o.returnToken END AS returnToken,
@@ -176,6 +197,7 @@ export function read(db, user) {
     JOIN academic_sessions s ON s.id=f.sessionId
     LEFT JOIN payments p ON p.id=o.paymentId
     LEFT JOIN online_refunds r ON r.requestId=o.id
+    LEFT JOIN partial_refunds q ON q.paymentId=p.id
     LEFT JOIN installments i ON i.requestId=o.id
     LEFT JOIN installment_plans plan ON plan.id=i.planId
     LEFT JOIN users u ON u.id=o.payerId
@@ -184,6 +206,21 @@ export function read(db, user) {
   `,
     )
     .all(user.id, user.id, Number(admin), Number(admin), ...args, Number(admin), user.id)
+  // Keep the original charged amount visible. Like the online request itself,
+  // refund reasons are restricted to the payer and the school.
+  const byId = new Map(requests.map((r) => [r.id, r]))
+  const history = db.prepare(`
+    SELECT q.requestId,q.paymentId,q.replacementId,q.completed,q.amountMinor,q.reason,
+      CASE WHEN ? THEN q.remoteId END AS reference
+    FROM partial_refunds q JOIN online_requests o ON o.id=q.requestId JOIN fees f ON f.id=o.feeId
+    WHERE q.completed IS NOT NULL AND ${clause} AND (? OR o.payerId=?)
+    ORDER BY q.rowid DESC
+  `)
+  for (const { requestId, ...item } of history.iterate(Number(admin), ...args, Number(admin), user.id)) {
+    const request = byId.get(requestId)
+    if (!request.refundHistory) request.refundHistory = []
+    request.refundHistory.push(item)
+  }
   return {
     online: {
       ...config,
@@ -250,8 +287,18 @@ function configure(db, input) {
     throw new RequestError('Currency cannot change after payments have started.', 409)
   }
   if (card && !stripeConfig(db)) throw new RequestError('Stripe Checkout is unavailable.', 409)
+  const simulateCards =
+    input.simulateCards === undefined ? before.simulateCards && !card : input.simulateCards
+  if (
+    typeof simulateCards !== 'boolean' ||
+    (simulateCards && (card || db.prepare('SELECT mode FROM school').get()?.mode !== 'demo'))
+  )
+    throw new RequestError('Card simulation is only available in demo schools with Stripe Checkout off.', 409)
   settlement.configure(db, input)
   const instructions = field(input.instructions, 'Transfer instructions', transfer, 500)
+  db.exec(
+    simulateCards ? 'INSERT OR IGNORE INTO demo_card_settings VALUES(1)' : 'DELETE FROM demo_card_settings',
+  )
   db.prepare('INSERT OR REPLACE INTO online_settings VALUES (1,?,?,?,?,?)').run(
     currency,
     instructions,
@@ -310,8 +357,8 @@ async function checkout(db, intent) {
       'line_items[0][price_data][currency]': intent.currency.toLowerCase(),
       'line_items[0][price_data][unit_amount]': String(intent.amountMinor),
       'line_items[0][price_data][product_data][name]': 'School fee ' + intent.feeId,
-      success_url: config.origin + '/?payment=' + intent.returnToken + '#online',
-      cancel_url: config.origin + '/#online',
+      success_url: config.landing + config.query + 'payment=' + intent.returnToken + '#online',
+      cancel_url: config.landing + '#online',
     }),
   )
   checkIntent(data, config, intent)
@@ -330,14 +377,23 @@ function validateIntent(db, user, input) {
   const config = settings(db)
   if (config.revision !== input.revision)
     throw new RequestError('Payment settings changed. Reload and try again.', 409)
-  if (!['card', 'transfer'].includes(input.method) || !config[input.method])
+  const simulate = input.method === 'card' && input.simulate === true
+  if (
+    !['card', 'transfer'].includes(input.method) ||
+    !(simulate ? config.simulateCards : config[input.method])
+  )
     throw new RequestError('This payment method is unavailable.', 409)
   const amountMinor = amount(input.amountMinor)
   const feeId = field(input.feeId, 'Fee', true)
   const [fee] = balances(db, user, feeId)
   if (!fee) throw new RequestError('Outstanding fee not found.', 404)
   if (fee.pending) throw new RequestError('There is a pending payment for this fee.', 409)
-  if (amountMinor > fee.balanceMinor || (input.method === 'card' && amountMinor !== fee.balanceMinor)) {
+  // Older clients always chose the full balance. Require partial checkouts
+  // to also send the balance shown before the payer entered an amount.
+  if (
+    amountMinor > fee.balanceMinor ||
+    (input.method === 'card' && (input.expectedBalanceMinor ?? amountMinor) !== fee.balanceMinor)
+  ) {
     throw new RequestError('Review the outstanding balance before submitting.', 409)
   }
   let reference = ''
@@ -353,11 +409,43 @@ function validateIntent(db, user, input) {
       throw new RequestError('This reference has already been submitted.', 409)
     }
   }
-  return { feeId, amountMinor, currency: config.currency, reference }
+  return { feeId, amountMinor, currency: config.currency, reference, simulate, sessionId: fee.sessionId }
 }
 
 async function initiate(db, user, input) {
   const intent = validateIntent(db, user, input)
+  if (intent.simulate) {
+    // Simulation has no Stripe path. Mode and configuration are checked
+    // again when validating the amount and payer inside this transaction.
+    return transaction(db, () => {
+      validateIntent(db, user, input)
+      const id = nextId(db, 'online')
+      const now = new Date().toISOString()
+      const receipt = editFee(db, 'POST', 'payments', null, {
+        feeId: intent.feeId,
+        sessionId: intent.sessionId,
+        date: now.slice(0, 10),
+        amountMinor: intent.amountMinor,
+        reference: 'Simulated card payment ' + id,
+      })
+      db.prepare(
+        `INSERT INTO online_requests(id,feeId,payerId,method,currency,amountMinor,reference,
+        createdAt,status,resolvedAt,paymentId,note) VALUES(?,?,?,'card',?,?,?,?,'Approved',?,?,'Simulated card payment')`,
+      ).run(
+        id,
+        intent.feeId,
+        user.id,
+        intent.currency,
+        intent.amountMinor,
+        'SIM-' + id,
+        now,
+        now,
+        receipt.name,
+      )
+      db.prepare('INSERT INTO demo_checkouts VALUES(?)').run(id)
+      log(db, id, 'was simulated for ' + intent.feeId + ' · ' + receipt.name)
+    })
+  }
   const returnToken = input.method === 'card' ? randomUUID() : null
   const provider = returnToken ? await checkout(db, { ...intent, returnToken }) : null
   transaction(db, () => {

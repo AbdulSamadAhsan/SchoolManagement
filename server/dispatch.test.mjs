@@ -307,3 +307,86 @@ test('Vercel receipt persistence retries conflicting snapshots without repeating
     final.close()
   }
 })
+
+test('published exam changes and released quizzes honor independent family channels without sending grades', (t) => {
+  const { db, session, entries, post } = setup(t)
+  assert.throws(
+    () => post(parent, 'settings', { revision: 0, routing: { study: { email: true, push: true } } }),
+    { status: 400 },
+  )
+  post(parent, 'settings', {
+    revision: 0,
+    push: true,
+    email: true,
+    routing: { results: { email: true, push: false } },
+  })
+  post(student, 'settings', { revision: 0, push: true, email: true })
+  db.prepare("INSERT INTO exams VALUES('EX-1',?,'CLS-001','SUB-001','Math',?,'13:30',50)").run(
+    session,
+    date(0),
+  )
+  db.prepare("INSERT INTO exam_results VALUES('EX-1','STU-001',45)").run()
+  claim(db)
+  const first = entries(parent, 'results')[0]
+  assert.equal(first.target, 'assessment')
+  assert.equal(first.mailStatus, 'Demo')
+  assert.equal(first.pushStatus, 'Off')
+  assert.doesNotMatch(first.detail, /45/)
+  assert.equal(entries(student, 'results')[0].pushStatus, 'Off')
+  assert.equal(entries(other, 'results').length, 0)
+  db.exec('UPDATE exam_results SET marks=marks')
+  claim(db)
+  assert.equal(entries(parent, 'results').length, 1)
+  db.exec('UPDATE exam_results SET marks=44')
+  post(parent, 'settings', { revision: 1, routing: { results: { email: false, push: true } } })
+  claim(db)
+  assert.equal(entries(parent, 'results').length, 2)
+  assert.equal(entries(parent, 'results')[0].pushStatus, 'Demo')
+  db.prepare(
+    "INSERT INTO quizzes VALUES('Q-1','TCH-001','CLS-001','SUB-001',?,'Test',NULL,'closed',2,'[]')",
+  ).run(session)
+  db.prepare("INSERT INTO quiz_attempts VALUES('A-1','Q-1','STU-001','[]',1,?)").run(new Date().toISOString())
+  schedule(db)
+  assert.equal(entries(student, 'results').length, 2)
+  db.exec("UPDATE quizzes SET status='released'")
+  claim(db)
+  assert.equal(entries(parent, 'results')[0].target, 'quizzes')
+  assert.equal(entries(student, 'results').length, 3)
+  db.exec("DELETE FROM parent_students WHERE parentId='PAR-001'")
+  assert.deepEqual(entries(parent, 'results'), [])
+})
+
+test('study reminders are optional, student-only and stop for completed or deleted tasks', (t) => {
+  const { db, entries, post } = setup(t)
+  db.prepare(
+    "INSERT INTO study_plans VALUES('TASK-1','STU-001','Read chapter 1','Math',?,'12:00',30,'',0)",
+  ).run(date(1))
+  schedule(db)
+  assert.deepEqual(entries(student, 'study'), [])
+  post(student, 'settings', {
+    revision: 0,
+    study: true,
+    studyLead: 1,
+    email: true,
+    push: true,
+    routing: { study: { email: true, push: false } },
+  })
+  schedule(db)
+  claim(db)
+  assert.equal(entries(student, 'study').length, 1)
+  assert.equal(entries(student, 'study')[0].mailStatus, 'Demo')
+  assert.equal(entries(student, 'study')[0].pushStatus, 'Off')
+  assert.deepEqual(entries(parent, 'study'), [])
+  schedule(db, Date.now() + 86400000)
+  assert.equal(entries(student, 'study').length, 2)
+  db.exec('UPDATE study_plans SET done=1')
+  claim(db)
+  assert.deepEqual(entries(student, 'study'), [])
+  assert.equal(
+    db.prepare("SELECT mailStatus FROM dispatch_items WHERE topic='study' ORDER BY id DESC").get().mailStatus,
+    'Skipped',
+  )
+  db.exec('DELETE FROM study_plans')
+  schedule(db)
+  assert.deepEqual(entries(student, 'study'), [])
+})

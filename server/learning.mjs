@@ -1,3 +1,4 @@
+import { lessonHistory } from './attendance.mjs'
 import { read as readAcademics } from './academics.mjs'
 import { read as readFees } from './fees.mjs'
 import { read as readGrading } from './grading.mjs'
@@ -106,6 +107,7 @@ export function readLearning(db, studentId, feeSessionId = undefined, viewerId =
     fees: billing.fees.filter((f) => f.studentId === studentId),
     feeSessionId: billing.feeSessionId,
     attendance,
+    periodAttendance: lessonHistory(db, null, studentId),
     periods,
     exams,
     ...readGrading(db),

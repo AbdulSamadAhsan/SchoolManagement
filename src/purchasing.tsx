@@ -1,3 +1,4 @@
+import { BranchField, branchName } from './office-branch'
 import { useState } from 'react'
 import { ArrowRight, PackagePlus, Plus, X } from 'lucide-react'
 import { accessible, type Actions, type School } from './model'
@@ -8,6 +9,7 @@ import './treasury.css'
 import './purchasing.css'
 
 type Supplier = {
+  branchId?: string | null
   id: string
   name: string
   contact: string
@@ -46,6 +48,18 @@ type Delivery = {
   stockId: string
 }
 type Invoice = {
+  paid: number
+  reserved: number
+  remaining: number
+  history: {
+    id: number
+    status: string
+    payment: string
+    paidOn: string
+    amountMinor: number
+    transactionId: string | null
+    expenseId: string | null
+  }[]
   orderId: string
   id: string
   reference: string
@@ -59,6 +73,8 @@ type Invoice = {
 
 export interface PurchasingState {
   purchasing?: {
+    canPost: boolean
+    canRequest: boolean
     suppliers: Supplier[]
     orders: Order[]
     lines: Line[]
@@ -81,7 +97,7 @@ const labels = {
   order: 'Create purchase order',
   receive: 'Receive stock',
   invoice: 'Record invoice',
-  settle: 'Mark invoice paid',
+  settle: 'Record invoice payment',
   void: 'Void invoice',
   cancel: 'Cancel order',
 }
@@ -116,7 +132,9 @@ function SupplierFields({ supplier }: { supplier?: Supplier }) {
   )
 }
 function OrderFields({ school, supplierId }: { school: School; supplierId?: string }) {
-  const inventory = school.inventory!.filter((i) => !i.archived)
+  const [vendor, setVendor] = useState(supplierId || '')
+  const targetBranch = school.purchasing!.suppliers.find((s) => s.id === vendor)?.branchId
+  const inventory = school.inventory!.filter((i) => !i.archived && (!vendor || i.branchId === targetBranch))
   const suppliers = school.purchasing!.suppliers.filter((s) => !s.archived)
   const [items, change] = useState([{ itemId: '', quantity: '1', unit: '' }])
   const [date, setDate] = useState(today())
@@ -131,15 +149,28 @@ function OrderFields({ school, supplierId }: { school: School; supplierId?: stri
     <>
       <label>
         Supplier
-        <select name="supplierId" defaultValue={supplierId || ''} required data-focus>
+        <select
+          name="supplierId"
+          value={vendor}
+          onChange={(e) => {
+            setVendor(e.target.value)
+            change([{ itemId: '', quantity: '1', unit: '' }])
+          }}
+          required
+          data-focus
+        >
           <option value="">Choose supplier</option>
           {suppliers.map((s) => (
             <option key={s.id} value={s.id}>
               {s.name}
+              {branchName(school, s.branchId) && ' · ' + branchName(school, s.branchId)}
             </option>
           ))}
         </select>
       </label>
+      {vendor && !inventory.length && (
+        <small>Add inventory for this supplier’s branch before ordering.</small>
+      )}
       <div className="purchase-dates">
         <label>
           Order date
@@ -245,6 +276,17 @@ function PurchasingDialog({
   saved,
 }: Pick<Actions, 'school' | 'write'> & { dialog: Dialog; close: () => void; saved: () => void }) {
   const { action } = dialog
+  const [mode, setMode] = useState('external')
+  const { canRequest, canPost } = school.purchasing!
+  const years = school.academicSessions || []
+  const submit =
+    action === 'settle'
+      ? mode === 'approval'
+        ? 'Submit for approval'
+        : mode === 'expense'
+          ? 'Post expense'
+          : 'Record payment'
+      : undefined
   const supplier = 'supplier' in dialog ? dialog.supplier : undefined
   const order = 'order' in dialog ? dialog.order : undefined
   const title = supplier
@@ -259,7 +301,7 @@ function PurchasingDialog({
     <Modal title={title} close={close} wide={action === 'order'}>
       <SubmitForm
         close={close}
-        submit={title}
+        submit={submit || title}
         danger={action === 'cancel' || action === 'void'}
         onSave={async (data) => {
           let input: Record<string, unknown> = { action, ...Object.fromEntries(data) }
@@ -285,7 +327,7 @@ function PurchasingDialog({
           if (dialog.action === 'receive')
             Object.assign(input, { itemId: dialog.line.itemId, quantity: Number(data.get('quantity')) })
           if ('invoice' in dialog) input.invoiceId = dialog.invoice.id
-          if (action === 'invoice') {
+          if (action === 'invoice' || action === 'settle') {
             input.amountMinor = parseAmount(data.get('amount'))
             delete input.amount
           }
@@ -302,7 +344,12 @@ function PurchasingDialog({
           saved()
         }}
       >
-        {action === 'supplier' && <SupplierFields supplier={supplier} />}
+        {action === 'supplier' && (
+          <>
+            <SupplierFields supplier={supplier} />
+            {!supplier && <BranchField school={school} />}
+          </>
+        )}
         {dialog.action === 'archive' && (
           <p>
             {dialog.supplier.archived ? 'Allow new orders for ' : 'Stop new orders for '}
@@ -398,7 +445,40 @@ function PurchasingDialog({
         {dialog.action === 'settle' && (
           <>
             <label>
-              Payment date
+              Amount to record
+              <input
+                type="number"
+                name="amount"
+                step="0.01"
+                required
+                min="0.01"
+                max={(dialog.invoice.remaining / 100).toFixed(2)}
+                defaultValue={(dialog.invoice.remaining / 100).toFixed(2)}
+              />
+              <small>Available balance · {displayAmount(dialog.invoice.remaining)}</small>
+            </label>
+            <label>
+              Finance action
+              <select name="mode" value={mode} onChange={(e) => setMode(e.target.value)}>
+                <option value="external">Record reference only</option>
+                {canRequest && <option value="approval">Submit expense for approval</option>}
+                {canPost && <option value="expense">Post expense to ledger</option>}
+              </select>
+            </label>
+            {mode !== 'external' && (
+              <label>
+                Academic session
+                <select name="sessionId" required defaultValue={years.find((y) => y.active)?.id}>
+                  {years.map((y) => (
+                    <option key={y.id} value={y.id}>
+                      {y.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label>
+              {mode === 'approval' ? 'Expense date' : 'Payment date'}
               <input
                 type="date"
                 required
@@ -410,11 +490,15 @@ function PurchasingDialog({
             </label>
             <label>
               Payment reference
-              <input name="payment" required maxLength={120} />
+              <input name="payment" required maxLength={mode === 'external' ? 120 : 100} />
             </label>
             <p>
-              Confirm an existing payment in full. This records the reference only. Handle expense approval
-              and ledger entry separately in Finance.
+              {mode === 'approval'
+                ? 'The requested amount stays reserved until another reviewer decides. Approval records the expense and applies it to this invoice.'
+                : mode === 'expense'
+                  ? 'Confirm money already paid. This creates one linked expense. Do not enter it again in Finance.'
+                  : 'For a payment already handled elsewhere. This saves the reference without adding a ledger entry.'}{' '}
+              No money is transferred.
             </p>
           </>
         )}
@@ -535,15 +619,34 @@ function PurchaseCard({
                     ? 'Paid ' + displayDate(invoice.paidOn) + ' · ' + invoice.payment
                     : (overdue ? 'Overdue since ' : 'Due ') + displayDate(invoice.dueDate)}
               </small>
+              {pending && (
+                <small>
+                  Paid {displayAmount(invoice.paid)} · Pending approval {displayAmount(invoice.reserved)} ·
+                  Available {displayAmount(invoice.remaining)}
+                </small>
+              )}
+              {invoice.history.map((item) => (
+                <small key={item.id}>
+                  {displayDate(item.paidOn)} · {item.status} · {displayAmount(item.amountMinor)} ·{' '}
+                  {[item.payment, item.expenseId, item.transactionId].filter(Boolean).join(' · ')}
+                </small>
+              ))}
             </div>
             {pending && (
               <>
-                <button className="secondary" onClick={() => show({ action: 'settle', invoice, order })}>
-                  Mark paid
-                </button>
-                <button className="text-btn danger" onClick={() => show({ action: 'void', invoice, order })}>
-                  Void
-                </button>
+                {invoice.remaining > 0 && (
+                  <button className="secondary" onClick={() => show({ action: 'settle', invoice, order })}>
+                    Record payment
+                  </button>
+                )}
+                {!invoice.paid && !invoice.reserved && (
+                  <button
+                    className="text-btn danger"
+                    onClick={() => show({ action: 'void', invoice, order })}
+                  >
+                    Void
+                  </button>
+                )}
               </>
             )}
           </div>
@@ -617,7 +720,7 @@ export function Purchasing({ school, write, navigate }: Actions) {
         </div>
         <div className="panel">
           <small>Unpaid invoices</small>
-          <strong>{displayAmount(amountTotal(pending))}</strong>
+          <strong>{displayAmount(pending.reduce((total, i) => total + i.amountMinor - i.paid, 0))}</strong>
           <small className={overdue.length ? 'warning' : ''}>
             {pending.length} open · {overdue.length} overdue
           </small>
@@ -676,6 +779,7 @@ export function Purchasing({ school, write, navigate }: Actions) {
                 <div className="treasury-description">
                   <b>
                     {s.name} · {s.id}
+                    {branchName(school, s.branchId) && ' · ' + branchName(school, s.branchId)}
                     {s.archived ? ' · Archived' : ''}
                   </b>
                   <small>{[s.contact, s.email, s.phone].filter(Boolean).join(' · ')}</small>

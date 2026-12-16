@@ -76,8 +76,11 @@ export function read(db, selectedSessionId, studentId = null, viewerId = student
   const receipts = db
     .prepare(
       `
-    SELECT p.*, o.payerId, o.method FROM payments p JOIN fees f ON f.id=p.feeId
+    SELECT p.*, coalesce(o.payerId, prior.payerId) AS payerId, coalesce(o.method, prior.method) AS method
+    FROM payments p JOIN fees f ON f.id=p.feeId
     LEFT JOIN online_requests o ON o.paymentId=p.id
+    LEFT JOIN partial_refunds r ON r.paymentId=p.id
+    LEFT JOIN online_requests prior ON prior.id=r.requestId
     WHERE f.sessionId=? AND (? IS NULL OR f.studentId=?) ORDER BY p.date DESC, p.rowid DESC
   `,
     )

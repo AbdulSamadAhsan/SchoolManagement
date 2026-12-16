@@ -1,9 +1,11 @@
+import * as transcripts from './transcripts.mjs'
 import { field, RequestError } from './validation.mjs'
 import { transaction } from './database.mjs'
 import { delegation } from './control.mjs'
 export const schema = `
 CREATE TABLE IF NOT EXISTS alumni_logins(userId TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,alumnus TEXT UNIQUE NOT NULL REFERENCES alumni(id) ON DELETE CASCADE);
-CREATE TABLE IF NOT EXISTS alumni_requests(id INTEGER PRIMARY KEY AUTOINCREMENT,userId TEXT NOT NULL,alumnus TEXT NOT NULL,detail TEXT NOT NULL,created TEXT NOT NULL,response TEXT,responded TEXT);`
+CREATE TABLE IF NOT EXISTS alumni_requests(id INTEGER PRIMARY KEY AUTOINCREMENT,userId TEXT NOT NULL,alumnus TEXT NOT NULL,detail TEXT NOT NULL,created TEXT NOT NULL,response TEXT,responded TEXT);
+${transcripts.schema}`
 function accounts(db) {
   return db
     .prepare(
@@ -23,11 +25,14 @@ export function read(db, user) {
       graduates: {
         accounts: accounts(db),
         roster: db.prepare('SELECT id,name,className,year FROM alumni ORDER BY year DESC,name').all(),
-        requests: db
-          .prepare(
-            'SELECT q.*,a.name FROM alumni_requests q JOIN alumni a ON a.id=q.alumnus ORDER BY q.id DESC',
-          )
-          .all(),
+        requests: transcripts.metadata(
+          db,
+          db
+            .prepare(
+              'SELECT q.*,a.name FROM alumni_requests q JOIN alumni a ON a.id=q.alumnus ORDER BY q.id DESC',
+            )
+            .all(),
+        ),
       },
     }
   if (!member(db, user)) return {}
@@ -40,9 +45,12 @@ export function read(db, user) {
     graduates: {
       profile,
       requests: profile
-        ? db
-            .prepare('SELECT * FROM alumni_requests WHERE userId=? AND alumnus=? ORDER BY id DESC')
-            .all(user.id, profile.id)
+        ? transcripts.metadata(
+            db,
+            db
+              .prepare('SELECT * FROM alumni_requests WHERE userId=? AND alumnus=? ORDER BY id DESC')
+              .all(user.id, profile.id),
+          )
         : [],
     },
   }
@@ -50,6 +58,7 @@ export function read(db, user) {
 export function edit(db, user, method, collection, id, input) {
   if (method !== 'POST' || id) throw new RequestError('Invalid method.', 405)
   transaction(db, () => {
+    if (['issue', 'revoke'].includes(input.action)) return transcripts.change(db, user, input)
     if (admin(user)) {
       if (input.action === 'link') {
         const current = accounts(db).find((a) => a.id === input.userId)

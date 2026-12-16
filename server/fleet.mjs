@@ -1,9 +1,11 @@
+import * as traffic from './traffic.mjs'
 import { delegation } from './control.mjs'
 import { transporterRouteIds } from './connect.mjs'
 import { transaction } from './sqlite.mjs'
 import { RequestError, field, maxAmount } from './validation.mjs'
 
 export const schema = `
+ ${traffic.schema}
  CREATE TABLE IF NOT EXISTS fleet_log(
    id INTEGER PRIMARY KEY,vehicleId TEXT NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE,
    day TEXT NOT NULL,kind TEXT NOT NULL,km INTEGER NOT NULL,litres REAL NOT NULL,costMinor INTEGER NOT NULL,
@@ -20,6 +22,14 @@ export const schema = `
  CREATE TABLE IF NOT EXISTS fleet_sos(
    id INTEGER PRIMARY KEY,routeId TEXT NOT NULL,routeName TEXT NOT NULL,reporter TEXT NOT NULL,
    created TEXT NOT NULL,note TEXT NOT NULL,acknowledged TEXT,respondedBy TEXT);
+ CREATE TABLE IF NOT EXISTS fleet_backup(id INTEGER PRIMARY KEY CHECK(id=1),
+   userId TEXT REFERENCES users(id) ON DELETE SET NULL, minutes INTEGER NOT NULL, revision INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS fleet_escalations(
+   alertId INTEGER PRIMARY KEY REFERENCES fleet_sos(id) ON DELETE CASCADE,
+   userId TEXT REFERENCES users(id) ON DELETE SET NULL, escalated TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS fleet_resolutions(
+   alertId INTEGER PRIMARY KEY REFERENCES fleet_sos(id) ON DELETE CASCADE,
+   actor TEXT NOT NULL, resolved TEXT NOT NULL,summary TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS fleet_rides(
    routeId TEXT NOT NULL,day TEXT NOT NULL,leg TEXT NOT NULL,studentId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
    stopId TEXT NOT NULL,status TEXT NOT NULL,created TEXT NOT NULL,actor TEXT NOT NULL,
@@ -65,6 +75,47 @@ function access(db, user) {
   if (user?.role !== 'admin') return false
   const office = delegation(db, user)
   return !office || (!office.scope && office.allowed.includes('fleet'))
+}
+export function escalateSOS(db, now, enqueue) {
+  const backup = db
+    .prepare(
+      `SELECT b.minutes, u.id, u.role FROM fleet_backup b JOIN users u ON u.id=b.userId WHERE u.password IS NOT NULL`,
+    )
+    .get()
+  if (!backup || !eligible(db, backup)) return
+  const alerts = db
+    .prepare(
+      `SELECT id FROM fleet_sos s WHERE acknowledged IS NULL AND created<=?
+   AND NOT EXISTS (SELECT 1 FROM fleet_escalations e WHERE e.alertId=s.id)`,
+    )
+    .all(new Date(now - 60000 * backup.minutes).toISOString())
+  for (const { id } of alerts) {
+    db.prepare('INSERT INTO fleet_escalations VALUES(?,?,?)').run(id, backup.id, new Date(now).toISOString())
+    enqueue(backup, id)
+  }
+}
+function eligible(db, user) {
+  if (user.role === 'teacher') return true
+  if (user.role !== 'admin') return false
+  try {
+    return access(db, user)
+  } catch {
+    return false
+  }
+}
+export function backupRespond(db, user, input) {
+  check(user.role === 'teacher', 'Teacher access required.', 403)
+  check(
+    Number.isSafeInteger(input.alertId) &&
+      db
+        .prepare(
+          `UPDATE fleet_sos SET acknowledged=?,respondedBy=?
+    WHERE id=? AND acknowledged IS NULL AND EXISTS(SELECT 1 FROM fleet_escalations e WHERE e.alertId=fleet_sos.id AND e.userId=?)`,
+        )
+        .run(new Date().toISOString(), user.id, input.alertId, user.id).changes,
+    'This SOS was already acknowledged or is unavailable.',
+    409,
+  )
 }
 function routes(db, user) {
   const scope =
@@ -207,6 +258,7 @@ function routeView(db, user, route, alerts) {
       leg,
       liveFix,
     )
+    traffic.applyTraffic(db, liveFix, leg, result, stops)
     const completed = plan(
       stops.filter((s) => assigned.has(s.id) && !active.has(s.id)),
       leg,
@@ -258,6 +310,17 @@ function routeView(db, user, route, alerts) {
   }
 }
 
+// The tracking endpoint has already authorized this route and accepted a fresh GPS fix.
+export async function updateTraffic(db, id, send) {
+  if (!traffic.trafficEnabled(db)) return
+  const leg = db
+    .prepare('SELECT f.leg FROM bus_positions b JOIN fleet_sessions f ON b.id=f.tripId WHERE b.routeId=?')
+    .get(id)?.leg
+  if (!leg) return
+  const route = routeView(db, { role: 'admin' }, { id }, [])
+  await traffic.refreshTraffic(db, id, leg, route.plans[leg].visits, send)
+}
+
 function vehicleView(db, vehicle, alerts) {
   const logs = db
     .prepare(
@@ -288,22 +351,47 @@ export function read(db, user) {
   if (!access(db, user)) return {}
   const list = routes(db, user)
   const alerts = []
-  const fleet = { today: date(), alerts, routes: [] }
+  const fleet = { today: date(), alerts, routes: [], traffic: traffic.trafficEnabled(db) }
   if (user.role !== 'parent') {
     const admin = user.role === 'admin'
+    const backup = db.prepare('SELECT userId,minutes,revision FROM fleet_backup').get() || {
+      userId: null,
+      minutes: 3,
+      revision: 0,
+    }
+    const person =
+      backup.userId &&
+      db.prepare('SELECT id,role FROM users WHERE id=? AND password IS NOT NULL').get(backup.userId)
+    const enabled = person && eligible(db, person)
+    if (admin && !delegation(db, user)) {
+      const choices = db
+        .prepare(
+          "SELECT id,role,name FROM users WHERE role IN ('admin','teacher') AND password IS NOT NULL ORDER BY name",
+        )
+        .all()
+        .filter((u) => eligible(db, u))
+      fleet.backup = { ...backup, choices }
+    }
     fleet.sos = db
       .prepare(
-        `SELECT id,routeId,routeName,created,note,acknowledged FROM fleet_sos
-    WHERE (acknowledged IS NULL OR created>=?) ${admin ? '' : `AND reporter=? AND routeId IN (${transporterRouteIds})`} ORDER BY id DESC`,
+        `SELECT s.id,s.routeId,s.routeName,s.created,s.note,s.acknowledged,b.escalated,r.resolved
+         ${admin ? ',r.summary,s.respondedBy,r.actor AS closedBy,b.userId AS backupId,d.mailStatus,d.pushStatus' : ''}
+         FROM fleet_sos s LEFT JOIN fleet_escalations b ON s.id=b.alertId
+         LEFT JOIN fleet_resolutions r ON s.id=r.alertId
+         LEFT JOIN dispatch_items d ON d.userId=b.userId AND d.code='sos-'||s.id
+    WHERE (r.resolved IS NULL OR s.created>=?) ${admin ? '' : `AND s.reporter=? AND s.routeId IN (${transporterRouteIds})`} ORDER BY s.id DESC`,
       )
       .all(days(-90), ...(admin ? [] : [user.id, user.id]))
-    for (const a of fleet.sos)
-      if (!a.acknowledged)
+    for (const a of fleet.sos) {
+      if (!a.acknowledged) {
+        if (enabled && !a.escalated) a.backupDue = Date.parse(a.created) + backup.minutes * 60000
         alerts.push({
           key: 'sos' + a.id,
-          label: 'SOS · ' + a.routeName,
+          label: (a.backupId === user.id ? 'Escalated SOS · ' : 'SOS · ') + a.routeName,
           detail: a.note || 'Urgent assistance requested',
         })
+      }
+    }
     if (admin || list.length)
       fleet.phone = db.prepare('SELECT phone FROM fleet_contact WHERE id=1').get()?.phone || ''
     fleet.vehicles = vehicles(db, user).map((v) => vehicleView(db, v, alerts))
@@ -435,6 +523,49 @@ export function edit(db, user, method, collection, id, input) {
       parent = user.role === 'parent'
     if (parent)
       check(['cancel', 'restore'].includes(action), 'Parent access is limited to linked rides.', 403)
+    if (action === 'checkSOS') return // The dispatch check runs after this transaction.
+    if (action === 'backup') {
+      check(admin && !delegation(db, user), 'Full administrator access required.', 403)
+      const current = db.prepare('SELECT revision FROM fleet_backup').get()?.revision || 0
+      check(current === input.revision, 'Refresh the current backup settings.', 409)
+      const target = input.userId
+      if (target !== null) {
+        const candidate = db
+          .prepare('SELECT id,role FROM users WHERE id=? AND password IS NOT NULL')
+          .get(field(target, 'Staff account', true))
+        check(
+          candidate && eligible(db, candidate),
+          'Choose a teacher or a fleet administrator with an active login.',
+        )
+      }
+      check([1, 2, 3, 5, 10, 15].includes(input.minutes), 'Choose a backup delay.')
+      db.prepare('INSERT OR REPLACE INTO fleet_backup VALUES(1,?,?,?)').run(
+        target,
+        input.minutes,
+        current + 1,
+      )
+      return
+    }
+    if (action === 'resolve') {
+      check(admin, 'Office access required.', 403)
+      check(
+        Number.isSafeInteger(input.alertId) &&
+          db
+            .prepare(
+              `INSERT OR IGNORE INTO fleet_resolutions
+         SELECT id,?,?,? FROM fleet_sos WHERE id=? AND acknowledged IS NOT NULL`,
+            )
+            .run(
+              user.id,
+              new Date().toISOString(),
+              field(input.summary, 'Resolution', true, 400),
+              input.alertId,
+            ).changes,
+        'Choose an acknowledged SOS that is still open.',
+        409,
+      )
+      return
+    }
     if (action === 'contact') {
       check(admin, 'Office access required.', 403)
       const phone = field(input.phone, 'School phone', true, 32).replace(/[\s().-]/g, '')

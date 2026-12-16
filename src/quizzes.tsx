@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CheckCircle2, ClipboardList, Plus, Search, Trash2, X } from 'lucide-react'
 import { displayDate } from './billing'
 import { SubmitForm } from './forms'
@@ -266,32 +266,90 @@ function QuizEditor({ school, write, close, quiz }: Controls & { quiz?: Quiz }) 
 function TakeQuiz({ quiz, write, close }: Controls & { quiz: Quiz }) {
   const attemptNumber = quiz.attempts.length + 1
   const [answers, setAnswers] = useState(() => quiz.draft?.answers ?? quiz.questions.map(() => null))
-  const [busy, setBusy] = useState<'save' | 'submit'>()
+  const [saved, setSaved] = useState(quiz.draft)
+  const [busy, setBusy] = useState<'save' | 'submit' | 'auto'>()
   const [error, setError] = useState('')
+  const [retry, setRetry] = useState(false)
+  const saving = useRef(false)
   const answered = answers.filter((value) => value !== null).length
-  const changed = answers.some((value, i) => value !== (quiz.draft?.answers[i] ?? null))
+  const changed = answers.some((value, i) => value !== (saved?.answers[i] ?? null))
+  const finishing = !!busy && busy !== 'auto'
   function cancel(event?: { preventDefault(): void }) {
     event?.preventDefault()
-    if (!busy && (!changed || window.confirm('Discard unsaved answers?'))) close()
+    if (!saving.current && (!changed || window.confirm('Discard unsaved answers?'))) close()
   }
-  async function persist(action: 'save' | 'submit') {
-    if (busy) return
+
+  // Serialize all writes with the revision that produced the visible draft.
+  // Answers stay editable during autosaves. Any edits made in flight are
+  // scheduled against the newly acknowledged revision, never an older one.
+  async function persist(action: 'save' | 'submit' | 'auto') {
+    if (saving.current) return
+    if (action === 'save' && !changed) return close()
+    saving.current = true
     setBusy(action)
     setError('')
+    setRetry(false)
+    const draftRevision = saved?.revision ?? 0
     try {
       await write(
         'attempts',
-        { quizId: quiz.id, answers, action, attemptNumber, draftRevision: quiz.draft?.revision ?? 0 },
+        {
+          quizId: quiz.id,
+          answers,
+          action: action === 'auto' ? 'save' : action,
+          attemptNumber,
+          draftRevision,
+        },
         'POST',
-        action === 'save' ? 'Quiz progress saved' : 'Quiz submitted',
+        action === 'auto' ? undefined : action === 'save' ? 'Quiz progress saved' : 'Quiz submitted',
       )
-      close()
+      if (action === 'auto')
+        setSaved({ revision: draftRevision + 1, answers, savedAt: new Date().toISOString() })
+      else close()
     } catch (err) {
-      setError((err as Error).message)
+      const failure = err as Error & { status?: number }
+      const again =
+        action === 'auto' &&
+        (!failure.status || failure.status >= 500 || failure.message.startsWith('A record changed while'))
+      setRetry(again)
+      setError(again ? 'Autosave interrupted. Keep this page open while we retry.' : failure.message)
     } finally {
+      saving.current = false
       setBusy(undefined)
     }
   }
+  useEffect(() => {
+    if (!changed) return
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [changed])
+  useEffect(() => {
+    if (!changed || busy || (error && !retry)) return
+    const flush = () => void persist('auto')
+    const hide = () => {
+      if (document.hidden) flush()
+    }
+    const timer = window.setTimeout(flush, retry ? 5000 : 650)
+    document.addEventListener('visibilitychange', hide)
+    window.addEventListener('online', flush)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', hide)
+      window.removeEventListener('online', flush)
+    }
+  }, [answers, saved, busy, changed, error, retry])
+  const status =
+    busy === 'auto'
+      ? 'Saving answers…'
+      : changed
+        ? 'Unsaved changes'
+        : saved
+          ? 'Saved at ' + new Date(saved.savedAt).toLocaleTimeString()
+          : 'Autosave is on'
   return (
     <Modal
       wide
@@ -310,7 +368,7 @@ function TakeQuiz({ quiz, write, close }: Controls & { quiz: Quiz }) {
             <p>
               Attempt {attemptNumber} of {quiz.maxAttempts}.{' '}
               {quiz.maxAttempts > 1 && 'Your highest score counts. '}
-              Save and exit to finish later while the quiz is open.
+              Answers save automatically. You can resume while this quiz is open.
             </p>
             <small>Submitting locks your answers for this attempt.</small>
           </div>
@@ -330,7 +388,7 @@ function TakeQuiz({ quiz, write, close }: Controls & { quiz: Quiz }) {
                     name={'answer' + i}
                     value={j}
                     checked={answers[i] === j}
-                    disabled={!!busy}
+                    disabled={finishing}
                     onChange={() => setAnswers(answers.map((value, index) => (index === i ? j : value)))}
                   />
                   <span>{option}</span>
@@ -346,12 +404,12 @@ function TakeQuiz({ quiz, write, close }: Controls & { quiz: Quiz }) {
             </div>
           )}
           <small aria-live="polite">
-            {answered} of {quiz.count} answered
+            {answered} of {quiz.count} answered · {status}
           </small>
           <button
             type="button"
             className="secondary"
-            disabled={!!busy || !changed}
+            disabled={!!busy || (!changed && !saved)}
             onClick={() => persist('save')}
           >
             {busy === 'save' ? 'Saving…' : 'Save and exit'}

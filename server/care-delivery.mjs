@@ -7,10 +7,10 @@ import { recordAlerts, sendAlerts } from './care-sms.mjs'
 
 // Only invoked for a batch whose Submitting markers have already committed.
 // Reapply delivery results to the latest snapshot, never repeat the network send.
-export async function commitAlerts(jobs, { key, load, save, folder, demo }, send) {
+export async function commitAlerts(jobs, { key, load, save, folder, demo, site = '' }, send) {
   if (demo !== false || !jobs?.length) return
   try {
-    const results = await sendAlerts(jobs, send)
+    const results = await sendAlerts(jobs, send, site)
     for (let attempt = 0; attempt < 3; attempt++) {
       const file = await load(key, { access: 'private', useCache: false })
       if (!file?.blob?.etag) return
@@ -18,7 +18,9 @@ export async function commitAlerts(jobs, { key, load, save, folder, demo }, send
       await writeFile(dbPath, gunzipSync(new Uint8Array(await new Response(file.stream).arrayBuffer())))
       const db = new DatabaseSync(dbPath)
       try {
-        recordAlerts(db, results)
+        if (site)
+          await (await import('./network.mjs')).withSchool(db, site, (child) => recordAlerts(child, results))
+        else recordAlerts(db, results)
       } finally {
         db.close()
       }

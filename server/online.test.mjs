@@ -239,3 +239,125 @@ test('Stripe setup blocks live cards in demo mode and allows verified expiration
   assert.equal(view(student).balances[0].pending, false)
   assert.equal(readState(db, false, student.id).learning.fees[0].payments.length, 0)
 })
+
+test('partial card checkout uses the reviewed amount, rechecks the balance, and allows a later payment', async (t) => {
+  const { session, calls } = mockStripe(t)
+  const { admin, student, parent, config, post, patch, view } = setup(t)
+  await post(admin, { ...config, card: true })
+  const card = {
+    action: 'submit',
+    feeId: 'FEE-001',
+    revision: 1,
+    method: 'card',
+    amountMinor: 2345,
+    expectedBalanceMinor: 12500,
+  }
+  await assert.rejects(post(student, { ...card, expectedBalanceMinor: 12000 }), { status: 409 })
+  await assert.rejects(post(parent, { ...card, amountMinor: 12501 }), { status: 409 })
+  assert.equal(calls.length, 0)
+  session.amount_total = card.amountMinor
+  await post(parent, card)
+  assert.equal(calls[0].body.get('line_items[0][price_data][unit_amount]'), '2345')
+  assert.equal(view(student).balances[0].pending, true)
+  Object.assign(session, { payment_status: 'paid', status: 'complete', payment_intent: 'pi_abc' })
+  await Promise.all([patch(parent, 'verify'), patch(admin, 'verify')])
+  assert.equal(view(student).balances[0].balanceMinor, 10155)
+  await assert.rejects(post(student, card), { status: 409 })
+  Object.assign(session, {
+    id: 'cs_live_next',
+    amount_total: 10155,
+    payment_status: 'unpaid',
+    status: 'open',
+  })
+  await post(student, { ...card, amountMinor: 10155, expectedBalanceMinor: 10155 })
+  Object.assign(session, { payment_status: 'paid', status: 'complete', payment_intent: 'pi_def' })
+  await patch(student, 'verify', 'OPN-002')
+  assert.equal(view(student).balances.length, 0)
+  assert.equal(view(admin).requests.length, 2)
+  assert.equal(view(parent).requests.length, 1)
+})
+
+test('demo one-time cards are opt-in, cannot run live and never call an external service', async (t) => {
+  const { db, admin, student, parent, config, other, post, view } = setup(t)
+  const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected provider call'))
+  const simulate = { ...config, simulateCards: true }
+  await assert.rejects(post(admin, simulate), { status: 409 })
+  db.exec("UPDATE school SET mode='demo'")
+  await post(admin, simulate)
+  assert.equal(view(student).simulateCards, true)
+  const card = {
+    action: 'submit',
+    feeId: 'FEE-001',
+    revision: 1,
+    method: 'card',
+    amountMinor: 3000,
+    expectedBalanceMinor: 12500,
+    simulate: true,
+  }
+  await assert.rejects(post(student, { ...card, simulate: false }), { status: 409 })
+  await assert.rejects(post(other, card), { status: 404 })
+  await post(parent, card)
+  await assert.rejects(post(parent, card), { status: 409 })
+  const request = view(parent).requests[0]
+  assert.equal(request.simulated, 1)
+  assert.equal(request.checkoutUrl, null)
+  assert.equal(view(student).balances[0].balanceMinor, 9500)
+  const refund = {
+    action: 'refund',
+    requestId: request.id,
+    paymentId: request.paymentId,
+    amountMinor: 3000,
+    refundMinor: 1000,
+    reason: 'Simulation',
+    confirm: true,
+  }
+  await post(admin, refund)
+  assert.equal(view(student).balances[0].balanceMinor, 10500)
+  assert.equal(view(parent).requests[0].refundableMinor, 2000)
+  db.exec("UPDATE school SET mode='live'")
+  assert.equal(view(student).simulateCards, false)
+  await assert.rejects(post(parent, { ...card, expectedBalanceMinor: 10500 }), { status: 409 })
+  assert.equal(fetch.mock.callCount(), 0)
+})
+
+test('partial transfer refunds reissue receipts, retain payer privacy and restore only the authorized amount', async (t) => {
+  const { db, admin, student, parent, post, patch, view, config, transfer } = setup(t)
+  await post(admin, config)
+  await post(parent, transfer)
+  await patch(admin, 'approve')
+  const refund = {
+    action: 'refund',
+    requestId: 'OPN-001',
+    paymentId: 'PAY-001',
+    confirm: true,
+    reason: 'One term returned',
+    bankReference: 'ret-1',
+    amountMinor: 7500,
+    refundMinor: 1250,
+  }
+  await assert.rejects(post(parent, refund), { status: 403 })
+  for (const refundMinor of [0, -10, 7501, 0.5, '1250', null])
+    await assert.rejects(post(admin, { ...refund, refundMinor }), { status: 400 })
+  await post(admin, refund)
+  await assert.rejects(post(admin, refund), { status: 409 })
+  assert.equal(view(parent).balances[0].balanceMinor, 6250)
+  const approved = view(parent).requests[0]
+  assert.equal(approved.refundableMinor, 6250)
+  assert.equal(approved.refundHistory[0].reference, null)
+  assert.equal(approved.refundHistory[0].paymentId, 'PAY-001')
+  assert.equal(approved.paymentId, 'PAY-002')
+  assert.equal(view(admin).requests[0].refundHistory[0].reference, 'Bank ret-1')
+  assert.equal(view(student).requests.length, 0)
+  const receipts = readState(db, false, student.id).learning.fees[0].payments
+  assert.equal(receipts.length, 2)
+  assert.equal(receipts[0].amountMinor, 6250)
+  assert.equal(receipts[1].voided, true)
+  assert.ok(receipts.every((p) => p.reference === 'Bank transfer'))
+  const rest = { ...refund, paymentId: approved.paymentId, amountMinor: 6250, refundMinor: 6250 }
+  await assert.rejects(post(admin, { ...rest, bankReference: 'RET-1' }), { status: 409 })
+  await post(admin, { ...rest, bankReference: 'ret-2' })
+  assert.equal(view(student).balances[0].balanceMinor, 12500)
+  assert.equal(view(parent).requests[0].status, 'Refunded')
+  assert.equal(view(parent).requests[0].refundHistory.length, 1)
+  assert.equal(view(parent).requests[0].refundMinor, 6250)
+})

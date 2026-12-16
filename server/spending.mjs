@@ -1,3 +1,5 @@
+import { refreshInvoice } from './invoice-links.mjs'
+import { assignBranch, owner } from './office-scope.mjs'
 import { nextId, transaction } from './database.mjs'
 import { field, RequestError } from './validation.mjs'
 import { schoolSession } from './academics.mjs'
@@ -18,7 +20,7 @@ export const schema = `
   );
   CREATE INDEX IF NOT EXISTS spending_by_requester ON expense_requests(requesterId,status);
 `
-function required(db) {
+export function required(db) {
   return Boolean(db.prepare('SELECT required FROM approval_policy WHERE id=1').get()?.required)
 }
 function privileges(db, user) {
@@ -35,9 +37,9 @@ export function read(db, user) {
   const permissions = privileges(db, user)
   const requests = db
     .prepare(
-      `SELECT r.*,s.name sessionName,coalesce(t.voided,0) voided
+      `SELECT r.*,b.branchId,s.name sessionName,coalesce(t.voided,0) voided
     FROM expense_requests r JOIN academic_sessions s ON s.id=r.sessionId
-    LEFT JOIN ledger_transactions t ON t.id=r.transactionId
+    LEFT JOIN branch_records b ON b.recordId=r.id LEFT JOIN ledger_transactions t ON t.id=r.transactionId
     WHERE ? OR r.requesterId=? ORDER BY (r.status='Pending') DESC,r.rowid DESC`,
     )
     .all(+permissions.review, user.id)
@@ -47,6 +49,8 @@ export function read(db, user) {
 export function checkLedger(db, id, input) {
   const row = id && db.prepare('SELECT type FROM ledger_transactions WHERE id=?').get(id)
   if (row && input.voided === true) return
+  if (row && db.prepare('SELECT 1 FROM invoice_history WHERE transactionId=?').get(id))
+    throw new RequestError('Void this linked payment in Finance before recording a correction.', 409)
   if (row && db.prepare('SELECT 1 FROM expense_requests WHERE transactionId=?').get(id))
     throw new RequestError(
       'Approved expenses are locked. Void this entry and submit a corrected request.',
@@ -56,6 +60,25 @@ export function checkLedger(db, id, input) {
     throw new RequestError('Submit the expense for approval first.', 409)
 }
 
+export function requestExpense(db, user, input) {
+  if (!privileges(db, user).submit) throw new RequestError('You cannot submit expenses.', 403)
+  const session = schoolSession(db, input.sessionId)
+  if (user.role === 'teacher' && !session.active) throw new RequestError('Use the active academic year.')
+  if (input.type !== 'expense') throw new RequestError('Only expenses can be submitted.')
+  const [, name, category, date, value, reference] = validate(input, null, session)
+  const actor = db.prepare('SELECT name FROM users WHERE id=?').get(user.id)?.name
+  const id = nextId(db, 'expense')
+  const branchId =
+    user.role === 'teacher'
+      ? db.prepare('SELECT branchId FROM branch_teachers WHERE teacherId=?').get(user.id)?.branchId
+      : input.branchId
+  assignBranch(db, id, branchId)
+  db.prepare(
+    `INSERT INTO expense_requests(id,sessionId,requesterId,requester,submitted,name,category,date,amountMinor,reference)
+        VALUES(?,?,?,?,?,?,?,?,?,?)`,
+  ).run(id, session.id, user.id, actor, new Date().toISOString(), name, category, date, value, reference)
+  return id
+}
 export function edit(db, user, method, collection, id, input) {
   if (!['admin', 'teacher'].includes(user.role)) throw new RequestError('Access denied.', 403)
   const permissions = privileges(db, user)
@@ -71,18 +94,7 @@ export function edit(db, user, method, collection, id, input) {
     }
     const actor = db.prepare('SELECT name FROM users WHERE id=?').get(user.id)?.name
     const now = new Date().toISOString()
-    if (method === 'POST' && !id) {
-      if (!permissions.submit) throw new RequestError('You cannot submit expenses.', 403)
-      const session = schoolSession(db, input.sessionId)
-      if (user.role === 'teacher' && !session.active) throw new RequestError('Use the active academic year.')
-      if (input.type !== 'expense') throw new RequestError('Only expenses can be submitted.')
-      const [, name, category, date, value, reference] = validate(input, null, session)
-      db.prepare(
-        `INSERT INTO expense_requests(id,sessionId,requesterId,requester,submitted,name,category,date,amountMinor,reference)
-        VALUES(?,?,?,?,?,?,?,?,?,?)`,
-      ).run(nextId(db, 'expense'), session.id, user.id, actor, now, name, category, date, value, reference)
-      return
-    }
+    if (method === 'POST' && !id) return requestExpense(db, user, input)
     if (method !== 'PATCH' || !id) throw new RequestError('Method not allowed.', 405)
     const row = db.prepare('SELECT * FROM expense_requests WHERE id=?').get(id)
     const own = row?.requesterId === user.id
@@ -105,6 +117,7 @@ export function edit(db, user, method, collection, id, input) {
         amountMinor,
         reference,
         sessionId,
+        branchId: owner(db, id),
       })
       transactionId = posting.id
       db.prepare("INSERT INTO activity(kind,name,action,time) VALUES ('transaction',?,?,?)").run(
@@ -123,6 +136,10 @@ export function edit(db, user, method, collection, id, input) {
       now,
       transactionId,
       id,
+    )
+    refreshInvoice(
+      db,
+      db.prepare('SELECT invoiceId FROM invoice_allocations WHERE expenseId=?').get(id)?.invoiceId,
     )
   })
 }

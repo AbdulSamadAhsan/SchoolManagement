@@ -10,6 +10,8 @@ self.addEventListener('push', (event) => {
       {
         body: 'Sign in to view this update in Notification center.',
         icon: '/classwell.svg',
+        data:
+          typeof data?.school === 'string' && /^[a-z][a-z0-9-]{2,31}$/.test(data.school) ? data.school : '',
         tag: typeof data?.tag === 'string' ? 'classwell-' + data.tag : undefined,
       },
     ),
@@ -18,5 +20,10 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
   // A fresh page checks the current session and avoids replacing unsaved work.
-  event.waitUntil(self.clients.openWindow('/#dispatch'))
+  event.waitUntil(
+    self.clients.openWindow(
+      (event.notification.data ? '/?school=' + encodeURIComponent(event.notification.data) : '/') +
+        '#dispatch',
+    ),
+  )
 })

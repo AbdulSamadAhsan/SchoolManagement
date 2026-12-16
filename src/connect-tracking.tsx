@@ -331,6 +331,12 @@ function LiveBus({
               This will share the current device’s precise location on {route.name} with administrators, the
               assigned transporter and parents of students on this route.
             </p>
+            {actions.school.fleet?.traffic && (
+              <p>
+                For traffic estimates, this school sends the bus location and pinned stop coordinates to
+                Google Maps. Names and school IDs stay private.
+              </p>
+            )}
             <p>
               Choose Share location only on an authorized device on the bus. Sharing ends when you stop it,
               leave the page, or reach two hours.

@@ -54,6 +54,9 @@ function actuals(db) {
  SELECT sessionId,'expense','Salaries',CASE WHEN paidOn IS NOT NULL THEN baseMinor+allowancesMinor-deductionsMinor ELSE 0 END,
  CASE WHEN paidOn IS NULL THEN baseMinor+allowancesMinor-deductionsMinor ELSE 0 END FROM payroll
  UNION ALL
+ SELECT sessionId,'expense','Salaries',CASE WHEN paidOn IS NOT NULL THEN baseMinor+allowancesMinor-deductionsMinor ELSE 0 END,
+ CASE WHEN paidOn IS NULL THEN baseMinor+allowancesMinor-deductionsMinor ELSE 0 END FROM support_payroll
+ UNION ALL
  SELECT sessionId,'expense',category,0,amountMinor FROM expense_requests WHERE status='Pending'
  ) GROUP BY sessionId,type,category COLLATE NOCASE ORDER BY category COLLATE NOCASE
  `,

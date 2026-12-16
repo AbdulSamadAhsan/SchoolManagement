@@ -4,9 +4,10 @@ import * as wellbeing from './wellbeing.mjs'
 import * as personnel from './personnel.mjs'
 import * as purchasing from './purchasing.mjs'
 import * as carry from './carry.mjs'
+import * as transcripts from './transcripts.mjs'
 import * as graduates from './graduates.mjs'
 import * as network from './network.mjs'
-import { sessionToken, schedulerEnabled } from './school-scope.mjs'
+import { sessionToken, services, schoolServices, siteId } from './school-scope.mjs'
 import * as policy from './policy.mjs'
 import * as transporters from './transporters.mjs'
 import * as transportReports from './transport-reports.mjs'
@@ -143,7 +144,9 @@ async function readBody(req, path) {
     path === '/api/workbooks'
       ? 1024 * 1024
       : 128 * 1024 +
-        (/^\/api\/(?:coursework|submissions|lectures|apply|intake)(?:\/|$)/.test(path) ? 4 * 1024 * 1024 : 0)
+        (/^\/api\/(?:coursework|submissions|lectures|apply|intake|assessment)(?:\/|$)/.test(path)
+          ? 4 * 1024 * 1024
+          : 0)
   let text = ''
   if (req.body !== undefined) {
     text = typeof req.body === 'string' ? req.body : JSON.stringify(req.body)
@@ -172,7 +175,8 @@ function session(db, req, res, code) {
   const current = db
     .prepare(
       `
-    SELECT u.id,u.role,u.name,s.expires FROM sessions s JOIN users u ON u.id=s.userId
+    SELECT u.id,u.role,u.name,s.expires,a.roleId AS staffRoleId FROM sessions s JOIN users u ON u.id=s.userId
+    LEFT JOIN office_selections a ON s.tokenHash=a.tokenHash AND s.userId=a.userId
     WHERE s.tokenHash=? AND s.expires>? AND (u.role<>'transporter' OR EXISTS (SELECT 1 FROM transporter_accounts a WHERE a.userId=u.id AND a.enabled=1))
   `,
     )
@@ -181,12 +185,13 @@ function session(db, req, res, code) {
   return {
     current,
     state(demo, userId, feeSessionId) {
-      const state = readState(db, demo, userId, feeSessionId)
+      const state = readState(db, demo, userId, feeSessionId, current?.staffRoleId)
       if (state.user) state.sessionExpiresAt = expires
       return state
     },
     tokenHash,
     change(userId) {
+      if (current) current.staffRoleId = null
       db.prepare('DELETE FROM sessions WHERE tokenHash=? OR expires<=?').run(tokenHash, Date.now())
       const nextToken = userId ? randomBytes(32).toString('hex') : ''
       if (userId) {
@@ -224,55 +229,98 @@ function login(db, failures, input) {
   return user.id
 }
 
-async function notify(db, files, user) {
-  const jobs = dispatch.claim(db, user)
+async function notify(db, files, user, onlySOS = false) {
+  const jobs = dispatch.claim(db, user, onlySOS)
   if (!jobs.length) return
-  if (files?.afterDispatch) files.afterDispatch(jobs)
+  if (files?.afterDispatch) files.afterDispatch(jobs, siteId(db))
   else await dispatch.deliver(db, jobs)
 }
 
-export function createApi(db, demo, failures = new Map(), files, code = '') {
+async function runSchoolJobs(db, hooks) {
+  db.prepare('DELETE FROM portfolio_links WHERE expires<=?').run(Date.now())
+  db.prepare('DELETE FROM auth_email WHERE expires<=?').run(Date.now())
+  db.prepare('DELETE FROM auth_pending WHERE expires<=?').run(Date.now())
+  const jobs = [
+    ['payments', () => settlement.runDue(db)],
+    ['payroll', () => treasury.runDue(db)],
+    [
+      'notifications',
+      async () => {
+        dispatch.schedule(db)
+        await notify(db, hooks)
+      },
+    ],
+  ]
+  const failed = []
+  for (const [label, execute] of jobs) {
+    try {
+      await execute()
+    } catch {
+      console.warn('Scheduled task failed', label)
+      failed.push(label)
+    }
+  }
+  return { completed: jobs.length - failed.length, failed }
+}
+
+export function createApi(db, demo, failures = new Map(), files, code = '', hooks = files) {
   return async function api(req, res, path) {
-    if (!code && req.headers['x-classwell-school']) {
-      const site = network.schoolCode(req)
+    // Stripe sets a target URL, not custom headers. Authenticate against
+    // the selected school's own webhook secret after opening its database.
+    const querySchool =
+      !code && (path === '/api/stripehook' || path === '/api/daily')
+        ? new URL(req.url || '/', 'https://classwell.invalid').searchParams.get('school')
+        : null
+    if (!code && (querySchool !== null || req.headers['x-classwell-school'])) {
+      const header = network.schoolCode(req)
+      const site =
+        querySchool === null ? header : network.schoolCode({ headers: { 'x-classwell-school': querySchool } })
+      if (!site || (header && header !== site)) throw new RequestError('Invalid school link.', 400)
       return network.withSchool(db, site, async (child) =>
-        createApi(child, demo, failures, undefined, site)(req, res, path),
+        createApi(child, demo, failures, undefined, site, hooks)(req, res, path),
       )
     }
     let method = req.method
     if (path === '/api/demo') throw new RequestError('Demo access is disabled.', 403)
     if (method === 'POST' && path === '/api/stripehook') return settlement.webhook(db, req)
     if (method === 'GET' && path === '/api/daily') {
-      const token = process.env.CRON_SECRET
-      if (!schedulerEnabled(db) || req.headers.authorization !== 'Bearer ' + token)
+      const token = services(db).CRON_SECRET
+      if (!token || req.headers.authorization !== 'Bearer ' + token)
         throw new RequestError('Scheduled job authorization required.', 403)
-      db.prepare('DELETE FROM portfolio_links WHERE expires<=?').run(Date.now())
-      db.prepare('DELETE FROM auth_email WHERE expires<=?').run(Date.now())
-      db.prepare('DELETE FROM auth_pending WHERE expires<=?').run(Date.now())
-      const jobs = [
-        ['payments', () => settlement.runDue(db)],
-        ['payroll', () => treasury.runDue(db)],
-        [
-          'notifications',
-          async () => {
-            dispatch.schedule(db)
-            await notify(db, files)
-          },
-        ],
-      ]
-      const failed = []
-      for (const [label, execute] of jobs) {
-        try {
-          await execute()
-        } catch {
-          console.warn('Scheduled task failed', label)
-          failed.push(label)
+      // An optional frequent check processes only transport escalations for
+      // the selected school. It never starts payments, payroll or other jobs.
+      const task = new URL(req.url || '/', 'https://classwell.invalid').searchParams.get('task')
+      if (task === 'sos') {
+        await notify(db, hooks, undefined, true)
+        return { completed: 1, failed: [] }
+      }
+      if (task !== null) throw new RequestError('Unknown scheduled task.', 400)
+      const report = await runSchoolJobs(db, hooks)
+      if (!siteId(db)) {
+        const schools = db.prepare('SELECT code FROM network_schools WHERE enabled=1 ORDER BY code').all()
+        for (const { code: childCode } of schools) {
+          if (schoolServices(childCode).RUN_DAILY !== 'true') continue
+          const pending = []
+          try {
+            const summary = await network.withSchool(db, childCode, (child) =>
+              runSchoolJobs(
+                child,
+                hooks?.afterDispatch ? { afterDispatch: (jobs) => pending.push(...jobs) } : undefined,
+              ),
+            )
+            if (pending.length) hooks.afterDispatch(pending, childCode)
+            report.completed += summary.completed
+            if (summary.failed.length) report.failed.push(childCode)
+          } catch {
+            report.failed.push(childCode)
+          }
         }
       }
-      return { completed: jobs.length - failed.length, failed }
+      return report
     }
     let input = method === 'GET' ? {} : await readBody(req, path)
     if (method === 'POST' && path === '/api/terminal') return policy.terminal(db, req, input)
+    if (method === 'POST' && path === '/api/verifytranscript') return transcripts.verify(db, input)
     const auth = session(db, req, res, code)
     if (
       auth.current &&
@@ -292,7 +340,7 @@ export function createApi(db, demo, failures = new Map(), files, code = '') {
     if (method === 'GET' && path === '/api/website') return registry.publicSite(db)
     if (method === 'POST' && path === '/api/exhibit') return showcase.exhibit(db, input)
     if (method === 'POST' && path === '/api/intake') return intake.track(db, input, req, files)
-    if (method === 'POST' && path === '/api/recovery') return security.recover(db, input, demo, files)
+    if (method === 'POST' && path === '/api/recovery') return security.recover(db, input, demo, hooks)
     const actor =
       path === '/api/login'
         ? typeof input.email === 'string'
@@ -303,8 +351,10 @@ export function createApi(db, demo, failures = new Map(), files, code = '') {
           : auth.current
     if (actor?.id.startsWith('OFC-'))
       actor.roleName = db
-        .prepare('SELECT r.name FROM office_members m JOIN access_roles r ON r.id=m.roleId WHERE m.userId=?')
-        .get(actor.id)?.name
+        .prepare(
+          'SELECT r.name FROM office_members m JOIN access_roles r ON r.id=coalesce(?,m.roleId) WHERE m.userId=?',
+        )
+        .get(actor.staffRoleId ?? null, actor.id)?.name
     return trace(db, actor, path, method, input, async () => {
       if (method === 'POST' && path === '/api/apply') return registry.applyPublic(db, input, req, files)
       let userId = auth.current?.id
@@ -315,6 +365,15 @@ export function createApi(db, demo, failures = new Map(), files, code = '') {
         userId = auth.change(login(db, failures, input))
       } else {
         if (!userId) throw new RequestError('Please sign in to continue.', 401)
+        if (
+          req.headers['x-classwell-role'] &&
+          req.headers['x-classwell-role'] !== control.delegation(db, auth.current)?.roleId
+        )
+          throw new RequestError('Your active role changed. Reload this page and try again.', 409)
+        if (method === 'POST' && path === '/api/switchrole') {
+          auth.current.staffRoleId = control.switchRole(db, auth, input)
+          return auth.state(demo, userId)
+        }
         if (method === 'POST' && path === '/api/security') {
           if (input.action === 'disable' && policy.required(db, auth.current))
             throw new RequestError('The school requires two-step verification for your role.', 403)
@@ -325,7 +384,7 @@ export function createApi(db, demo, failures = new Map(), files, code = '') {
         } else {
           const family = path.match(/^\/api\/family\/(STU-\d+)(?:\/(ACY-\d+))?$/)
           if (family && method === 'GET') return readFamily(db, auth.current, family[1], family[2])
-          const attachment = path.match(/^\/api\/childfiles\/(STU-\d+)\/((?:ANS|CWK|HST)-\d+)$/)
+          const attachment = path.match(/^\/api\/childfiles\/(STU-\d+)\/((?:ANS|CWK|HST|AUX)-\d+)$/)
           if (attachment && method === 'GET')
             return downloadChildFile(db, auth.current, attachment[1], attachment[2], files)
           const route = path.match(/^\/api\/([a-z]+)(?:\/([A-Z]+-\d+))?$/)
@@ -390,13 +449,19 @@ export function createApi(db, demo, failures = new Map(), files, code = '') {
           if (Object.hasOwn(portalRoles, collection)) {
             if (!portalRoles[collection].includes(role)) throw new RequestError('Access denied.', 403)
           } else if (role !== 'admin') throw new RequestError('Administrator access required.', 403)
+          if (
+            method === 'POST' &&
+            collection === 'graduates' &&
+            ['document', 'preview'].includes(input.action)
+          )
+            return transcripts.inspect(db, auth.current, input)
           if (collection === 'intakefile' && id) {
             const data = await intake.manage(db, auth.current, method, id, input, files)
             return method === 'GET' ? data : auth.state(demo, userId)
           }
           if (method === 'POST' && path === '/api/showcase') return showcase.manage(db, auth.current, input)
           if (method === 'POST' && path === '/api/assistant')
-            return assistant.ask(db, auth.current, input, files)
+            return assistant.ask(db, auth.current, input, hooks, () => auth.state(demo, userId))
           if (method === 'POST' && path === '/api/coach') return mentor.coach(db, auth.current, input)
           if (method === 'POST' && path === '/api/lectures')
             return studio.lectures(db, auth.current, input, files)
@@ -406,6 +471,8 @@ export function createApi(db, demo, failures = new Map(), files, code = '') {
             if (['tracking', 'discussions', 'replies'].includes(collection))
               return connect.readDetail(db, auth.current, collection, id)
             if (collection === 'chat') return readChat(db, auth.current, id)
+            if (collection === 'assessment' && id.startsWith('EVD-'))
+              return assessment.downloadEvidence(db, auth.current, id, files)
             if (collection === 'files') return downloadFile(db, auth.current, id, files)
             if (collection === 'messages') return readThread(db, auth.current, id)
             if (collection === 'fees' || collection === 'myfees') return auth.state(demo, userId, id)
@@ -425,15 +492,33 @@ export function createApi(db, demo, failures = new Map(), files, code = '') {
           else if (Object.hasOwn(officeEditors, collection)) {
             await officeEditors[collection](db, auth.current, method, collection, id, input, req, files)
           } else editRecord(db, method, collection, id, input)
-          if (['tracking', 'dispatch', 'coursework', 'notices'].includes(collection)) {
-            if (collection === 'tracking' && input.action !== 'stop') dispatch.arrivals(db, id)
+          if (
+            [
+              'tracking',
+              'dispatch',
+              'coursework',
+              'notices',
+              'meetings',
+              'exams',
+              'assessment',
+              'quizzes',
+              'studyplans',
+              'marks',
+              'fleet',
+            ].includes(collection)
+          ) {
+            if (collection === 'tracking' && input.action !== 'stop') {
+              dispatch.arrivals(db, id)
+              await fleet.updateTraffic(db, id)
+            }
             if (['coursework', 'notices'].includes(collection)) dispatch.schedule(db)
-            await notify(db, files, auth.current)
+            if (collection === 'studyplans') dispatch.studyReminders(db, auth.current)
+            await notify(db, hooks, auth.current, collection === 'fleet')
           }
           if (['attendance', 'register'].includes(collection)) {
             const jobs = care.claimAlerts(db)
             if (jobs.length) {
-              if (files?.afterAttendance) files.afterAttendance(jobs)
+              if (hooks?.afterAttendance) hooks.afterAttendance(jobs, siteId(db))
               else await care.deliverAlerts(db, jobs)
             }
           }

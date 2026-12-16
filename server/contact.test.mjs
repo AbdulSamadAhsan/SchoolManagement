@@ -242,3 +242,57 @@ test('new timetable and leave conflicts hide offers and prevent stale bookings o
   assert.throws(() => send(teacher, { ...offer, startsAt: day + 'T23:45:00.000Z' }), { status: 409 })
   send(teacher, { ...offer, startsAt: day + 'T23:30:00.000Z' })
 })
+
+test('confirmed meeting survives withdrawal, rejection and conflicts until a second person agrees', async (t) => {
+  const { db, post, patch, view, request } = setup(t)
+  const dispatch = await import('./dispatch.mjs')
+  dispatch.edit(db, parent, 'POST', 'dispatch', null, {
+    action: 'settings',
+    revision: 0,
+    push: true,
+    email: true,
+    routing: { meetings: { push: true, email: false } },
+  })
+  post(parent, 'meetings', request)
+  const current = () => view(parent).meetings[0]
+  const id = current().id
+  const change = (user, action, other = {}) =>
+    patch(user, 'meetings', id, { action, revision: current().revision, ...other })
+  change(teacher, 'accept')
+  const original = current()
+  const next = { startsAt: tomorrow(120), minutes: 45, location: 'Library', response: 'Different time?' }
+  change(teacher, 'reschedule', next)
+  assert.equal(current().startsAt, original.startsAt)
+  assert.equal(current().change.startsAt, next.startsAt)
+  assert.equal(current().status, 'Scheduled')
+  assert.equal(current().change.note, next.response)
+  assert.throws(() => change(teacher, 'acceptChange'), { status: 403 })
+  assert.throws(() => change(parent, 'withdrawChange'), { status: 403 })
+  assert.throws(() => change(parent, 'reschedule', next), { status: 409 })
+  assert.throws(() => post(parent, 'meetings', request), { status: 409 })
+  post(teacher, 'meetings', { ...next, action: 'offer' })
+  assert.throws(() => change(parent, 'acceptChange'), { status: 409 })
+  post(teacher, 'meetings', { action: 'withdraw', slotId: view(teacher).meetingSlots[0].id })
+  change(parent, 'declineChange')
+  assert.equal(current().change, undefined)
+  assert.equal(current().startsAt, original.startsAt)
+  change(parent, 'reschedule', next)
+  change(parent, 'withdrawChange')
+  assert.equal(current().change, undefined)
+  assert.equal(current().startsAt, original.startsAt)
+  change(teacher, 'reschedule', next)
+  change(parent, 'acceptChange')
+  assert.equal(current().location, 'Library')
+  assert.equal(current().startsAt, next.startsAt)
+  assert.equal(current().change, undefined)
+  assert.throws(() => change(parent, 'acceptChange'), { status: 409 })
+  dispatch.claim(db)
+  const inbox = (user) => dispatch.read(db, user).dispatch.items.filter((i) => i.topic === 'meetings')
+  assert.ok(inbox(parent).length >= 2)
+  assert.equal(inbox(parent)[0].mailStatus, 'Off')
+  assert.equal(inbox(parent)[0].pushStatus, 'Demo')
+  assert.match(inbox(teacher)[0].detail, /confirmed/)
+  db.exec("DELETE FROM teacher_subjects WHERE teacherId='TCH-001'")
+  assert.deepEqual(inbox(teacher), [])
+  assert.deepEqual(inbox(parent), [])
+})

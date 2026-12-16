@@ -1,3 +1,4 @@
+import { BranchField, branchName } from './office-branch'
 import { useState, useEffect } from 'react'
 import { Download, KeyRound, Pencil, Plus, RefreshCw, Search, Trash2, UserPlus } from 'lucide-react'
 import { request, type Actions } from './model'
@@ -23,9 +24,11 @@ interface Officer {
   enabled: boolean
   revision: number
   roleId: string
+  additionalRoleIds: string[]
   branchId: string | null
 }
 interface Expense {
+  branchId?: string | null
   id: string
   sessionName: string
   requesterId: string
@@ -62,7 +65,12 @@ export interface GovernanceState {
     staffPresent: number
     staffMarked: number
   }
-  officeAccess?: { grants: string[]; branch: string | null }
+  officeAccess?: {
+    grants: string[]
+    branch: string | null
+    roleId: string
+    roles: { id: string; name: string }[]
+  }
   accessControl?: {
     presets: Preset[]
     roles: Role[]
@@ -80,6 +88,8 @@ export function Access({ school, write }: Actions) {
   const isScoped = (role: Preset) => role.grants.every((key) => branchGrants.includes(key))
   const unused = presets.filter((p) => !roles.some((r) => r.name.toLowerCase() === p.name.toLowerCase()))
   const [selectedRole, selectRole] = useState('')
+  const [additional, setAdditional] = useState<string[]>([])
+  const [branch, selectBranch] = useState('')
   const [dialog, show] = useState<AccessDialog>()
   const [presetId, choosePreset] = useState('')
   const [chosen, setChosen] = useState<string[]>([])
@@ -98,13 +108,21 @@ export function Access({ school, write }: Actions) {
   const close = () => {
     show(undefined)
     selectRole('')
+    setAdditional([])
+    selectBranch('')
   }
   const who = dialog?.view === 'officer' ? dialog.officer : undefined
   const current = dialog?.view === 'role' ? dialog.role : undefined
-  const assigned = [...roles, ...unused].find((r) => r.id === (selectedRole || who?.roleId))
-  const scopedRole = assigned && isScoped(assigned)
-  const restricted = !!current && accounts.some((a) => a.roleId === current.id && a.branchId)
-  const schoolWide = !!current && accounts.some((a) => a.roleId === current.id && !a.branchId)
+  const choices = [...roles, ...unused]
+  const assigned = choices.find((r) => r.id === (selectedRole || who?.roleId))
+  const group = choices.filter((r) => r.id === assigned?.id || additional.includes(r.id))
+  const scopedRole = assigned && group.every(isScoped)
+  const needsBranch = group.some((r) => r.branchRequired)
+  const members = current
+    ? accounts.filter((a) => a.roleId === current.id || a.additionalRoleIds.includes(current.id))
+    : []
+  const restricted = members.some((a) => a.branchId)
+  const schoolWide = members.some((a) => !a.branchId)
   const exclusive = (key: string) => ['graduates', 'network'].includes(key)
   const describe = (role: Preset) =>
     options
@@ -178,14 +196,21 @@ export function Access({ school, write }: Actions) {
             <div>
               <b>{a.name}</b>
               <small>
-                {a.email} · {roles.find((r) => r.id === a.roleId)?.name} ·{' '}
-                {a.branchId ? branches.find((b) => b.id === a.branchId)?.name : 'All branches'} ·{' '}
+                {a.email} ·{' '}
+                {[a.roleId, ...a.additionalRoleIds]
+                  .map((id) => roles.find((r) => r.id === id)?.name)
+                  .join(' / ')}{' '}
+                · {a.branchId ? branches.find((b) => b.id === a.branchId)?.name : 'All branches'} ·{' '}
                 {a.enabled ? 'Active' : 'Paused'}
               </small>
             </div>
             <button
               className="secondary"
-              onClick={() => show({ view: 'officer', officer: a })}
+              onClick={() => {
+                setAdditional(a.additionalRoleIds)
+                selectBranch(a.branchId || '')
+                show({ view: 'officer', officer: a })
+              }}
               aria-label={'Edit ' + a.name}
             >
               <Pencil />
@@ -224,7 +249,7 @@ export function Access({ school, write }: Actions) {
           <SubmitForm
             close={close}
             submit={current ? 'Save changes' : 'Create role'}
-            disabled={!chosen.length}
+            disabled={!chosen.some((key) => key !== 'assistant')}
             onSave={async (d) => {
               await write(
                 current ? 'accessroles/' + current.id : 'accessroles',
@@ -323,7 +348,7 @@ export function Access({ school, write }: Actions) {
             ))}
             <p className="muted">
               Directory access includes password resets. Alumni and network access each require a dedicated
-              role.
+              account. Classwell AI summarizes only the tools selected for this role.
             </p>
           </SubmitForm>
         </Modal>
@@ -353,6 +378,7 @@ export function Access({ school, write }: Actions) {
           <SubmitForm
             close={close}
             submit={who ? 'Save changes' : 'Create account'}
+            disabled={!!branch && scopedRole === false}
             onSave={async (d) => {
               await write(
                 who ? 'officers/' + who.id : 'officers',
@@ -361,6 +387,10 @@ export function Access({ school, write }: Actions) {
                   enabled: d.get('enabled') === 'yes',
                   revision: who?.revision,
                   roleRevision: roles.find((r) => r.id === assigned?.id)?.revision,
+                  additionalRoleIds: additional,
+                  additionalRevisions: Object.fromEntries(
+                    roles.filter((r) => additional.includes(r.id)).map((r) => [r.id, r.revision]),
+                  ),
                 },
                 who ? 'PATCH' : 'POST',
                 'Staff account saved',
@@ -404,7 +434,12 @@ export function Access({ school, write }: Actions) {
                 aria-label="Role"
                 required
                 value={assigned?.id || ''}
-                onChange={(e) => selectRole(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value
+                  if (assigned && additional.includes(next))
+                    setAdditional(additional.map((id) => (id === next ? assigned.id : id)))
+                  selectRole(next)
+                }}
               >
                 <option value="" disabled>
                   Select role
@@ -412,7 +447,11 @@ export function Access({ school, write }: Actions) {
                 {!!roles.length && (
                   <optgroup label="School roles">
                     {roles.map((r) => (
-                      <option key={r.id} value={r.id}>
+                      <option
+                        key={r.id}
+                        value={r.id}
+                        disabled={!!additional.length && r.grants.some(exclusive)}
+                      >
                         {r.name}
                       </option>
                     ))}
@@ -421,7 +460,11 @@ export function Access({ school, write }: Actions) {
                 {!!unused.length && (
                   <optgroup label="Create from preset">
                     {unused.map((p) => (
-                      <option key={p.id} value={p.id}>
+                      <option
+                        key={p.id}
+                        value={p.id}
+                        disabled={!!additional.length && p.grants.some(exclusive)}
+                      >
                         {p.name}
                       </option>
                     ))}
@@ -430,17 +473,66 @@ export function Access({ school, write }: Actions) {
               </select>
               {assigned && <small>{describe(assigned)}</small>}
             </label>
+            {assigned && !assigned.grants.some(exclusive) && (
+              <details className="gov-additional">
+                <summary>Additional roles · {additional.length} selected</summary>
+                <p className="muted">
+                  Sign-in starts with {assigned.name}. Switch roles from the account menu. Only one role is
+                  active at a time and all roles share branch access.
+                </p>
+                <div className="gov-options">
+                  {choices
+                    .filter((r) => r.id !== assigned.id && !r.grants.some(exclusive))
+                    .map((r) => (
+                      <label key={r.id}>
+                        <input
+                          type="checkbox"
+                          checked={additional.includes(r.id)}
+                          disabled={
+                            !additional.includes(r.id) &&
+                            (((!!branch || needsBranch) && !isScoped(r)) || (!scopedRole && r.branchRequired))
+                          }
+                          onChange={(e) =>
+                            setAdditional(
+                              e.target.checked
+                                ? [...additional, r.id]
+                                : additional.filter((id) => id !== r.id),
+                            )
+                          }
+                        />
+                        <span>
+                          {r.name}
+                          <small>
+                            {r.branchRequired
+                              ? 'Single branch only'
+                              : isScoped(r)
+                                ? 'One or all branches'
+                                : 'School-wide'}
+                          </small>
+                        </span>
+                      </label>
+                    ))}
+                </div>
+                {group
+                  .filter((role) => additional.includes(role.id))
+                  .map((role) => (
+                    <p key={role.id} className="muted">
+                      <b>{role.name}</b> · {describe(role)}
+                    </p>
+                  ))}
+              </details>
+            )}
             <label>
               Branch access
               <select
                 name="branchId"
                 aria-label="Branch access"
-                key={assigned?.id}
-                defaultValue={scopedRole ? who?.branchId || '' : ''}
-                required={assigned?.branchRequired}
+                value={branch}
+                onChange={(e) => selectBranch(e.target.value)}
+                required={needsBranch}
               >
-                <option value="" disabled={assigned?.branchRequired}>
-                  {assigned?.branchRequired ? 'Select a branch' : 'All branches'}
+                <option value="" disabled={needsBranch}>
+                  {needsBranch ? 'Select a branch' : 'All branches'}
                 </option>
                 {branches.map((b) => (
                   <option key={b.id} value={b.id} disabled={!scopedRole}>
@@ -449,13 +541,15 @@ export function Access({ school, write }: Actions) {
                 ))}
               </select>
               <small>
-                {assigned?.branchRequired && branches.length
-                  ? 'This role requires a single branch.'
-                  : !branches.length
-                    ? 'Create a branch to limit access to one campus.'
-                    : scopedRole === false
-                      ? 'This role requires school-wide access.'
-                      : 'Branch access follows the current class and teacher rosters, including fee and staff attendance history.'}
+                {needsBranch && !scopedRole
+                  ? 'Remove incompatible additional roles before continuing.'
+                  : needsBranch && branches.length
+                    ? 'A selected role requires a single branch.'
+                    : !branches.length
+                      ? 'Create a branch to limit access to one campus.'
+                      : scopedRole === false
+                        ? 'A selected role requires school-wide access. Choose All branches to continue.'
+                        : 'Branch access follows the current class and teacher rosters, including fee and staff attendance history.'}
               </small>
             </label>
             <label>
@@ -534,6 +628,7 @@ export function Approvals({ school, write }: Actions) {
                 {row.name} · {displayAmount(row.amountMinor)}
               </b>
               <small>
+                {branchName(school, row.branchId) && branchName(school, row.branchId) + ' · '}
                 {row.id} · {row.category} · {row.requester} · {displayDate(row.date)} · {row.sessionName}
                 {row.reference ? ' · ' + row.reference : ''}
               </small>
@@ -603,6 +698,7 @@ export function Approvals({ school, write }: Actions) {
               await write(
                 'expenses',
                 {
+                  ...(d.has('branchId') ? { branchId: d.get('branchId') } : {}),
                   name: d.get('name'),
                   category: d.get('category'),
                   reference: d.get('reference'),
@@ -627,6 +723,7 @@ export function Approvals({ school, write }: Actions) {
                 ))}
               </select>
             </label>
+            <BranchField school={school} />
             <label>
               Description
               <input data-focus required name="name" maxLength={100} />

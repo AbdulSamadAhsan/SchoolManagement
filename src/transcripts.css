@@ -1,0 +1,85 @@
+.alumni-certificate {
+  padding: clamp(12px, 3vw, 26px);
+  border: 1px solid #d7e0de;
+  border-top: 5px solid #187761;
+  color: #173544;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.alumni-certificate h2,
+.alumni-certificate h3 {
+  margin: 0.4em 0;
+}
+.alumni-certificate p {
+  margin: 1em 0;
+}
+.alumni-certificate footer {
+  border-top: 1px solid #d7e0de;
+  padding-top: 14px;
+  margin-top: 14px;
+  font-size: 13px;
+}
+.alumni-certificate table {
+  min-width: 0;
+  width: 100%;
+  table-layout: fixed;
+  font-size: 14px;
+}
+.alumni-certificate :is(td, th) {
+  white-space: normal;
+  padding: 7px 5px;
+  break-inside: avoid;
+}
+.alumni-certificate :is(td, th):nth-child(2) {
+  width: 46%;
+}
+.alumni-certificate tr {
+  break-inside: avoid;
+}
+label.alumni-check {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.alumni-check input[type='checkbox'] {
+  width: 18px;
+  min-width: 18px;
+  height: 18px;
+}
+.alumni-verify {
+  width: min(92vw, 560px);
+  margin: 7vh auto;
+  line-height: 1.55;
+}
+.alumni-verify :is(form, section) {
+  display: grid;
+  gap: 16px;
+  padding-block: 14px;
+  border-top: 1px solid var(--line);
+}
+.alumni-verify input {
+  width: 100%;
+  min-width: 0;
+  margin-top: 8px;
+}
+.alumni-verify a {
+  color: #126551;
+}
+.alumni-print {
+  display: none;
+}
+@media print {
+  body:has(.alumni-print) > :not(.alumni-print),
+  body:has(.alumni-print) dialog {
+    display: none !important;
+  }
+  body:has(.alumni-print),
+  body:has(.alumni-print) .alumni-print {
+    display: block !important;
+    overflow: visible !important;
+    height: auto !important;
+  }
+  body:has(.alumni-print) dialog::backdrop {
+    display: none;
+  }
+}

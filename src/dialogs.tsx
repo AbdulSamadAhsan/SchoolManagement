@@ -172,8 +172,8 @@ function SearchDialog({ school, open, navigate }: Actions) {
             idcards: 'id cards student teacher identification print',
             library: 'library management books loans borrowing issue returns',
             inventory: 'inventory management supplies stock items',
-            staffattendance: 'teacher attendance staff register',
-            payroll: 'payroll salaries payslips salary allowances deductions',
+            staffattendance: 'teacher attendance staff register support staff attendance employee attendance',
+            payroll: 'payroll salaries payslips salary allowances deductions support staff payroll',
           }
           const term = query.toLowerCase().trim()
           return (
@@ -379,14 +379,15 @@ function Information({ school, open, navigate, about }: { about: boolean } & Act
                   <h3>How do I record attendance?</h3>
                   <p>
                     Open Attendance and choose a class for students, or open Teacher attendance for staff.
-                    Choose the date, mark the register and save. Use History to review an earlier date.
+                    Support hires appear under Support staff. Choose the date, mark the register and save. Use
+                    History to review an earlier date.
                   </p>
                 </div>
                 <div>
                   <h3>How do I prepare payroll?</h3>
                   <p>
                     In Payroll, choose a month and create a payslip. Review the attendance counts and enter
-                    salary, allowances and deductions. Mark it paid after paying the teacher separately. This
+                    salary, allowances and deductions. Mark it paid after paying the employee separately. This
                     locks the payslip.
                   </p>
                 </div>

@@ -1,3 +1,4 @@
+import { createHash as transcriptHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -1968,6 +1969,35 @@ test('alumni portal access needs a matching link and omits internal notes', asyn
   await admin('graduates', { action: 'respond', request: pending.id, response: 'Ready at the office' })
   assert.equal((await member()).graduates.requests[0].response, 'Ready at the office')
   await member('graduates', { action: 'respond', request: pending.id, response: 'Override' }, 403)
+  const preview = { action: 'preview', request: pending.id }
+  await member('graduates', preview, 403)
+  const original = await admin('graduates', preview)
+  assert.equal(original.values.name, 'Jamie')
+  const issue = {
+    action: 'issue',
+    request: pending.id,
+    confirm: true,
+    fingerprint: original.fingerprint,
+    statement: 'History 89 / 100',
+  }
+  await admin('graduates', { ...issue, fingerprint: 'stale' }, 409)
+  await member('graduates', issue, 403)
+  await admin('graduates', issue)
+  await admin('graduates', issue, 409)
+  const code = (await member()).graduates.requests[0].transcript.code
+  const data = { action: 'document', request: pending.id, code }
+  const signed = await member('graduates', data)
+  assert.equal(JSON.parse(signed.document).statement, issue.statement)
+  const publicResult = await visitor()('verifytranscript', { code })
+  assert.equal(publicResult.digest, transcriptHash('sha256').update(signed.document).digest('hex'))
+  assert.equal(publicResult.revoked, null)
+  assert.doesNotMatch(JSON.stringify(publicResult), /Jamie|History|example.test|alumnus|notes|89 \/ 100/)
+  await visitor()('verifytranscript', { code: 'invalid' }, 404)
+  await visitor()('graduates', data, 401)
+  await admin('graduates', { action: 'revoke', request: pending.id, code, reason: 'Correction needed' })
+  await member('graduates', data, 404)
+  assert.ok((await visitor()('verifytranscript', { code })).revoked)
+  assert.notEqual((await admin('graduates', issue)).graduates.requests[0].transcript.code, code)
 })
 test('strong credentials are opt in and attendance terminal events are scoped and replay safe', async () => {
   const { visitor } = snapshotStore()
@@ -2004,4 +2034,232 @@ test('strong credentials are opt in and attendance terminal events are scoped an
   assert.equal((await send({ ...event, event: 'checkin-2' })).unchanged, true)
   await admin('policy', { action: 'revoke', terminal: policy.terminals[0].id, currentPassword })
   await send(event, 403)
+})
+
+test('assignment bundles and historical files retain ownership and private blob access', async () => {
+  const { visitor, files } = snapshotStore()
+  const student = visitor(),
+    teacher = visitor(),
+    admin = visitor(),
+    parent = visitor(),
+    peer = visitor()
+  await admin('login', accounts.admin)
+  const school = await student('login', accounts.student)
+  const { teaching } = await teacher('login', accounts.teacher)
+  await parent('login', accounts.parent)
+  const classId = school.students[0].classId
+  const subjectId = teaching.subjects.find((s) => s.classIds.includes(classId)).id
+  const second = { name: 'Peer', email: 'peer@example.test', password: 'TestXw' }
+  await admin('students', { ...second, classId })
+  await peer('login', second)
+  const docs = ['Instructions', 'Examples', 'Checklist'].map((name) => ({
+    name: name + '.txt',
+    data: Buffer.from(name).toString('base64'),
+  }))
+  const task = {
+    type: 'assignment',
+    title: 'Review',
+    sessionId: teaching.session.id,
+    classId,
+    subjectId,
+    dueDate: teaching.session.endDate,
+  }
+  await teacher('coursework', { ...task, files: [...docs, ...docs] }, 400)
+  await teacher('coursework', { ...task, files: [docs[0], { name: 'invalid.jpg', data: 'YWJj' }] }, 400)
+  assert.equal(files.size, 1)
+  const [post] = (await teacher('coursework', { ...task, files: docs })).coursework
+  assert.equal(files.size, 4)
+  assert.equal(post.extraFiles.length, 2)
+  assert.equal(post.extraFiles[0].fileKey, undefined)
+  const extra = post.extraFiles[0].id
+  assert.deepEqual(await student('files/' + extra), docs[1])
+  const edited = (
+    await teacher(
+      'coursework/' + post.id,
+      { revision: 1, files: [{ id: post.id }, { id: post.extraFiles[1].id }] },
+      200,
+      'PATCH',
+    )
+  ).coursework[0]
+  assert.equal(files.size, 3)
+  assert.equal(edited.extraFiles[0].name, docs[2].name)
+  await student('files/' + extra, undefined, 404)
+  const input = { courseworkId: post.id, files: docs }
+  const [answer] = (await student('submissions', input)).submissions
+  const [first, last] = answer.extraFiles
+  await peer('submissions', { ...input, files: [{ id: first.id }] }, 400)
+  await peer('files/' + last.id, undefined, 404)
+  const previous = await student(
+    'submissions/' + answer.id,
+    { revision: 1, files: [{ id: last.id }] },
+    200,
+    'PATCH',
+  )
+  const now = previous.submissions[0]
+  assert.equal(now.file, null)
+  assert.deepEqual(now.extraFiles, [last])
+  assert.deepEqual(now.history[0].extraFiles, [first, last])
+  assert.deepEqual(await teacher('files/' + first.id), docs[1])
+  assert.deepEqual(await parent('childfiles/' + school.user.id + '/' + last.id), docs[2])
+  await peer('files/' + first.id, undefined, 404)
+  await student('submissions/' + answer.id, { revision: 2, files: [{ id: first.id }] }, 400, 'PATCH')
+  await admin('students/' + school.user.id, { classId: null }, 200, 'PATCH')
+  await teacher('files/' + first.id, undefined, 404)
+  await student('files/' + last.id, undefined, 404)
+  await parent('childfiles/' + school.user.id + '/' + last.id, undefined, 404)
+})
+
+test('evidence uploads use private storage and re-evaluate exam request access', async () => {
+  const { visitor, files } = snapshotStore()
+  const admin = visitor(),
+    student = visitor(),
+    teacher = visitor(),
+    parent = visitor()
+  await admin('login', accounts.admin)
+  const school = await student('login', accounts.student)
+  const { teaching } = await teacher('login', accounts.teacher)
+  await parent('login', accounts.parent)
+  const classId = school.students[0].classId
+  const studentId = school.user.id
+  const { id: sessionId, startDate: date } = teaching.session
+  const subjectId = teaching.subjects.find((s) => s.classIds.includes(classId)).id
+  const exam = (
+    await admin('exams', { sessionId, subjectId, classId, name: 'Test', totalMarks: 10, date, time: '10:00' })
+  ).exams[0]
+  await teacher('marks/' + exam.id, { results: [{ studentId, marks: 8, previous: null }] }, 200, 'PATCH')
+  const evidence = { name: 'Request.txt', data: Buffer.alloc(130000, 65).toString('base64') }
+  const request = {
+    action: 'request',
+    examId: exam.id,
+    kind: 'appeal',
+    reason: 'Check part two',
+    studentId,
+    previous: 8,
+    evidence,
+  }
+  await student('assessment', { ...request, evidence: { ...evidence, name: 'fake.png' } }, 400)
+  assert.equal(files.size, 1)
+  const [accepted] = (await student('assessment', request)).assessment.requests
+  assert.equal(files.size, 2)
+  assert.equal(accepted.evidence.fileKey, undefined)
+  const path = 'assessment/' + accepted.evidence.id
+  for (const actor of [student, teacher, admin]) assert.deepEqual(await actor(path), evidence)
+  await parent(path, undefined, 404)
+  await visitor()(path, undefined, 401)
+  await admin('students/' + studentId, { classId: null }, 200, 'PATCH')
+  await teacher(path, undefined, 404)
+})
+
+test('delegated roles switch per session, enforce branch access, audit the acting role and revoke all assigned sessions', async (t) => {
+  t.mock.property(process, 'env', {})
+  const { visitor } = snapshotStore()
+  const admin = visitor()
+  const staff = visitor()
+  const second = visitor()
+  const initial = await admin('login', accounts.admin)
+  const branchId = (
+    await admin('branches', {
+      name: 'North campus',
+      classIds: [initial.classes[0].id],
+      teacherIds: [],
+    })
+  ).registry.branches[0].id
+  const { accessControl } = await admin('officers', {
+    name: 'School manager',
+    email: 'manager@role.example',
+    password: 'TestMy',
+    roleId: 'preset:fee-cashier',
+    enabled: true,
+    branchId,
+    additionalRoleIds: ['preset:admissions-officer'],
+  })
+  const officeAccount = accessControl.accounts[0]
+  const credentials = { email: officeAccount.email, password: 'TestMy' }
+  const primary = officeAccount.roleId
+  const [alternate] = officeAccount.additionalRoleIds
+  const swap = { action: 'switch', previous: primary, roleId: alternate }
+  const login = await staff('login', credentials)
+  await second('login', credentials)
+  assert.deepEqual(
+    login.officeAccess.roles.map((r) => r.id),
+    [primary, alternate],
+  )
+  assert.equal(login.officeAccess.roleId, primary)
+  assert.equal(login.officeAccess.branch, 'North campus')
+  assert.ok(login.fees)
+  assert.equal(login.admissions, undefined)
+  assert.deepEqual(login.assistant.actions, [])
+  const query = { mode: 'school', question: 'How much is outstanding in fees?' }
+  const reply = await staff('assistant', query)
+  const balance = login.fees.reduce(
+    (total, row) =>
+      total + row.amountMinor - row.payments.reduce((sum, p) => sum + (p.voided ? 0 : p.amountMinor), 0),
+    0,
+  )
+  assert.equal(reply.topic, 'fees')
+  assert.equal(
+    reply.cards[0].summary,
+    (balance / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) +
+      ' outstanding.',
+  )
+  await staff('assistant', { ...query, question: 'Collect 20 in fees' }, 403)
+  await staff('assistant', { stage: 'form', kind: 'payment' }, 403)
+  await staff('assistant', { ...query, classId: initial.classes[1].id }, 403)
+  await staff('assistant', { ...query, staffRoleId: alternate }, 400)
+  await staff('switchrole', { ...swap, roleId: 'ACL-500' }, 403)
+  await admin('switchrole', swap, 403)
+  await staff('admissions', {}, 403)
+  const next = await staff('switchrole', swap)
+  assert.equal(next.officeAccess.roleId, alternate)
+  assert.equal(next.fees, undefined)
+  assert.ok(next.admissions)
+  assert.equal((await second()).officeAccess.roleId, primary)
+  assert.equal((await staff()).officeAccess.roleId, alternate)
+  assert.deepEqual((await staff('assistant', query)).cards, [])
+  await staff('assistant', { ...query, previousTopic: 'fees' }, 400)
+  await staff('fees', {}, 403)
+  await staff('switchrole', swap, 409)
+  await staff('admissions', {}, 409, 'POST', { 'x-classwell-role': primary })
+  await staff('admissions', {
+    classId: initial.classes[0].id,
+    sessionId: initial.feeSessionId,
+    name: 'New applicant',
+    phone: '0123456',
+  })
+  await staff(
+    'admissions',
+    {
+      classId: initial.classes[1].id,
+      sessionId: initial.feeSessionId,
+      name: 'Other student',
+      phone: '0123456',
+    },
+    403,
+  )
+  const activity = await admin('audit', { search: officeAccount.id })
+  assert.ok(
+    activity.events.some(
+      (e) => e.resource === 'switchrole' && e.role === 'Fee cashier' && e.target === alternate,
+    ),
+  )
+  assert.ok(activity.events.some((e) => e.resource === 'admissions' && e.role === 'Admissions officer'))
+  const assignedRole = accessControl.roles.find((r) => r.id === alternate)
+  await admin('accessroles/' + alternate, { revision: assignedRole.revision }, 409, 'DELETE')
+  await admin('accessroles/' + alternate, { ...assignedRole, grants: ['library'] }, 409, 'PATCH')
+  await admin('accessroles/' + alternate, { ...assignedRole, grants: ['admissionView'] }, 200, 'PATCH')
+  assert.equal((await staff()).user, null)
+  assert.equal((await second()).user, null)
+  await staff('login', credentials)
+  assert.equal((await staff('switchrole', swap)).assistant, undefined)
+  await staff('assistant', query, 403)
+  assert.equal(
+    (await staff('switchrole', { action: 'switch', roleId: primary, previous: alternate })).officeAccess
+      .roleId,
+    primary,
+  )
+  await staff('switchrole', swap)
+  await admin('officers/' + officeAccount.id, { ...officeAccount, additionalRoleIds: [] }, 200, 'PATCH')
+  assert.equal((await staff()).user, null)
+  assert.equal((await staff('login', credentials)).officeAccess.roles.length, 1)
+  await staff('switchrole', swap, 403)
 })

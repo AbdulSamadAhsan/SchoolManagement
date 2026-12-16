@@ -116,6 +116,7 @@ const protectedRecords = {
     ['quiz_attempts', 'online quiz attempts'],
     ['class_updates', 'class remarks'],
     ['attendance', 'attendance records'],
+    ['period_attendance', 'period attendance records'],
     ['fees', 'fees'],
     ['exam_results', 'exam results'],
   ],
@@ -130,10 +131,12 @@ const protectedRecords = {
     ['quizzes', 'online quizzes'],
     ['class_updates', 'class updates'],
     ['attendance', 'attendance records'],
+    ['period_attendance', 'period attendance records'],
     ['periods', 'timetable entries'],
     ['exams', 'exams'],
   ],
   subject: [
+    ['period_attendance', 'period attendance records'],
     ['live_lessons', 'online classes or recordings'],
     ['discussions', 'discussion threads'],
     ['faculty_topics', 'syllabus topics'],
@@ -176,6 +179,9 @@ function checkDeletion(db, kind, id) {
 
 function checkSubjectLink(db, classId, subjectId) {
   for (const [table, label] of protectedRecords.subject) {
+    // Lesson history keeps its own class and subject IDs after a timetable
+    // change. It should not require a current link or prevent reassignment.
+    if (table === 'period_attendance') continue
     if (
       db.prepare(`SELECT 1 FROM ${table} WHERE classId=? AND subjectId=? LIMIT 1`).get(classId, subjectId)
     ) {

@@ -1,7 +1,7 @@
 import { randomBytes, createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { accountFields, checkCredentials, RequestError, field } from './validation.mjs'
 import { transaction } from './sqlite.mjs'
-import { primarySchool } from './school-scope.mjs'
+import { services, schoolServices, siteId, primarySchool } from './school-scope.mjs'
 
 export const schema = `
  CREATE TABLE IF NOT EXISTS auth_factors(
@@ -178,14 +178,16 @@ export function manage(db, user, tokenHash, input) {
   })
 }
 
-export async function sendRecovery({ email, code }) {
+export async function sendRecovery({ email, code }, site = '') {
+  const env = schoolServices(site)
+  if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return
   try {
     const reply = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       signal: AbortSignal.timeout(8000),
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + process.env.RESEND_API_KEY },
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + env.RESEND_API_KEY },
       body: JSON.stringify({
-        from: process.env.EMAIL_FROM,
+        from: env.EMAIL_FROM,
         to: [email],
         subject: 'Classwell password reset',
         text:
@@ -201,6 +203,7 @@ export async function sendRecovery({ email, code }) {
 }
 
 export async function recover(db, input, demo, files) {
+  const env = services(db)
   const email = field(input.email, 'Email', true, 254).toLowerCase()
   const user = db
     .prepare(
@@ -211,7 +214,7 @@ export async function recover(db, input, demo, files) {
     )
     .get(email)
   if (input.action === 'send') {
-    if (demo || !primarySchool(db) || !process.env.RESEND_API_KEY || !process.env.EMAIL_FROM)
+    if (demo || !env.RESEND_API_KEY || !env.EMAIL_FROM)
       throw new RequestError(
         'Email recovery is unavailable here. Use a saved recovery code or contact your school.',
         409,
@@ -228,8 +231,8 @@ export async function recover(db, input, demo, files) {
         issued + 900000,
         issued,
       )
-      if (files?.afterRecovery) files.afterRecovery({ email, code })
-      else await sendRecovery({ email, code })
+      if (files?.afterRecovery) files.afterRecovery({ email, code }, siteId(db))
+      else await sendRecovery({ email, code }, siteId(db))
     }
     return { requested: true }
   }
@@ -240,7 +243,7 @@ export async function recover(db, input, demo, files) {
   const saved = db.prepare('SELECT 1 FROM auth_rescue WHERE userId=? AND digest=?').get(user.id, hash(code))
   const emailed =
     !demo &&
-    primarySchool(db) &&
+    (primarySchool(db) || (env.RESEND_API_KEY && env.EMAIL_FROM)) &&
     db
       .prepare('SELECT 1 FROM auth_email WHERE userId=? AND digest=? AND expires>?')
       .get(user.id, hash(code), now())

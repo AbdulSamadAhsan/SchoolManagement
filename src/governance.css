@@ -137,3 +137,24 @@
     flex-basis: 125px;
   }
 }
+.gov-additional {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px;
+}
+.gov-additional summary {
+  cursor: pointer;
+  font-weight: 650;
+  color: var(--green);
+}
+.gov-additional p {
+  margin-block: 12px;
+  line-height: 1.55;
+  font-size: 14px;
+}
+.gov-additional .gov-options label {
+  overflow-wrap: anywhere;
+}
+.gov-additional small {
+  display: block;
+}

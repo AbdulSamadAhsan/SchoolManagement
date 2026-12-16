@@ -1,14 +1,36 @@
+import { branchOptions, guardOffice, filterOffice, officeScope } from './office-scope.mjs'
 import { primarySchool } from './school-scope.mjs'
 import { transaction, nextId } from './database.mjs'
 import { accountFields, RequestError, field } from './validation.mjs'
 
 export const schema = `
+ CREATE TABLE IF NOT EXISTS branch_records(
+   recordId TEXT PRIMARY KEY, branchId TEXT NOT NULL REFERENCES branches(id) ON DELETE RESTRICT
+ );
+ CREATE INDEX IF NOT EXISTS records_for_branch ON branch_records(branchId);
+ CREATE TRIGGER IF NOT EXISTS cleanup_inventory_owner AFTER DELETE ON inventory
+ BEGIN DELETE FROM branch_records WHERE recordId=OLD.id; END;
+ CREATE TRIGGER IF NOT EXISTS cleanup_vacancy_owner AFTER DELETE ON job_vacancies
+ BEGIN DELETE FROM branch_records WHERE recordId=OLD.id; END;
  CREATE TABLE IF NOT EXISTS access_roles(
   id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE COLLATE NOCASE,grants TEXT NOT NULL,revision INTEGER NOT NULL DEFAULT 1
  );
  CREATE TABLE IF NOT EXISTS office_members(
   userId TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,roleId TEXT NOT NULL REFERENCES access_roles(id),
   enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),revision INTEGER NOT NULL DEFAULT 1
+ );
+ CREATE TABLE IF NOT EXISTS office_additional_roles(
+   userId TEXT NOT NULL REFERENCES office_members(userId) ON DELETE CASCADE,
+   roleId TEXT NOT NULL REFERENCES access_roles(id) ON DELETE RESTRICT,
+   PRIMARY KEY(userId,roleId)
+ );
+ CREATE VIEW IF NOT EXISTS office_assignments AS
+   SELECT userId,roleId,1 AS isDefault FROM office_members
+   UNION ALL SELECT userId,roleId,0 FROM office_additional_roles;
+ CREATE TABLE IF NOT EXISTS office_selections(
+   tokenHash TEXT PRIMARY KEY REFERENCES sessions(tokenHash) ON DELETE CASCADE,
+   userId TEXT NOT NULL, roleId TEXT NOT NULL,
+   FOREIGN KEY(userId,roleId) REFERENCES office_additional_roles(userId,roleId) ON DELETE CASCADE
  );
  CREATE TABLE IF NOT EXISTS office_scopes(
    userId TEXT PRIMARY KEY REFERENCES office_members(userId) ON DELETE CASCADE,
@@ -21,6 +43,7 @@ export const schema = `
 // Delegated accounts have distinct IDs and only receive the data needed by
 // each selected tool. An unlinked office account never inherits full access.
 const grants = {
+  assistant: ['Ask Classwell AI for read-only summaries', 'assistant', 'assistant', 'assistant'],
   oversight: ['View attendance, exam and fee summaries', 'oversight', '', ''],
   reports: [
     'View and print student reports',
@@ -38,9 +61,14 @@ const grants = {
     'Manage student attendance',
     'attendance',
     'attendance',
-    'students classes attendance approvedLeave',
+    'students classes attendance approvedLeave periodAttendance periods subjects',
   ],
-  staff: ['Manage staff attendance', 'staffattendance', 'staffattendance', 'teachers teacherAttendance'],
+  staff: [
+    'Manage staff attendance',
+    'staffattendance',
+    'staffattendance',
+    'teachers teacherAttendance supportStaff supportAttendance',
+  ],
   academic: [
     'Manage timetable and exams',
     'timetable exams reports',
@@ -71,18 +99,23 @@ const grants = {
     'vacancies applicants',
     'vacancies applicants',
   ],
-  payrollView: ['View payslips', 'payroll', '', 'teachers teacherAttendance payroll'],
+  payrollView: [
+    'View payslips',
+    'payroll',
+    '',
+    'teachers teacherAttendance payroll supportStaff supportAttendance supportPayroll',
+  ],
   payroll: [
     'Prepare, edit and delete unpaid payslips',
     'payroll',
     'payroll',
-    'teachers teacherAttendance payroll',
+    'teachers teacherAttendance payroll supportStaff supportAttendance supportPayroll',
   ],
   salaryReview: [
     'Confirm manual salary payments',
     'payroll',
     'payroll',
-    'teachers teacherAttendance payroll',
+    'teachers teacherAttendance payroll supportStaff supportAttendance supportPayroll',
   ],
   hostelView: [
     'View hostel rooms and stay history',
@@ -142,7 +175,7 @@ const grants = {
     'Manage the ledger and view fee receipts and net salary payments',
     'finance approvals',
     'transactions expenses',
-    'fees feeSessionId transactions payroll students spending',
+    'fees feeSessionId transactions payroll students spending supportPayroll',
   ],
   expenses: ['Submit expense requests', 'approvals', 'expenses', 'spending'],
   approve: ['Review expense requests', 'approvals', 'expenses', 'spending'],
@@ -178,7 +211,7 @@ const presets = [
 ].map(([name, keys, branchRequired = false]) => ({
   id: 'preset:' + name.toLowerCase().replaceAll(' ', '-'),
   name,
-  grants: keys.split(' '),
+  grants: ['graduates', 'network'].includes(keys) ? [keys] : [...keys.split(' '), 'assistant'],
   branchRequired,
 }))
 
@@ -188,6 +221,7 @@ const flatten = (permissions, index) => [
 // Membership follows the current roster. Recompute per request so a transfer,
 // teacher reassignment or branch edit takes effect for existing sessions.
 const branchGrants = new Set([
+  'assistant',
   'attendance',
   'staff',
   'academic',
@@ -201,6 +235,14 @@ const branchGrants = new Set([
   'payrollView',
   'payroll',
   'salaryReview',
+  'finance',
+  'expenses',
+  'approve',
+  'purchasing',
+  'stores',
+  'personnel',
+  'recruitment',
+  'recruitmentView',
 ])
 function validateBranchGrants(allowed) {
   if (!allowed.length || allowed.some((key) => !branchGrants.has(key))) {
@@ -218,6 +260,7 @@ function scopeFor(db, branchId) {
         .map((r) => r.id),
     )
   return {
+    ...officeScope(db, branchId),
     name: branch.name,
     classes: ids('SELECT classId AS id FROM branch_classes WHERE branchId=?'),
     teachers: ids('SELECT teacherId AS id FROM branch_teachers WHERE branchId=?'),
@@ -231,6 +274,7 @@ function deny() {
 }
 function authorizeBranch(db, scope, collection, method, input, id) {
   const { students, classes, teachers } = scope
+  const staff = new Set([...teachers, ...scope.support])
   const allIn = (rows, field, allowed) =>
     Array.isArray(rows) && rows.every((row) => allowed.has(row?.[field]))
   switch (collection) {
@@ -238,13 +282,17 @@ function authorizeBranch(db, scope, collection, method, input, id) {
       if (!classes.has(input.classId) || !allIn(input.records, 'studentId', students)) deny()
       return
     case 'staffattendance':
-      if (!allIn(input.records, 'teacherId', teachers)) deny()
+      if (!allIn(input.records, 'teacherId', staff)) deny()
       return
     case 'payroll': {
       const teacherId = id
-        ? db.prepare('SELECT teacherId FROM payroll WHERE id=?').get(id)?.teacherId
+        ? db
+            .prepare(
+              'SELECT teacherId FROM payroll WHERE id=? UNION ALL SELECT teacherId FROM support_payroll WHERE id=?',
+            )
+            .get(id, id)?.teacherId
         : input.teacherId
-      if (!teachers.has(teacherId) || (input.teacherId !== undefined && input.teacherId !== teacherId)) deny()
+      if (!staff.has(teacherId) || (input.teacherId !== undefined && input.teacherId !== teacherId)) deny()
       return
     }
     case 'admissions':
@@ -315,10 +363,12 @@ function authorizeBranch(db, scope, collection, method, input, id) {
       return
     }
     default:
-      deny()
+      return guardOffice(db, scope, collection, input, id)
   }
 }
-function projectBranch(view, { students, classes, teachers }) {
+function projectBranch(view, scope) {
+  const { students, classes, teachers } = scope
+  filterOffice(view, scope)
   view.students = view.students.filter((s) => students.has(s.id))
   view.classes = view.classes.filter((c) => classes.has(c.id))
   view.teachers = view.teachers.filter((t) => teachers.has(t.id)).map((t) => ({ ...t, subjectIds: [] }))
@@ -327,6 +377,10 @@ function projectBranch(view, { students, classes, teachers }) {
     .filter((s) => s.classIds.length)
   if (view.attendance)
     view.attendance = view.attendance.filter((r) => students.has(r.studentId) && classes.has(r.classId))
+  if (view.periodAttendance)
+    view.periodAttendance = view.periodAttendance.filter(
+      (r) => students.has(r.studentId) && classes.has(r.classId),
+    )
   if (view.approvedLeave) view.approvedLeave = view.approvedLeave.filter((r) => students.has(r.studentId))
   if (view.teacherAttendance)
     view.teacherAttendance = view.teacherAttendance.filter((r) => teachers.has(r.teacherId))
@@ -346,11 +400,13 @@ export function delegation(db, user) {
   if (!user?.id?.startsWith('OFC-')) return null
   const row = db
     .prepare(
-      `SELECT r.name,r.grants,s.branchId,b.roleId AS restricted FROM office_members m JOIN access_roles r ON r.id=m.roleId
+      `SELECT r.id,r.name,r.grants,s.branchId,b.roleId AS restricted FROM office_members m
+       JOIN access_roles r ON r.id=coalesce(?,m.roleId)
        LEFT JOIN branch_only_roles b ON b.roleId=r.id
-       LEFT JOIN office_scopes s ON m.userId=s.userId WHERE m.userId=? AND m.enabled=1`,
+       LEFT JOIN office_scopes s ON m.userId=s.userId WHERE m.userId=? AND m.enabled=1
+       AND (r.id=m.roleId OR EXISTS(SELECT 1 FROM office_additional_roles a WHERE a.userId=m.userId AND a.roleId=r.id))`,
     )
-    .get(user.id)
+    .get(user.staffRoleId ?? null, user.id)
   if (!row || user.role !== 'admin') throw new RequestError('This account has been paused.', 403)
   const allowed = JSON.parse(row.grants)
   if (
@@ -365,6 +421,7 @@ export function delegation(db, user) {
   if (row.restricted && !scope) deny()
   if (scope) validateBranchGrants(allowed)
   return {
+    roleId: row.id,
     name: scope ? row.name + ' · ' + scope.name : row.name,
     scope,
     allowed,
@@ -381,6 +438,7 @@ export function delegation(db, user) {
 export function authorize(db, user, collection, method, input, id) {
   const staff = delegation(db, user)
   if (!staff) return
+  if (collection === 'assistant' && method === 'POST' && !id && staff.allowed.includes('assistant')) return
   if (collection === 'fees' && method === 'GET' && staff.allowed.includes('finance')) return
   if (!staff.routes.includes(collection)) deny()
   if (collection === 'tracking' && method !== 'GET') deny()
@@ -393,13 +451,13 @@ export function authorize(db, user, collection, method, input, id) {
     const payment = method === 'PATCH' && input.status === 'paid'
     if (!staff.allowed.includes(payment ? 'salaryReview' : 'payroll')) deny()
   }
-  if (staff.scope) return authorizeBranch(db, staff.scope, collection, method, input, id)
   if (
     collection === 'expenses' &&
     !((method === 'POST' || input.action === 'withdraw') && staff.allowed.includes('finance')) &&
     !staff.allowed.includes(method === 'POST' || input.action === 'withdraw' ? 'expenses' : 'approve')
   )
     deny()
+  if (staff.scope) return authorizeBranch(db, staff.scope, collection, method, input, id)
 }
 // Only aggregate counts go to a summary reader. Reuse the same branch filter
 // as the operational pages, including both sides of historical transfers.
@@ -479,7 +537,12 @@ export function project(result, staff) {
     demo: result.demo,
     branding: result.branding,
     user: { ...result.user, customTitle: staff.name, pages: staff.pages },
-    officeAccess: { grants: staff.allowed, branch: staff.scope?.name || null },
+    officeAccess: {
+      grants: staff.allowed,
+      branch: staff.scope?.name || null,
+      roleId: staff.roleId,
+      roles: result.officeRoles,
+    },
     classes: [],
     subjects: [],
     students: [],
@@ -495,19 +558,20 @@ export function project(result, staff) {
     view.studentlife = { reservations: result.studentlife.reservations, badges: [] }
   if (staff.allowed.includes('finance')) {
     if (!staff.pages.includes('payroll'))
-      view.payroll = result.payroll
-        .filter((p) => p.sessionId === result.feeSessionId && p.status === 'paid')
-        .map(({ id, sessionId, month, teacherId, status, paidOn, netMinor, paidName }) => ({
-          id,
-          sessionId,
-          month,
-          teacherId,
-          status,
-          paidOn,
-          netMinor,
-          paidName,
-          reference: '',
-        }))
+      for (const key of ['payroll', 'supportPayroll'])
+        view[key] = result[key]
+          .filter((p) => p.sessionId === result.feeSessionId && p.status === 'paid')
+          .map(({ id, sessionId, month, teacherId, status, paidOn, netMinor, paidName }) => ({
+            id,
+            sessionId,
+            month,
+            teacherId,
+            status,
+            paidOn,
+            netMinor,
+            paidName,
+            reference: '',
+          }))
     if (!staff.allowed.includes('billing'))
       view.fees = result.fees.map(({ id, studentId, name, sessionId, payments }) => ({
         id,
@@ -527,10 +591,25 @@ export function project(result, staff) {
     for (const key of ['students', 'teachers']) view[key] = view[key].map((s) => ({ ...s, email: '' }))
   }
   if (staff.scope) projectBranch(view, staff.scope)
+  else if (
+    staff.allowed.some((key) => ['expenses', 'finance', 'purchasing', 'stores', 'recruitment'].includes(key))
+  )
+    view.officeBranches = result.officeBranches
   return view
 }
 export function read(db, user) {
-  if (user.role !== 'admin' || delegation(db, user)) return {}
+  if (user.role !== 'admin') return {}
+  if (delegation(db, user)) {
+    const officeRoles = db
+      .prepare(
+        `
+      SELECT r.id,r.name FROM office_assignments a JOIN access_roles r ON r.id=a.roleId
+      WHERE a.userId=? ORDER BY a.isDefault DESC,r.name
+    `,
+      )
+      .all(user.id)
+    return { officeRoles, officeBranches: branchOptions(db) }
+  }
   const roles = db
     .prepare(
       'SELECT r.*,b.roleId IS NOT NULL AS branchRequired FROM access_roles r LEFT JOIN branch_only_roles b ON r.id=b.roleId ORDER BY name',
@@ -542,9 +621,13 @@ export function read(db, user) {
       `SELECT u.id,u.name,u.email,m.enabled,m.roleId,m.revision,s.branchId FROM office_members m JOIN users u ON u.id=m.userId LEFT JOIN office_scopes s ON s.userId=m.userId ORDER BY u.name`,
     )
     .all()
-    .map((r) => ({ ...r, enabled: Boolean(r.enabled) }))
+    .map((r) => ({ ...r, enabled: Boolean(r.enabled), additionalRoleIds: [] }))
+  const byId = new Map(accounts.map((account) => [account.id, account]))
+  for (const row of db.prepare('SELECT * FROM office_additional_roles ORDER BY rowid').iterate())
+    byId.get(row.userId).additionalRoleIds.push(row.roleId)
   const primary = primarySchool(db)
   return {
+    officeBranches: branchOptions(db),
     accessControl: {
       roles,
       accounts,
@@ -565,7 +648,7 @@ function role(db, method, id, input) {
   if (current && current.revision !== input.revision)
     throw new RequestError('Reload the latest role permissions.', 409)
   if (method === 'DELETE') {
-    if (db.prepare('SELECT 1 FROM office_members WHERE roleId=?').get(id))
+    if (db.prepare('SELECT 1 FROM office_assignments WHERE roleId=?').get(id))
       throw new RequestError('Reassign all staff using this role first.', 409)
     db.prepare('DELETE FROM access_roles WHERE id=?').run(id)
     return
@@ -584,6 +667,18 @@ function role(db, method, id, input) {
     throw new RequestError('Select valid permissions.')
   if ((input.grants.includes('graduates') || input.grants.includes('network')) && input.grants.length !== 1)
     throw new RequestError('Use a dedicated role for Super Admin or alumni portal access.')
+  if (input.grants.every((grant) => grant === 'assistant'))
+    throw new RequestError('Select at least one school tool for assistant summaries.')
+  if (
+    id &&
+    (input.grants.includes('graduates') || input.grants.includes('network')) &&
+    db
+      .prepare(
+        'SELECT 1 FROM office_assignments a JOIN office_additional_roles b USING(userId) WHERE a.roleId=?',
+      )
+      .get(id)
+  )
+    throw new RequestError('Super Admin and alumni access require separate accounts.', 409)
   if (input.grants.includes('network') && !primarySchool(db)) deny()
   const branchRequired =
     input.branchRequired === undefined
@@ -594,7 +689,9 @@ function role(db, method, id, input) {
     branchRequired ||
     (id &&
       db
-        .prepare('SELECT 1 FROM office_members m JOIN office_scopes s ON s.userId=m.userId WHERE m.roleId=?')
+        .prepare(
+          'SELECT 1 FROM office_assignments m JOIN office_scopes s ON s.userId=m.userId WHERE m.roleId=?',
+        )
         .get(id))
   )
     validateBranchGrants(input.grants)
@@ -603,7 +700,7 @@ function role(db, method, id, input) {
     branchRequired &&
     db
       .prepare(
-        'SELECT 1 FROM office_members m LEFT JOIN office_scopes s ON s.userId=m.userId WHERE m.roleId=? AND s.userId IS NULL',
+        'SELECT 1 FROM office_assignments m LEFT JOIN office_scopes s ON s.userId=m.userId WHERE m.roleId=? AND s.userId IS NULL',
       )
       .get(id)
   )
@@ -615,9 +712,9 @@ function role(db, method, id, input) {
       selected,
       id,
     )
-    db.prepare('DELETE FROM sessions WHERE userId IN (SELECT userId FROM office_members WHERE roleId=?)').run(
-      id,
-    )
+    db.prepare(
+      'DELETE FROM sessions WHERE userId IN (SELECT userId FROM office_assignments WHERE roleId=?)',
+    ).run(id)
   } else {
     id = nextId(db, 'accessrole')
     db.prepare('INSERT INTO access_roles(id,name,grants) VALUES (?,?,?)').run(id, name, selected)
@@ -641,26 +738,51 @@ function member(db, id, input) {
     throw new RequestError('Choose a role and account status.')
   // Instantiate a preset atomically with its first account. A conflicting
   // role name must be reviewed instead of silently reusing different rights.
-  const preset = presets.find((r) => r.id === input.roleId)
-  const roleId = preset ? role(db, 'POST', null, preset) : input.roleId
-  const assigned = db
-    .prepare(
-      'SELECT r.grants,r.revision,b.roleId IS NOT NULL AS branchRequired FROM access_roles r LEFT JOIN branch_only_roles b ON r.id=b.roleId WHERE r.id=?',
-    )
-    .get(roleId)
-  if (!assigned) throw new RequestError('Choose an existing role.')
-  if (input.roleRevision !== undefined && assigned.revision !== input.roleRevision)
-    throw new RequestError('The selected role changed. Reload to review permissions.', 409)
-  const permissions = JSON.parse(assigned.grants)
-  if (permissions.includes('network') && !primarySchool(db)) deny()
+  const extras =
+    input.additionalRoleIds === undefined
+      ? current
+        ? db
+            .prepare('SELECT roleId FROM office_additional_roles WHERE userId=? AND roleId<>?')
+            .all(id, input.roleId)
+            .map((r) => r.roleId)
+        : []
+      : input.additionalRoleIds
+  if (
+    !Array.isArray(extras) ||
+    extras.some((value) => typeof value !== 'string') ||
+    new Set([input.roleId, ...extras]).size !== extras.length + 1
+  )
+    throw new RequestError('Choose distinct roles.')
   const branchId = input.branchId === undefined ? current?.branchId : input.branchId
-  if (assigned.branchRequired && !branchId)
-    throw new RequestError('Choose a single branch for this role.', 409)
-  if (branchId !== null && branchId !== undefined && branchId !== '') {
-    if (typeof branchId !== 'string' || !db.prepare('SELECT 1 FROM branches WHERE id=?').get(branchId))
-      throw new RequestError('Choose an existing branch.')
-    validateBranchGrants(permissions)
-  }
+  if (
+    branchId !== null &&
+    branchId !== undefined &&
+    branchId !== '' &&
+    (typeof branchId !== 'string' || !db.prepare('SELECT 1 FROM branches WHERE id=?').get(branchId))
+  )
+    throw new RequestError('Choose an existing branch.')
+  const lookup = db.prepare(
+    'SELECT r.grants,r.revision,b.roleId IS NOT NULL AS branchRequired FROM access_roles r LEFT JOIN branch_only_roles b ON r.id=b.roleId WHERE r.id=?',
+  )
+  const [roleId, ...additionalIds] = [input.roleId, ...extras].map((key, i) => {
+    const preset = presets.find((r) => r.id === key)
+    const selected = preset ? role(db, 'POST', null, preset) : key
+    const assigned = lookup.get(selected)
+    if (!assigned) throw new RequestError('Choose an existing role.')
+    const requestedRevision = i === 0 ? input.roleRevision : input.additionalRevisions?.[key]
+    if (requestedRevision !== undefined && assigned.revision !== requestedRevision)
+      throw new RequestError('The selected role changed. Reload to review permissions.', 409)
+    const permissions = JSON.parse(assigned.grants)
+    if (permissions.includes('network') && !primarySchool(db)) deny()
+    if (extras.length && (permissions.includes('network') || permissions.includes('graduates')))
+      throw new RequestError('Super Admin and alumni access require separate accounts.')
+    if (assigned.branchRequired && !branchId)
+      throw new RequestError('Choose a single branch for this role.', 409)
+    if (branchId) validateBranchGrants(permissions)
+    return selected
+  })
+  if (new Set([roleId, ...additionalIds]).size !== 1 + additionalIds.length)
+    throw new RequestError('Choose distinct roles.')
   const { name, email, password } = accountFields(input, current || {}, db)
   if (!email || !password) throw new RequestError('Enter an email and password.')
   if (current) {
@@ -688,6 +810,9 @@ function member(db, id, input) {
       +input.enabled,
     )
   }
+  db.prepare('DELETE FROM office_additional_roles WHERE userId=?').run(id)
+  const assign = db.prepare('INSERT INTO office_additional_roles(userId,roleId) VALUES (?,?)')
+  for (const alternate of additionalIds) assign.run(id, alternate)
   if (branchId)
     db.prepare('INSERT OR REPLACE INTO office_scopes(userId,branchId) VALUES (?,?)').run(id, branchId)
   else db.prepare('DELETE FROM office_scopes WHERE userId=?').run(id)
@@ -699,5 +824,35 @@ export function edit(db, user, method, collection, id, input) {
     if (collection === 'accessroles') role(db, method, id, input)
     else if (collection === 'officers' && method !== 'DELETE') member(db, id, input)
     else throw new RequestError('Method not allowed.', 405)
+  })
+}
+
+// The active role belongs to one login. Other devices and new sign-ins retain
+// their own selection. Changing any assignment revokes all sessions.
+export function switchRole(db, auth, input) {
+  return transaction(db, () => {
+    const active = delegation(db, auth.current)
+    if (!active) deny()
+    if (input.previous !== active.roleId)
+      throw new RequestError('Your active role changed. Reload this page and try again.', 409)
+    const roleId = field(input.roleId, 'Role', true)
+    const selected = db
+      .prepare(
+        `
+      SELECT a.isDefault FROM office_assignments a JOIN sessions s ON a.userId=s.userId
+      WHERE a.userId=? AND a.roleId=? AND s.tokenHash=? AND s.expires>?
+    `,
+      )
+      .get(auth.current.id, roleId, auth.tokenHash, Date.now())
+    if (!selected) deny()
+    delegation(db, { ...auth.current, staffRoleId: roleId })
+    db.prepare('DELETE FROM office_selections WHERE tokenHash=?').run(auth.tokenHash)
+    if (!selected.isDefault)
+      db.prepare('INSERT INTO office_selections(tokenHash,userId,roleId) VALUES (?,?,?)').run(
+        auth.tokenHash,
+        auth.current.id,
+        roleId,
+      )
+    return roleId
   })
 }
