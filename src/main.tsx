@@ -1,3 +1,4 @@
+import { TransporterDashboard } from './transporter-dashboard'
 import { Alerts } from './alerts'
 import { lazy, Suspense, Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -100,19 +101,21 @@ function Sidebar({
   function link(kind: Exclude<Page, 'activity'>) {
     if (!accessible(school.user, kind)) return null
     const marked =
-      kind === 'online'
-        ? school.user.role === 'admin'
-          ? school.online?.requests.some((r) => r.status === 'Pending')
-          : school.feeReminders?.feeIds.length
-        : kind === 'meetings'
-          ? school.meetings?.some((m) => m.status === 'Pending' && m.requesterId !== school.user.id)
-          : kind === 'chat'
-            ? school.chats?.some((c) => c.unread > 0)
-            : kind === 'messages'
-              ? school.conversations?.some((c) => c.unread > 0)
-              : kind === 'leave' &&
-                school.user.role === 'admin' &&
-                school.leaveRequests?.some((r) => r.status === 'pending')
+      kind === 'transportReports'
+        ? school.user.role === 'admin' && school.transportReports?.some((r) => r.status === 'Open')
+        : kind === 'online'
+          ? school.user.role === 'admin'
+            ? school.online?.requests.some((r) => r.status === 'Pending')
+            : school.feeReminders?.feeIds.length
+          : kind === 'meetings'
+            ? school.meetings?.some((m) => m.status === 'Pending' && m.requesterId !== school.user.id)
+            : kind === 'chat'
+              ? school.chats?.some((c) => c.unread > 0)
+              : kind === 'messages'
+                ? school.conversations?.some((c) => c.unread > 0)
+                : kind === 'leave' &&
+                  school.user.role === 'admin' &&
+                  school.leaveRequests?.some((r) => r.status === 'pending')
     const Icon =
       kind === 'dashboard'
         ? LayoutDashboard
@@ -125,7 +128,9 @@ function Sidebar({
               : types[kind].icon
     const label =
       kind === 'dashboard'
-        ? 'Dashboard'
+        ? school.user.role === 'transporter'
+          ? 'My routes'
+          : 'Dashboard'
         : isOfficePage(kind)
           ? officeLabel(kind, school.user)
           : isPortalPage(kind)
@@ -169,7 +174,16 @@ function Sidebar({
         <nav ref={navRef} aria-label="Main navigation">
           {link('dashboard')}
           {link('assistant')}
-          {school.user.role === 'admin' ? (
+          {school.user.role === 'transporter' ? (
+            <>
+              <h3>Transport</h3>
+              {link('tracking')}
+              {link('transportReports')}
+              <h3>Account</h3>
+              {link('mobile')}
+              {link('security')}
+            </>
+          ) : school.user.role === 'admin' ? (
             adminGroups
               .filter((group) => group.pages.some((key) => accessible(school.user, key)))
               .map((group) => (
@@ -281,7 +295,7 @@ function Header({
         </kbd>
       </button>
       <div className="spacer" />
-      {user.role !== 'admin' && <Alerts school={school} navigate={navigate} />}
+      {user.role !== 'admin' && user.role !== 'transporter' && <Alerts school={school} navigate={navigate} />}
       {user.role === 'admin' && !user.pages && (
         <div
           className="notifications"
@@ -487,6 +501,9 @@ function App() {
         'diary',
         'approvals',
         'dispatch',
+        'transporters',
+        'transportReports',
+        'tracking',
         'wallet',
         'payouts',
         'budgets',
@@ -517,7 +534,7 @@ function App() {
       if (!document.hidden && !document.querySelector('dialog')) refresh().catch(() => {})
     }
     if (page !== 'dashboard' && page !== 'online') update()
-    const timer = ['messages', 'chat', 'dashboard', 'notices'].includes(page)
+    const timer = ['messages', 'chat', 'dashboard', 'notices', 'transportReports'].includes(page)
       ? window.setInterval(update, 60000)
       : undefined
     document.addEventListener('visibilitychange', update)
@@ -598,7 +615,11 @@ function App() {
             />
             <main className="content">
               {active === 'dashboard' ? (
-                <Dashboard {...actions} />
+                state.user.role === 'transporter' ? (
+                  <TransporterDashboard {...actions} />
+                ) : (
+                  <Dashboard {...actions} />
+                )
               ) : active === 'activity' ? (
                 <ActivityPage {...actions} />
               ) : isOfficePage(active) ? (

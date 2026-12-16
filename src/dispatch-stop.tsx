@@ -27,7 +27,8 @@ export function StopAlerts({ school, write, routeId, fix, latest }: Props) {
   const [targetTrip, target] = useState('')
   const stops = school.routes?.find((r) => r.id === routeId)?.stops || []
   const stop = stops.find((s) => s.id === selected) || stops[0]
-  if (!stop || !school.dispatch) return null
+  const admin = school.user.role === 'admin'
+  if ((!admin && school.user.role !== 'transporter') || !stop || !school.dispatch) return null
   const riders = school.riders?.filter((r) => r.stopId === stop.id) || []
   const studentId = riders.find((r) => r.studentId === rider)?.studentId || riders[0]?.studentId
   const name = (id: string) => school.students.find((s) => s.id === id)?.name || id
@@ -60,10 +61,12 @@ export function StopAlerts({ school, write, routeId, fix, latest }: Props) {
       <h2>
         <MapPin size={17} /> Stop alerts
       </h2>
-      <p>
-        Save a location to alert families once per trip when the bus enters a stop’s arrival zone. Readings
-        with an accuracy wider than the zone are ignored.
-      </p>
+      {admin && (
+        <p>
+          Save a location to alert families once per trip when the bus enters a stop’s arrival zone. Readings
+          with an accuracy wider than the zone are ignored.
+        </p>
+      )}
       <div className="dispatch-stops">
         <label>
           Route stop
@@ -88,27 +91,31 @@ export function StopAlerts({ school, write, routeId, fix, latest }: Props) {
           </label>
         )}
       </div>
-      {site && (
-        <p>
-          {site.lat}, {site.lon} · {site.radius} m radius
-        </p>
+      {admin && (
+        <>
+          {site && (
+            <p>
+              {site.lat}, {site.lon} · {site.radius} m radius
+            </p>
+          )}
+          <div className="dispatch-actions">
+            <button
+              className="secondary"
+              onClick={() => {
+                set({ lat: site?.lat.toString() || '', lon: site?.lon.toString() || '' })
+                open('pin')
+              }}
+            >
+              {site ? 'Edit arrival zone' : 'Set arrival zone'}
+            </button>
+            {site && (
+              <button className="secondary" onClick={() => open('clear')}>
+                Remove zone
+              </button>
+            )}
+          </div>
+        </>
       )}
-      <div className="dispatch-actions">
-        <button
-          className="secondary"
-          onClick={() => {
-            set({ lat: site?.lat.toString() || '', lon: site?.lon.toString() || '' })
-            open('pin')
-          }}
-        >
-          {site ? 'Edit arrival zone' : 'Set arrival zone'}
-        </button>
-        {site && (
-          <button className="secondary" onClick={() => open('clear')}>
-            Remove zone
-          </button>
-        )}
-      </div>
       {!riders.length ? (
         <p>No students are assigned to this stop.</p>
       ) : !fix ? (

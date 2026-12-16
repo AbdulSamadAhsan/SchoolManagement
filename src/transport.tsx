@@ -145,7 +145,7 @@ const columns = {
   riders: ['Student', 'Route & stop', 'Vehicle', 'Pickup / drop-off'],
 }
 const pageSize = 10
-export function Transport({ school, open }: Actions) {
+export function Transport({ school, open, navigate }: Actions) {
   const [kind, setKind] = useState<TransportKind>('routes')
   const [query, setQuery] = useState('')
   const [route, setRoute] = useState('')
@@ -186,6 +186,16 @@ export function Transport({ school, open }: Actions) {
           {sections[kind].add}
         </button>
       </div>
+      {school.transporters && (
+        <div className="transport-team-links">
+          <button className="text-btn" onClick={() => navigate('transporters')}>
+            Transporters <ArrowRight size={15} />
+          </button>
+          <button className="text-btn" onClick={() => navigate('transportReports')}>
+            Transport reports <ArrowRight size={15} />
+          </button>
+        </div>
+      )}
       <div className="transport-tabs" role="group" aria-label="Transport sections">
         {(Object.keys(sections) as TransportKind[]).map((tab) => {
           const { label, tone, icon: Icon } = sections[tab]

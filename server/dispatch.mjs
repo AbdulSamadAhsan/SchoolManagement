@@ -1,6 +1,7 @@
 import { field, RequestError } from './validation.mjs'
 import { transaction } from './sqlite.mjs'
 import { channels, validateSubscription, preview } from './dispatch-delivery.mjs'
+import { transporterRouteIds } from './connect.mjs'
 import { balances } from './online.mjs'
 import { read as settings } from './settings.mjs'
 export { deliver } from './dispatch-delivery.mjs'
@@ -289,7 +290,7 @@ function scheduleAll(db, now) {
       "SELECT id,role FROM users WHERE password IS NOT NULL AND id NOT LIKE 'OFC-%' AND id NOT IN(SELECT studentId FROM inactive_students)",
     )
     .all())
-    scheduleFor(db, user, now)
+    if (allowed(user)) scheduleFor(db, user, now)
   db.prepare('DELETE FROM dispatch_items WHERE created<?').run(new Date(now - 120 * day).toISOString())
   db.prepare('DELETE FROM dispatch_trips WHERE created<?').run(new Date(now - 14 * day).toISOString())
   db.prepare('DELETE FROM dispatch_sites WHERE stopId NOT IN (SELECT id FROM stops)').run()
@@ -356,10 +357,12 @@ export function arrivals(db, routeId) {
   })
 }
 function transport(db, user, input) {
-  requireAdmin(user)
+  const scoped = user.role === 'transporter' && input.action === 'trip'
+  if (!scoped) requireAdmin(user)
+  const scope = scoped ? `AND routeId IN (${transporterRouteIds})` : ''
   const stop = db
-    .prepare('SELECT id,name,routeId FROM stops WHERE id=? AND routeId=?')
-    .get(field(input.stopId, 'Stop', true), field(input.routeId, 'Route', true))
+    .prepare(`SELECT id,name,routeId FROM stops WHERE id=? AND routeId=? ${scope}`)
+    .get(field(input.stopId, 'Stop', true), field(input.routeId, 'Route', true), ...(scoped ? [user.id] : []))
   ensure(stop, 'Select a current route stop.', 404)
   if (input.action === 'clear') {
     db.prepare('DELETE FROM dispatch_sites WHERE stopId=?').run(stop.id)
@@ -401,7 +404,7 @@ function transport(db, user, input) {
 }
 
 export function edit(db, user, method, collection, id, input) {
-  ensure(allowed(user), 'Access denied.', 403)
+  ensure(allowed(user) || (user?.role === 'transporter' && input.action === 'trip'), 'Access denied.', 403)
   ensure(method === 'POST' && collection === 'dispatch' && !id, 'Method not allowed.', 405)
   transaction(db, () => {
     const now = Date.now()
@@ -458,10 +461,17 @@ export function edit(db, user, method, collection, id, input) {
   })
 }
 
-export function claim(db) {
+export function claim(db, actor) {
   return transaction(db, () => {
     const mode = channels(db)
     const jobs = []
+    // A device reporting its position can flush stop alerts on its assigned
+    // routes only. Other pending deliveries wait for the usual school checks.
+    const scoped = actor?.role === 'transporter'
+    const scope = scoped
+      ? `AND d.topic IN ('arrival','pickup','dropoff') AND d.stopId IN (
+          SELECT id FROM stops WHERE routeId IN (${transporterRouteIds}))`
+      : ''
     // Limit paid requests per function. Pending jobs are drained on the next check.
     const rows = db
       .prepare(
@@ -471,10 +481,10 @@ export function claim(db) {
  FROM dispatch_items d JOIN users u ON d.userId=u.id
  LEFT JOIN inactive_students i ON i.studentId=u.id
  LEFT JOIN dispatch_devices s ON s.userId=d.userId
- WHERE d.mailStatus='Pending' OR d.pushStatus='Pending'
+ WHERE (d.mailStatus='Pending' OR d.pushStatus='Pending') ${scope}
  ORDER BY (d.topic IN ('arrival','pickup','dropoff')) DESC, d.id`,
       )
-      .all()
+      .all(...(scoped ? [actor.id] : []))
     const update = db.prepare('UPDATE dispatch_items SET mailStatus=?,pushStatus=? WHERE id=?')
     const now = Date.now()
     const dueCodes = new Map()
@@ -482,7 +492,8 @@ export function claim(db) {
     for (const row of rows) {
       const user = { id: row.userId, role: row.role }
       const p = prefs(db, user)
-      let enabled = !!row.authorized && !row.disabled && (row.topic === 'test' || p[row.topic])
+      let enabled =
+        allowed(user) && !!row.authorized && !row.disabled && (row.topic === 'test' || p[row.topic])
       if (enabled && ['fees', 'homework'].includes(row.topic)) {
         const key = row.topic + '-' + user.id
         if (!dueCodes.has(key)) {
@@ -519,6 +530,20 @@ export function claim(db) {
 }
 
 export function read(db, user) {
+  if (user?.role === 'transporter') {
+    const now = Date.now()
+    const events = db
+      .prepare(
+        `SELECT t.* FROM dispatch_trips t
+         JOIN bus_positions b ON b.id=t.tripId
+         JOIN stops s ON s.id=t.stopId AND s.routeId=b.routeId
+         WHERE b.updatedAt>? AND b.startedAt>? AND b.routeId IN (${transporterRouteIds})
+         AND (t.studentId='' OR EXISTS (
+           SELECT 1 FROM riders r WHERE r.studentId=t.studentId AND r.stopId=s.id))`,
+      )
+      .all(now - 75000, now - 7200000, user.id)
+    return { dispatch: { events } }
+  }
   if (!allowed(user)) return {}
   const mode = channels(db)
   const p = prefs(db, user)

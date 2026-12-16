@@ -1,3 +1,5 @@
+import * as transporters from './transporters.mjs'
+import * as transportReports from './transport-reports.mjs'
 import * as showcase from './showcase.mjs'
 import * as assistant from './assistant.mjs'
 import { prepare } from './assistant-actions.mjs'
@@ -39,6 +41,8 @@ import { downloadFile, editCoursework, editSubmission } from './coursework.mjs'
 import { RequestError, checkCredentials, field } from './validation.mjs'
 
 const officeEditors = {
+  transporters: transporters.edit,
+  transportreports: transportReports.edit,
   goals: mentor.edit,
   counseling: mentor.edit,
   rubrics: studio.edit,
@@ -149,7 +153,7 @@ function session(db, req, res) {
     .prepare(
       `
     SELECT u.id,u.role,u.name,s.expires FROM sessions s JOIN users u ON u.id=s.userId
-    WHERE s.tokenHash=? AND s.expires>?
+    WHERE s.tokenHash=? AND s.expires>? AND (u.role<>'transporter' OR EXISTS (SELECT 1 FROM transporter_accounts a WHERE a.userId=u.id AND a.enabled=1))
   `,
     )
     .get(tokenHash, Date.now())
@@ -191,6 +195,7 @@ function login(db, failures, input) {
   }
   if (
     db.prepare('SELECT 1 FROM inactive_students WHERE studentId=?').get(user.id) ||
+    (user.role === 'transporter' && !transporters.enabled(db, user.id)) ||
     (user.id.startsWith('OFC-') &&
       !db.prepare('SELECT 1 FROM office_members WHERE userId=? AND enabled=1').get(user.id))
   )
@@ -199,8 +204,8 @@ function login(db, failures, input) {
   return user.id
 }
 
-async function notify(db, files) {
-  const jobs = dispatch.claim(db)
+async function notify(db, files, user) {
+  const jobs = dispatch.claim(db, user)
   if (!jobs.length) return
   if (files?.afterDispatch) files.afterDispatch(jobs)
   else await dispatch.deliver(db, jobs)
@@ -301,7 +306,8 @@ export function createApi(db, demo, failures = new Map(), files) {
             rubrics: ['teacher'],
             lectures: ['student', 'teacher'],
             wallets: ['admin', 'student'],
-            dispatch: ['admin', 'teacher', 'parent', 'student'],
+            dispatch: ['admin', 'teacher', 'parent', 'student', 'transporter'],
+            transportreports: ['admin', 'transporter'],
             studyplans: ['student'],
             portfolios: ['student'],
             showcase: ['student'],
@@ -312,7 +318,7 @@ export function createApi(db, demo, failures = new Map(), files) {
             lessons: ['teacher'],
             discussions: ['teacher', 'student'],
             replies: ['teacher', 'student'],
-            tracking: ['admin', 'parent'],
+            tracking: ['admin', 'parent', 'transporter'],
             questions: ['teacher'],
             papers: ['teacher'],
             syllabus: ['teacher'],
@@ -383,7 +389,7 @@ export function createApi(db, demo, failures = new Map(), files) {
           if (['tracking', 'dispatch', 'coursework', 'notices'].includes(collection)) {
             if (collection === 'tracking' && input.action !== 'stop') dispatch.arrivals(db, id)
             if (['coursework', 'notices'].includes(collection)) dispatch.schedule(db)
-            await notify(db, files)
+            await notify(db, files, auth.current)
           }
           if (['attendance', 'register'].includes(collection)) {
             const jobs = care.claimAlerts(db)

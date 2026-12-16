@@ -7,14 +7,34 @@ const riderQuery = `
   FROM riders r JOIN stops s ON s.id = r.stopId
 `
 
-export function readTransport(db) {
-  const vehicles = db.prepare('SELECT id,name,plate,capacity,driver,phone FROM vehicles ORDER BY rowid').all()
-  const routes = db.prepare('SELECT id,name,vehicleId FROM routes ORDER BY rowid').all()
-  const stops = db.prepare('SELECT routeId,id,name,pickup,dropoff FROM stops ORDER BY routeId,position').all()
+export function readTransport(db, transporterId) {
+  // Scope routes, stops, vehicles and riders before returning any passenger data.
+  const query = (sql, column, order) =>
+    transporterId
+      ? db
+          .prepare(
+            sql +
+              ' WHERE ' +
+              column +
+              ' IN (SELECT routeId FROM transporter_routes WHERE userId=?) ORDER BY ' +
+              order,
+          )
+          .all(transporterId)
+      : db.prepare(sql + ' ORDER BY ' + order).all()
+  const routes = query('SELECT id,name,vehicleId FROM routes', 'id', 'rowid')
+  const vehicles = transporterId
+    ? db
+        .prepare(
+          `SELECT v.id,v.name,v.plate,v.capacity,v.driver,v.phone FROM vehicles v
+    JOIN routes r ON r.vehicleId=v.id JOIN transporter_routes t ON t.routeId=r.id WHERE t.userId=? ORDER BY v.rowid`,
+        )
+        .all(transporterId)
+    : db.prepare('SELECT id,name,plate,capacity,driver,phone FROM vehicles ORDER BY rowid').all()
+  const stops = query('SELECT routeId,id,name,pickup,dropoff FROM stops', 'routeId', 'routeId,position')
   const grouped = new Map(routes.map((route) => [route.id, []]))
   for (const { routeId, ...stop } of stops) grouped.get(routeId).push(stop)
   for (const route of routes) route.stops = grouped.get(route.id)
-  const riders = db.prepare(riderQuery + ' ORDER BY r.rowid').all()
+  const riders = query(riderQuery, 's.routeId', 'r.rowid')
   return { vehicles, routes, riders }
 }
 

@@ -1,3 +1,5 @@
+import * as transporters from './transporters.mjs'
+import * as transportReports from './transport-reports.mjs'
 import * as showcase from './showcase.mjs'
 import * as assistant from './assistant.mjs'
 import * as mentor from './mentor.mjs'
@@ -43,6 +45,18 @@ import * as publications from './publications.mjs'
 import * as campus from './campus.mjs'
 import * as online from './online.mjs'
 import * as settings from './settings.mjs'
+const usersTable = `
+  CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    role TEXT NOT NULL CHECK (role IN ('admin','teacher','student','parent','transporter')),
+    name TEXT NOT NULL,
+    email TEXT COLLATE NOCASE UNIQUE,
+    password TEXT,
+    avatar TEXT,
+    classId TEXT REFERENCES classes(id) ON DELETE SET NULL,
+    CHECK (role = 'student' OR classId IS NULL)
+  );
+`
 const schema = `
   CREATE TABLE IF NOT EXISTS school (
     mode TEXT PRIMARY KEY
@@ -61,16 +75,7 @@ const schema = `
     name TEXT COLLATE NOCASE UNIQUE NOT NULL,
     code TEXT COLLATE NOCASE UNIQUE
   );
-  CREATE TABLE IF NOT EXISTS users (
-    id TEXT PRIMARY KEY,
-    role TEXT NOT NULL CHECK (role IN ('admin','teacher','student','parent')),
-    name TEXT NOT NULL,
-    email TEXT COLLATE NOCASE UNIQUE,
-    password TEXT,
-    avatar TEXT,
-    classId TEXT REFERENCES classes(id) ON DELETE SET NULL,
-    CHECK (role = 'student' OR classId IS NULL)
-  );
+${usersTable}
   CREATE TABLE IF NOT EXISTS subject_classes (
     subjectId TEXT NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
     classId TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
@@ -143,6 +148,8 @@ const prefixes = {
   parent: 'PAR',
   vehicle: 'VEH',
   route: 'RTE',
+  transporter: 'DRV',
+  transportreport: 'RPT',
   stop: 'STP',
   session: 'ACY',
   attendance: 'ATT',
@@ -247,6 +254,39 @@ function initializeAccounts(db, bootstrap) {
     // Only provision original sample records. Never turn a later record into a starter account.
     setLogin.run(role + '@classwell.example', hash, role, id)
   }
+  // Keep older four-account bootstrap files valid. Only new demo schools with
+  // an explicit fifth hash get an initial transporter.
+  if (bootstrap?.transporter && !db.prepare("SELECT 1 FROM users WHERE role='transporter'").get()) {
+    if (!/^[a-f0-9]{32}:[a-f0-9]{128}$/.test(bootstrap.transporter))
+      throw new Error('Invalid transporter bootstrap.')
+    const id = nextId(db, 'transporter')
+    db.prepare(
+      "INSERT INTO users(id,role,name,email,password) VALUES (?,'transporter','Alex Rivera','transporter@classwell.example',?)",
+    ).run(id, bootstrap.transporter)
+    db.prepare('INSERT INTO transporter_accounts(userId) VALUES(?)').run(id)
+  }
+}
+
+// SQLite cannot extend a CHECK constraint in place. Keep user IDs, row order,
+// session rows and foreign keys intact while replacing the old four-role table.
+function needsRoleUpgrade(db) {
+  const table = db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name='users'").get()
+  return table && !table.sql.includes("'transporter'")
+}
+function upgradeRoles(db) {
+  const dependents = db
+    .prepare(
+      "SELECT sql FROM sqlite_schema WHERE tbl_name='users' AND type IN ('index','trigger') AND sql IS NOT NULL",
+    )
+    .all()
+  db.exec(usersTable.replace('IF NOT EXISTS users (', 'users_with_transport ('))
+  db.exec(`INSERT INTO users_with_transport(rowid,id,role,name,email,password,avatar,classId)
+   SELECT rowid,id,role,name,email,password,avatar,classId FROM users;
+   DROP TABLE users;
+   ALTER TABLE users_with_transport RENAME TO users;`)
+  for (const row of dependents) db.exec(row.sql)
+  if (db.prepare('PRAGMA foreign_key_check').get())
+    throw new Error('School records could not be linked after the role upgrade.')
 }
 
 export function openDatabase({ dbPath, demo, admin, onMigrate, bootstrap }) {
@@ -254,6 +294,8 @@ export function openDatabase({ dbPath, demo, admin, onMigrate, bootstrap }) {
   const db = new DatabaseSync(dbPath, { timeout: 5000 })
   try {
     db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;')
+    const upgrade = needsRoleUpgrade(db)
+    if (upgrade) db.exec('PRAGMA foreign_keys=OFF; PRAGMA legacy_alter_table=ON;')
     const migrated = transaction(db, () => {
       // DDL is invisible to total_changes(). Persist upgrades to existing snapshots
       // even when the first request after a release only reads school records.
@@ -262,6 +304,7 @@ export function openDatabase({ dbPath, demo, admin, onMigrate, bootstrap }) {
       const authUpgrade = !db
         .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='login_failures'")
         .get()
+      if (upgrade && needsRoleUpgrade(db)) upgradeRoles(db)
       db.exec(schema)
       for (const module of [
         academics,
@@ -291,6 +334,8 @@ export function openDatabase({ dbPath, demo, admin, onMigrate, bootstrap }) {
         audit,
         checkin,
         connect,
+        transporters,
+        transportReports,
         faculty,
         studentlife,
         registry,
@@ -337,6 +382,7 @@ export function openDatabase({ dbPath, demo, admin, onMigrate, bootstrap }) {
         )
       }
     })
+    if (upgrade) db.exec('PRAGMA legacy_alter_table=OFF; PRAGMA foreign_keys=ON;')
     if (migrated) onMigrate?.()
     return db
   } catch (error) {

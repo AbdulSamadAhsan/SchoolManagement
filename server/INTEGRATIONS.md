@@ -1,10 +1,10 @@
 # Classwell features and service setup
 
-Classwell adds tools to the existing four roles. Use **Search school** to find each tool. Existing credentials, active sessions, class and subject links, fee ledgers and role boundaries continue to apply. Do not use real personal, financial or academic information on the shared sample school.
+Classwell includes five built-in roles. Use **Search school** to find each tool. Existing credentials, active sessions, class and subject links, fee ledgers and role boundaries continue to apply. Do not use real personal, financial or academic information on the shared sample school.
 
 ## Classwell AI and Gemini
 
-The four primary roles can use **Classwell AI** after signing in. Delegated staff accounts have no access. The server validates every request against the current role and school links. **School only** searches the available topics in English and works without an API key. It never contacts Google. Fee balances, attendance, grades, suggested check-ins and comparisons come from Classwell. Answers link back to the relevant school pages.
+Administrators, teachers, students and parents can use **Classwell AI** after signing in. Transporters and delegated staff accounts have no access. The server validates every request against the current role and school links. **School only** searches the available topics in English and works without an API key. It never contacts Google. Fee balances, attendance, grades, suggested check-ins and comparisons come from Classwell. Answers link back to the relevant school pages.
 
 1. Create a dedicated key in Google AI Studio. Restrict its use to the Gemini API and set appropriate provider quotas. Review provider terms, data handling, age requirements and school permissions before enabling access for your school. Use fictional examples in the shared demo.
 2. Set `GEMINI_API_KEY` in the environment of the Node server before starting it. For Vercel, set it as a sensitive production environment variable and redeploy. Keep it out of source files, browser settings and `VITE_` variables. If exposed, rotate it, replace the production value, redeploy and revoke the old key.
@@ -22,11 +22,11 @@ The assistant endpoint accepts form, review and confirmation requests. Only the 
 
 Fees support partial or full manual payments against an outstanding charge, including past academic sessions. Classwell records money already received. A student or linked parent can submit an existing bank transfer reference if school settings allow it. A pending transfer needs separate verification in Online payments. Other payment methods remain available on their existing pages.
 
-Run `node --test server/assistant*.test.mjs server/storage.test.mjs` for role restrictions, record calculations, provider handling and quota checks. After building, `npm run test:assistant` exercises all four roles with a simulated provider.
+Run `node --test server/assistant*.test.mjs server/storage.test.mjs` for role restrictions, record calculations, provider handling and quota checks. After building, `npm run test:assistant` exercises the four AI roles with a simulated provider.
 
 ## Sign-in security
 
-Users of all four roles and delegated staff can open **Sign-in security** from the account menu. Set up an authenticator by confirming the current password, scanning the QR code or entering the setup key and verifying a six-digit time-based code. Setup lasts ten minutes. This signs out other sessions. Each authenticator code works once, so wait for a fresh code before a new login. Use a personal test account to try this in a shared school.
+Users of all five roles and delegated staff can open **Sign-in security** from the account menu. Set up an authenticator by confirming the current password, scanning the QR code or entering the setup key and verifying a six-digit time-based code. Setup lasts ten minutes. This signs out other sessions. Each authenticator code works once, so wait for a fresh code before a new login. Use a personal test account to try this in a shared school.
 
 **Recovery codes** issues eight single-use codes. Save them securely outside this app. Issuing replacements invalidates all previous codes. A code can replace the authenticator step or reset a forgotten password. Generate codes even without a second factor if recovery email is unavailable. Disabling two-step verification removes the codes. When an administrator changes another user's email or password, old recovery codes become invalid. That user's authenticator remains active.
 
@@ -105,7 +105,7 @@ Each primary account has a private **Notification center** under the bell. Prefe
 
 - Students, parents and teachers can choose assignment reminders on the due date or 1, 3 or 7 days ahead plus the due date. Only outstanding work in the active session qualifies. Teachers see outstanding counts for their own work. Notices follow publication date and audience. Fee reminders use the school’s existing reminder policy and unsettled balances.
 - Parents can preview and subscribe to summaries for each linked child. Each report covers the last completed Monday–Sunday week or calendar month in UTC. It summarizes attendance, submissions and the percentage of total possible marks earned on graded exams. Late attendance counts as present and excused days are excluded. The first check includes the latest completed period.
-- In **Bus tracking**, an administrator can set a stop’s coordinates and arrival radius (50–1,000 m). A current GPS reading inside the zone with accuracy at least as precise as the radius creates one arrival per stop and trip. Staff can confirm arrival during a live trip and must explicitly confirm each student’s pickup or drop-off. Only parents linked to the corresponding rider receive updates. Pickup alerts do not confer pickup authorization.
+- In **Bus tracking**, an administrator can set a stop’s coordinates and arrival radius (50–1,000 m). A current GPS reading inside the zone with accuracy at least as precise as the radius creates one arrival per stop and trip. Administrators and the route’s assigned transporter can confirm arrival during a live trip and must explicitly confirm each student’s pickup or drop-off. Only parents linked to the corresponding rider receive updates. Pickup alerts do not confer pickup authorization.
 - **Run scheduled checks** in the admin center performs an immediate check. The authenticated daily job uses the same rules. Assignment and notice changes also run checks. Stop alerts run on active trip updates.
 
 For live delivery, configure a trusted HTTPS origin in `SCHOOL_URL` or use `VERCEL_PROJECT_PRODUCTION_URL`. Set `RESEND_API_KEY` and a verified `EMAIL_FROM` for email. For Web Push, generate one VAPID keypair outside the repository and configure `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (a `mailto:` contact). Keep keys server-side. Only the public VAPID key is shared with browsers. Configure `CRON_SECRET` for scheduled checks. After testing consent, pricing and verified contact information, an administrator can enable or pause configured channels in **School delivery**.

@@ -127,24 +127,35 @@ function readClasses(db, user) {
   return { session, groups: permitted, lessons, discussions }
 }
 
+// Check the current assignment on every request, including updates from an
+// already sharing device. Dispatch uses the same scope for events and delivery.
+export const transporterRouteIds = `
+  SELECT t.routeId FROM transporter_routes t
+  JOIN transporter_accounts a ON a.userId=t.userId
+  WHERE t.userId=? AND a.enabled=1
+`
+
 function buses(db, user) {
-  const admin = user.role === 'admin'
-  if (!admin && user.role !== 'parent') denied()
+  if (!['admin', 'parent', 'transporter'].includes(user.role)) denied()
+  const scope =
+    user.role === 'transporter'
+      ? `r.id IN (${transporterRouteIds})`
+      : `EXISTS (
+      SELECT 1 FROM stops s JOIN riders b ON b.stopId=s.id
+      JOIN parent_students ps ON ps.studentId=b.studentId
+      WHERE ps.parentId=? AND s.routeId=r.id)`
   return db
     .prepare(
       `SELECT r.id,r.name,v.name AS vehicle,v.id AS vehicleId
     FROM routes r JOIN vehicles v ON v.id=r.vehicleId
-    WHERE ? OR EXISTS (
-      SELECT 1 FROM stops s JOIN riders b ON b.stopId=s.id
-      JOIN parent_students ps ON ps.studentId=b.studentId
-      WHERE ps.parentId=? AND s.routeId=r.id)
+    WHERE ? OR ${scope}
     ORDER BY r.name`,
     )
-    .all(Number(admin), user.id)
+    .all(Number(user.role === 'admin'), user.id)
 }
 
 export function read(db, user) {
-  if (['admin', 'parent'].includes(user.role)) return { connect: { buses: buses(db, user) } }
+  if (['admin', 'parent', 'transporter'].includes(user.role)) return { connect: { buses: buses(db, user) } }
   if (['student', 'teacher'].includes(user.role)) return { connect: readClasses(db, user) }
   return {}
 }
@@ -209,7 +220,7 @@ export function readDetail(db, user, collection, id) {
 }
 
 function track(db, user, method, id, input) {
-  if (user.role !== 'admin') denied()
+  if (user.role !== 'admin' && user.role !== 'transporter') denied()
   if (method !== 'PATCH' || !id) unsupported()
   const route = requireRoute(db, user, id)
   const now = Date.now()

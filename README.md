@@ -1,12 +1,12 @@
 # Classwell
 
-All four roles require sign-in.
+Administrators, teachers, students, parents and transporters each sign in with their own account.
 
 [Open Classwell](https://classwell-school-manager.vercel.app/)
 
 ## Classwell AI
 
-Sign in and open [Classwell AI](https://classwell-school-manager.vercel.app/#assistant) below Dashboard. Pick a suggested question or write your own. Choose **School only** to look up current school records, or **Ask Gemini** for additional guidance. Use the links in a result to check the source. To make changes, choose an action or enter a command using **School only**.
+Administrators, teachers, students and parents can open [Classwell AI](https://classwell-school-manager.vercel.app/#assistant) below Dashboard. Pick a suggested question or write your own. Choose **School only** to look up current school records, or **Ask Gemini** for additional guidance. Use the links in a result to check the source. To make changes, choose an action or enter a command using **School only**.
 
 | Role | Try asking |
 | --- | --- |
@@ -55,6 +55,7 @@ Every account signs in with its email address and case-sensitive password. The s
 | Teacher | Assigned subjects, student attendance, exams, timetable, coursework, grading, lesson plans, remarks, quizzes, performance, messages, meetings, own attendance, payslips and leave |
 | Student | Own class, timetable, attendance history, assignments, materials, fees, results, transport, leave, quizzes, performance, class updates, teacher chat and school services |
 | Parent | Linked children’s attendance, timetables, results, receipts, schoolwork, transport, class updates, quizzes, school services, payments, leave, meetings and teacher messages |
+| Transporter | Assigned vehicles, routes, stops, rider names, live GPS, pickup and drop-off confirmations, and transport reports |
 
 Administrators manage the school directory, academic sessions, subject links and enrollments. Use **Quick add** to add classes, subjects, teachers, students or parents. A person record can exist without a login. Set both an email address and a password on the record to give the person access. To reset someone’s password, open their record and choose **Edit**.
 
@@ -85,11 +86,20 @@ The [school website](https://classwell-school-manager.vercel.app/#website) and [
 | Audit logs | Search by actor, action or record ID. Filter by module or UTC date, page through results and export the current page to CSV. Logging starts with this version. |
 | Complaints & feedback | Review submissions, provide a response and update the status. Students and parents can follow their own cases. |
 
+### Transporter accounts and trips
+
+1. As an administrator, open **Transport**. Add a vehicle, set up a route and its stops, then assign students under **Riders**. The driver field on a vehicle is for contact details. A separate transporter account controls access.
+2. Open **Transporters → Add transporter**. Enter a name, email and a six-character password without spaces. A phone number and route assignments are optional. One transporter can cover multiple routes. Each route can have one transporter at a time.
+3. Sign in as the transporter and open **My routes**. Choose a route, then check the vehicle and scheduled stops. Search by stop or student. Access is limited to assigned routes and excludes grades, fees and family contact records.
+4. While parked, choose **GPS & stop alerts → Start trip → Share location** on an authorized device. Keep the page visible and stop sharing when you finish. Confirm arrivals and each rider’s pickup and drop-off only after verifying them. Linked parents can follow the live trip and receive updates.
+5. Use **Report delay or issue** to send a delay, route problem or vehicle issue to the school. Administrators open **Transport reports → Review** to respond and mark a report **In review** or **Resolved**. Transporters can see their own reports and responses on currently assigned routes.
+6. To hand over a route, edit the current transporter, clear the route and save, then assign it to the next person. Changing the assignment ends live sharing. Disabling sign-in releases all routes and signs the transporter out of every device.
+
 ### Attendance, transport and family safety
 
 - In **Attendance check-in**, an administrator opens a timed window for students or staff. Choose a rotating QR code, passkey verification or both. Students and teachers check in through their own accounts. QR codes rotate every 45 seconds. A passkey uses the device's biometric sensor or PIN. Classwell stores a public credential and no biometric scans. Use HTTPS or localhost and grant camera access to scan a code. The existing register remains available.
 - Open **Absence alerts** to enable alerts at school level. Parents opt in with their own international phone number. A new absence recorded for the current UTC day triggers one alert per linked child and parent per day. Demo alerts are simulated. Live delivery requires a separate live school and Twilio configuration described in the [server guide](server/README.md).
-- In **Bus tracking**, an administrator on the bus starts sharing from an authorized location-enabled device. Keep the page open and stop sharing at the end of the trip. Linked parents can view a current position for their child's route. A fix expires after 75 seconds and a trip lasts at most two hours.
+- In **Bus tracking**, an administrator or assigned transporter on the bus starts sharing from an authorized location-enabled device. Keep the page open and stop sharing at the end of the trip. Linked parents can view a current position for their child's route. A fix expires after 75 seconds and a trip lasts at most two hours.
 - **Consent forms** lets the school issue a request and a linked parent record a decision.
 - In **Contacts & pickup**, administrators can select **Add contact**, choose a student and a linked parent, then enter the emergency contact’s details. Use **Edit** beside an active contact to update the name, relationship, phone or pickup request. The selected parent can also edit or remove the contact. A pickup request stays pending until the school confirms the person’s identity and the parent’s authorization. Saving edits ends any existing approval. Check identity at each pickup.
 - In **Performance comparison**, choose a linked child and two sessions. The report compares recorded marks against total possible marks and includes subject breakdowns. Attendance counts late arrivals as present and excludes excused days. Pending grades remain unscored.
@@ -219,15 +229,15 @@ npm run build
 npm start
 ```
 
-Open http://localhost:3000. On a fresh installation the local server creates a sample school, four random passwords, and a private credential sheet at `.data/Classwell-logins.txt`. Save it securely, give each user only their own sign-in details and remove the sheet after distribution. Changing a password does not update the sheet. Never commit or publish the contents of `.data/`.
+Open http://localhost:3000. On a fresh installation the local server creates a sample school, five random passwords, and a private credential sheet at `.data/Classwell-logins.txt`. Save it securely, give each user only their own sign-in details and remove the sheet after distribution. Changing a password does not update the sheet. Never commit or publish the contents of `.data/`.
 
 The server keeps all sample accounts in the same local SQLite database. A fresh copy of the source creates its own credentials. For hot reload, `npm run dev` runs Vite on port 3000 and the API on port 3001.
 
 ## Hosting
 
-The current Vercel project is `classwell-school-manager`. It uses a private Vercel Blob store for a shared sample school. **Use fictional information only.** All four roles require credentials. Earlier anonymous per-browser schools are separate and are never merged into this school. A six-character password is weak for real student records. For a production school, allow longer passwords, require two-step verification and review privacy, retention and backup requirements.
+The current Vercel project is `classwell-school-manager`. It uses a private Vercel Blob store for a shared sample school. **Use fictional information only.** All five roles require credentials. Earlier anonymous per-browser schools are separate and are never merged into this school. A six-character password is weak for real student records. For a production school, allow longer passwords, require two-step verification and review privacy, retention and backup requirements.
 
-The app builds with Vite and runs its API in Node.js 24. A fresh deployment with sample data requires private Blob storage and a sensitive server variable named `CLASSWELL_BOOTSTRAP` containing the JSON from a fresh local `.data/bootstrap.json`. This file contains salted scrypt hashes for the four sample accounts. It is read only when provisioning them. Protect it as a secret. The data directory, tests and generated credential sheet are excluded from deployment.
+The app builds with Vite and runs its API in Node.js 24. A fresh deployment with sample data requires private Blob storage and a sensitive server variable named `CLASSWELL_BOOTSTRAP` containing the JSON from a fresh local `.data/bootstrap.json`. This file contains salted scrypt hashes for the sample accounts. Existing deployments can keep their original four hashes. Administrators can create transporter accounts in the app. Protect it as a secret. The data directory, tests and generated credential sheet are excluded from deployment.
 
 To update an existing deployment, link its Vercel project and run `vercel deploy --prod`. Leave the storage connection and school mode unchanged. The server checks permissions before returning data or accepting edits. Changes are saved with conditional writes to prevent one request from overwriting another. If a save conflicts, reload to see the latest data and retry.
 
@@ -235,7 +245,7 @@ See the [server guide](server/README.md) for configuration, sessions and local s
 
 ## Checks
 
-- Run `npm run test:assistant` after building for the four roles, mobile layouts, privacy checks, action confirmation and cancellation, and a simulated Gemini provider.
+- Run `npm run test:assistant` after building for the four AI roles, mobile layouts, privacy checks, action confirmation and cancellation, and a simulated Gemini provider.
 
 - After building, run `npm run test:extended` for admissions, permissions, approvals, QR and passkey check-in, online lessons, the student and teacher tools, and family services. GPS, cameras, passkeys and SMS use test devices or simulated providers.
 
@@ -243,6 +253,6 @@ See the [server guide](server/README.md) for configuration, sessions and local s
 
 - After building, run `npm run test:portal` for teacher, student and parent workflows, including assignments, leave, messages and private student receipts. Use Chromium and Poppler as described below.
 - Run `npm test` for permissions, sign-in, throttling, validation, session revocation and snapshot persistence.
-- Run `npm run build` and `npm run test:flows` to exercise the four sign-ins, academic assignments and account changes in a disposable school. Install Chromium with `npx playwright install chromium` or set `CHROMIUM_PATH` to a Chromium executable.
+- Run `npm run build` and `npm run test:flows` to exercise the original four sign-ins, academic assignments and account changes in a disposable school. Install Chromium with `npx playwright install chromium` or set `CHROMIUM_PATH` to a Chromium executable.
 - Run `npm run test:admin` for the academic, staff, billing, income and expense, calendar, library, inventory and ID card workflows. Install Poppler's `pdftotext` for PDF checks.
-- Run `npm run test:transport` for vehicle, route, seat capacity and rider checks.
+- Run `npm run test:transport` for fleet and rider checks plus the transporter workflow. Run `npm run test:transporters` for just the fifth sign-in, route access, simulated GPS, parent tracking, stop confirmations, reports and account suspension.

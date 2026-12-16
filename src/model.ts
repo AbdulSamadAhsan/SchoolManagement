@@ -1,6 +1,7 @@
 import type { StudioState } from './studio'
 import type { TreasuryState } from './treasury'
 import type { MentorState } from './mentor'
+import type { TransportReportsState } from './transport-reports'
 import type { DispatchState } from './dispatch'
 import type { RegistryState } from './registry'
 import type { ConnectState } from './connect'
@@ -196,7 +197,7 @@ export const officePages = {
   security: {
     title: 'Sign-in security',
     icon: ShieldCheck,
-    roles: ['admin', 'teacher', 'student', 'parent'],
+    roles: ['admin', 'teacher', 'student', 'parent', 'transporter'],
     keywords: 'two factor authentication 2fa passcode OTP password recovery codes',
   },
   offline: {
@@ -208,7 +209,7 @@ export const officePages = {
   mobile: {
     title: 'Mobile app',
     icon: Smartphone,
-    roles: ['admin', 'teacher', 'student', 'parent'],
+    roles: ['admin', 'teacher', 'student', 'parent', 'transporter'],
     keywords: 'install parent app mobile phone Android iPhone iOS PWA',
   },
 
@@ -255,10 +256,22 @@ export const officePages = {
     roles: ['teacher', 'student'],
     keywords: 'student posts discussions questions replies',
   },
+  transporters: {
+    title: 'Transporters',
+    icon: BusFront,
+    roles: ['admin'],
+    keywords: 'drivers transporter accounts bus route assignment',
+  },
+  transportReports: {
+    title: 'Transport reports',
+    icon: ClipboardCheck,
+    roles: ['admin', 'transporter'],
+    keywords: 'transport bus delay vehicle issue route reports',
+  },
   tracking: {
     title: 'Bus tracking',
     icon: MapPin,
-    roles: ['admin', 'parent'],
+    roles: ['admin', 'parent', 'transporter'],
     keywords: 'live school bus gps transport tracking location map',
   },
   questions: {
@@ -520,7 +533,18 @@ export const adminGroups: { title: string; pages: Exclude<Page, 'activity'>[] }[
   { title: 'Finance', pages: ['fees', 'online', 'reminders', 'finance', 'approvals', 'budgets', 'wallet'] },
   {
     title: 'Campus',
-    pages: ['branches', 'transport', 'tracking', 'library', 'inventory', 'hostel', 'visitors', 'studentlife'],
+    pages: [
+      'branches',
+      'transport',
+      'transporters',
+      'tracking',
+      'transportReports',
+      'library',
+      'inventory',
+      'hostel',
+      'visitors',
+      'studentlife',
+    ],
   },
   { title: 'Family support', pages: ['concerns', 'consents', 'alerts', 'safety'] },
   {
@@ -551,7 +575,7 @@ export interface ManagementProps extends Actions {
   onPendingChange?: (pending: boolean) => void
   session: AcademicSession
 }
-export type Role = 'admin' | 'student' | 'teacher' | 'parent'
+export type Role = 'admin' | 'student' | 'teacher' | 'parent' | 'transporter'
 export interface Entry {
   id: string
   name: string
@@ -649,7 +673,17 @@ export interface State
     TreasuryState,
     MentorState,
     DispatchState,
+    TransportReportsState,
     GovernanceState {
+  transporters?: {
+    id: string
+    name: string
+    email: string
+    phone: string
+    routeIds: string[]
+    enabled: boolean
+    revision: number
+  }[]
   assistant?: { enabled: boolean; remaining: number; actions: { kind: string; title: string }[] }
   branding?: Branding
   familyWork?: { studentId: string; coursework: Coursework[]; submissions: Submission[] }[]
@@ -731,6 +765,7 @@ export const roles: Record<Role, string> = {
   teacher: 'Teacher',
   student: 'Student',
   parent: 'Parent',
+  transporter: 'Transporter',
 }
 export const types: Record<Collection, { label: string; title: string; icon: LucideIcon; color: string }> = {
   students: { label: 'student', title: 'Students', icon: GraduationCap, color: 'mint' },
@@ -755,6 +790,8 @@ export function schoolYear(school: School) {
   return school.academicSessions?.find((s) => s.active)?.name || school.activeSessionName || academicYear
 }
 export function accessible(user: User, kind: Page) {
+  if (user.role === 'transporter')
+    return kind === 'dashboard' || (isOfficePage(kind) && officePages[kind].roles.includes(user.role))
   if (user.pages) return ['security', 'mobile', 'dashboard'].includes(kind) || user.pages.includes(kind)
   if (isOfficePage(kind)) return officePages[kind].roles.includes(user.role)
   if (isPortalPage(kind)) return portalPages[kind].roles.includes(user.role)

@@ -1,3 +1,5 @@
+import * as transporters from './transporters.mjs'
+import * as transportReports from './transport-reports.mjs'
 import * as assistant from './assistant.mjs'
 import * as mentor from './mentor.mjs'
 import * as studio from './studio.mjs'
@@ -69,6 +71,17 @@ export function readState(db, demo, userId, feeSessionId) {
   const user = db.prepare('SELECT id,name,email,avatar,role FROM users WHERE id=?').get(userId)
   if (!user) return result
   result.user = { ...profile(user), role: user.role }
+  if (user.role === 'transporter') {
+    // Avoid the academic, finance, family, notifications and directory projections.
+    return Object.assign(
+      result,
+      transporters.read(db, user),
+      transportReports.read(db, user),
+      connect.read(db, user),
+      dispatch.read(db, user),
+      { activeSessionName: db.prepare('SELECT name FROM academic_sessions WHERE active=1').get().name },
+    )
+  }
   const admin = user.role === 'admin'
   const teacher = user.role === 'teacher'
   Object.assign(
@@ -165,6 +178,8 @@ export function readState(db, demo, userId, feeSessionId) {
       campus.read(db, user),
       enrollment.read(db, user),
       readTransport(db),
+      transporters.read(db, user),
+      transportReports.read(db, user),
       readAcademics(db),
       readAttendance(db),
       billing,

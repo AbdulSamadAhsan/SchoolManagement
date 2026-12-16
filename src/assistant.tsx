@@ -34,7 +34,7 @@ type Reply = {
   remaining: number
 }
 type Turn = { question: string; reply: Reply }
-const starters: Record<Role, [LucideIcon, string][]> = {
+const starters: Partial<Record<Role, [LucideIcon, string][]>> = {
   admin: [
     [Banknote, 'How much is outstanding in fees this session?'],
     [ClipboardCheck, 'How is attendance today?'],
@@ -401,7 +401,7 @@ export function Assistant({ school, navigate, write }: Actions) {
                       : 'Ask your school to link your child to your parent account.'}
                 </p>
                 <div className="cw-ai-ideas">
-                  {starters[role].map(([Icon, text]) => (
+                  {starters[role]?.map(([Icon, text]) => (
                     <button key={text} disabled={!validChild} onClick={() => fill(text)}>
                       <Icon size={20} />
                       <span>{text}</span>

@@ -41,13 +41,13 @@ function release(url: string, lease: string) {
 }
 function LiveBus({
   bus,
-  admin,
+  canShare,
   lock,
   actions,
 }: {
   actions: Actions
   bus: Bus
-  admin: boolean
+  canShare: boolean
   lock: (active: boolean) => void
 }) {
   const url = 'tracking/' + bus.id
@@ -87,8 +87,8 @@ function LiveBus({
     share.current = null
     if (!active) return
     clearTimeout(active.timer)
+    lock(false)
     if (mounted.current) {
-      lock(false)
       setSharing(false)
       setSnapshot(undefined)
       setError(reason)
@@ -239,7 +239,7 @@ function LiveBus({
           >
             <RefreshCw size={16} />
           </button>
-          {admin &&
+          {canShare &&
             (sharing ? (
               <button className="secondary" onClick={() => stop()}>
                 <Square size={15} /> Stop sharing
@@ -296,25 +296,25 @@ function LiveBus({
             {fetchError}
           </div>
         )}
-        {admin && (
+        {canShare && (
           <p>
-            Start only from the authorized device on board. Keep this tab visible for GPS updates. Leaving the
-            page stops sharing.
+            Start only from an authorized device on board. Keep this tab visible for GPS updates. Leaving the
+            page stops sharing. Use the controls only when safely stopped.
           </p>
         )}
         <small>
           Updates about every 15 seconds. Locations expire after 75 seconds without a new reading.
         </small>
       </div>
-      {admin && actions.school.dispatch && (
+      {canShare && actions.school.dispatch && snapshot && route.vehicleId === bus.vehicleId && (
         <StopAlerts {...actions} routeId={bus.id} fix={fix} latest={events} />
       )}
       {confirmed && (
         <Modal title="Share bus location" close={() => prompt(false)}>
           <div className="form-body">
             <p>
-              This will share the current device’s precise location on {route.name} with administrators and
-              parents of students assigned to this bus.
+              This will share the current device’s precise location on {route.name} with administrators, the
+              assigned transporter and parents of students on this route.
             </p>
             <p>
               Choose Share location only on an authorized device on the bus. Sharing ends when you stop it,
@@ -337,16 +337,33 @@ function LiveBus({
 
 export function Tracking(actions: Actions) {
   const { school } = actions
-  const admin = school.user.role === 'admin'
+  const { role } = school.user
+  const canShare = role === 'admin' || role === 'transporter'
   const buses = school.connect?.buses || []
-  const [selected, select] = useState('')
+  const [selected, select] = useState(() => {
+    if (role === 'transporter') {
+      try {
+        const routeId = sessionStorage.getItem('classwell-bus-route')
+        return buses.find((b) => b.id === routeId)?.id || ''
+      } catch {}
+    }
+    return ''
+  })
   const [locked, lock] = useState(false)
   const bus = buses.find((b) => b.id === selected) || buses[0]
+  function chooseRoute(id: string) {
+    select(id)
+    if (role === 'transporter') {
+      try {
+        sessionStorage.setItem('classwell-bus-route', id)
+      } catch {}
+    }
+  }
   return (
     <>
       <div className="page-head">
         <h1>Bus tracking</h1>
-        {!admin && school.dispatch && (
+        {role === 'parent' && school.dispatch && (
           <a href="#dispatch" className="secondary">
             Manage bus alerts
           </a>
@@ -354,13 +371,13 @@ export function Tracking(actions: Actions) {
       </div>
       <section className="panel connect-panel">
         <div className="connect-toolbar">
-          <h2>{admin ? 'Vehicle location' : 'School bus location'}</h2>
+          <h2>{canShare ? 'Vehicle location' : 'School bus location'}</h2>
           {bus && (
             <select
               aria-label="Bus route"
               disabled={locked}
               value={bus.id}
-              onChange={(e) => select(e.target.value)}
+              onChange={(e) => chooseRoute(e.target.value)}
             >
               {buses.map((b) => (
                 <option key={b.id} value={b.id}>
@@ -371,14 +388,16 @@ export function Tracking(actions: Actions) {
           )}
         </div>
         {bus ? (
-          <LiveBus actions={actions} key={bus.id} bus={bus} admin={admin} lock={lock} />
+          <LiveBus actions={actions} key={bus.id} bus={bus} canShare={canShare} lock={lock} />
         ) : (
           <Empty
             title="No bus routes"
             hint={
-              admin
+              role === 'admin'
                 ? 'Assign a vehicle to a route in Transport.'
-                : 'A bus must be assigned to your child before you can see a trip.'
+                : role === 'transporter'
+                  ? 'Ask the school to assign you a route with a vehicle.'
+                  : 'A bus must be assigned to your child before you can see a trip.'
             }
           />
         )}

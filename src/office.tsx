@@ -23,6 +23,8 @@ const views = {
   studentlife: lazy(() => import('./studentlife').then((m) => ({ default: m.StudentLife }))),
   classroom: lazy(() => import('./connect').then((m) => ({ default: m.Classroom }))),
   forum: lazy(() => import('./connect').then((m) => ({ default: m.Forum }))),
+  transporters: lazy(() => import('./transporters').then((m) => ({ default: m.Transporters }))),
+  transportReports: lazy(() => import('./transport-reports').then((m) => ({ default: m.TransportReports }))),
   tracking: lazy(() => import('./connect').then((m) => ({ default: m.Tracking }))),
   questions: lazy(() => import('./faculty').then((m) => ({ default: m.QuestionBank }))),
   papers: lazy(() => import('./faculty').then((m) => ({ default: m.Papers }))),

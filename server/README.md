@@ -84,7 +84,7 @@ Only administrators receive `books`, `loans` and `inventory`. These records appl
 
 ## School transport
 
-Administrators manage transport records. A student sees their assigned route, stop, pickup and drop-off, vehicle, plate and driver name. Driver phone numbers remain private to administrators. Their `GET /api/state` response includes `vehicles`, `routes` and `riders`. These lists start empty for both new and existing schools. The server adds the tables on first open and preserves existing accounts and records.
+Administrators manage transport records. A student sees their assigned route, stop, pickup and drop-off, vehicle, plate and driver name. Only administrators and the assigned transporter receive the vehicle driver’s phone number. The administrator’s `GET /api/state` response includes `vehicles`, `routes` and `riders`. These lists start empty for both new and existing schools. The server adds the tables on first open and preserves existing accounts and records.
 
 | Create with POST | Required fields | Optional fields | PATCH or DELETE by |
 | --- | --- | --- | --- |
@@ -96,9 +96,16 @@ Append the ID to the collection path when editing or deleting a record. For exam
 
 Each vehicle serves at most one route. Each student can have one stop on one route with a vehicle. Reassign or remove riders before deleting their stop or route. Removing a student frees their seat. To delete a vehicle, first detach it from its route or replace it with one that has enough seats.
 
+### Transporter operations
+
+- A full administrator can create an account with `POST /api/transporters` using `name`, `email`, `password` and optional `phone`, `enabled` and `routeIds`. For `PATCH /api/transporters/DRV-001`, include the current `revision` and changed fields. Omit the password to keep it. Disabling sign-in releases all assignments and revokes sessions. An assignment change ends the affected live trip.
+- The transporter’s state contains assigned routes, vehicles, stops and rider names and IDs. Only assigned routes are available for live location and stop confirmations through `/api/tracking` and `/api/dispatch`. Administrators manage stop zones.
+- A transporter can submit `routeId`, `vehicleId`, `category` and `details` to `POST /api/transportreports`. A full administrator reviews with `PATCH /api/transportreports/RPT-001` using `revision`, `status` and `note`. Responses appear with the original report. Resolved reports are closed.
+- Existing SQLite schools upgrade in one transaction. The update preserves user IDs, compatible sessions and foreign keys. An optional fifth bootstrap hash provisions an unassigned transporter on a new sample school.
+
 ## Server configuration
 
-The default school has sample data and four starter accounts. The local server writes their one-time details into `.data/Classwell-logins.txt` and the password hashes into `.data/bootstrap.json`. Protect both files. Access is shared across devices connected to the same server. Credentials and existing school records survive restarts.
+The default school has sample data and five starter accounts on a fresh local installation. An existing four-account school keeps its credentials and can add accounts through **Transporters**. The local server writes their one-time details into `.data/Classwell-logins.txt` and the password hashes into `.data/bootstrap.json`. Protect both files. Access is shared across devices connected to the same server. Credentials and existing school records survive restarts.
 
 | Setting | Purpose |
 | --- | --- |

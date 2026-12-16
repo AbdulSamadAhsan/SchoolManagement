@@ -117,7 +117,7 @@ export function Access({ school, write }: Actions) {
         ))}
         {!roles.length && (
           <p>
-            Create a role for a librarian, accountant or another staff member. The four built-in roles keep
+            Create a role for a librarian, accountant or another staff member. The five built-in roles keep
             their current permissions.
           </p>
         )}

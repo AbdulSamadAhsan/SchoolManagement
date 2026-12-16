@@ -1684,3 +1684,180 @@ test('assistant attendance confirmation rechecks the teacher’s current roster'
   assert.equal(storage.writes, writes)
   assert.deepEqual((await admin()).attendance, revoked.attendance)
 })
+
+async function transporterSchool() {
+  const { visitor, storage } = snapshotStore()
+  const admin = visitor()
+  const school = await admin('login', accounts.admin)
+  assert.deepEqual(school.transporters, [])
+  async function addRoute(name, student) {
+    const fleet = await admin('vehicles', { name: name + ' bus', plate: 'CW-' + name, capacity: 12 })
+    const vehicle = fleet.vehicles.at(-1)
+    const stops = [{ name: name + ' park', pickup: '07:45', dropoff: '15:20' }]
+    const route = (await admin('routes', { name, vehicleId: vehicle.id, stops })).routes.at(-1)
+    const rider = { studentId: student.id, routeId: route.id, stopId: route.stops[0].id }
+    await admin('riders', rider)
+    return { vehicle, route, rider, student }
+  }
+  const north = await addRoute('North', school.students[0])
+  const south = await addRoute('South', school.students[1])
+  const details = {
+    name: 'Test driver',
+    email: 'driver@example.test',
+    phone: '555-0101',
+    routeIds: [north.route.id],
+    enabled: true,
+  }
+  const login = { email: details.email, password: 'TestD1', role: 'transporter' }
+  const created = await admin('transporters', { ...details, password: login.password })
+  const [driver] = created.transporters
+  assert.match(driver.id, /^DRV-\d+$/)
+  assert.deepEqual(created.transporters, [{ ...details, id: driver.id, revision: 1 }])
+  return { visitor, storage, admin, north, south, driver, login, sessionId: created.feeSessionId }
+}
+
+test('transporters see only their assigned bus and riders across cold starts', async () => {
+  const { visitor, storage, north, south, driver, login, sessionId } = await transporterSchool()
+  const device = visitor()
+  await device('login', { ...login, role: 'admin' }, 401)
+  await device('login', { ...accounts.admin, role: 'transporter' }, 401)
+  const state = await device('login', login)
+  assert.equal(state.user.id, driver.id)
+  assert.equal(state.user.role, 'transporter')
+  assert.deepEqual(state.routes, [north.route])
+  assert.deepEqual(state.vehicles, [north.vehicle])
+  assert.deepEqual(state.riders, [north.rider])
+  assert.deepEqual(state.students, [
+    { id: north.student.id, name: north.student.name, email: '', classId: null },
+  ])
+  assert.deepEqual(
+    state.connect.buses.map((bus) => bus.id),
+    [north.route.id],
+  )
+  assert.deepEqual(state.dispatch, { events: [] })
+  for (const key of ['parents', 'teachers', 'classes', 'subjects', 'activity'])
+    assert.deepEqual(state[key], [])
+  for (const key of [
+    'transporters',
+    'accessControl',
+    'familyWork',
+    'childLeave',
+    'learning',
+    'teaching',
+    'attendance',
+    'exams',
+    'gradingScales',
+    'fees',
+    'transactions',
+    'assistant',
+  ])
+    assert.equal(state[key], undefined, key)
+  const view = JSON.stringify(state)
+  for (const value of [
+    north.student.email,
+    south.student.name,
+    south.route.id,
+    south.vehicle.plate,
+    login.password,
+  ])
+    assert.ok(!view.includes(value))
+
+  const writes = storage.writes
+  assert.deepEqual(await device(), state)
+  assert.deepEqual((await device('tracking/' + north.route.id)).route, state.connect.buses[0])
+  await device('tracking/' + south.route.id, undefined, 404)
+  await device('tracking/' + south.route.id, { action: 'stop' }, 404, 'PATCH')
+  await device('dispatch', { action: 'trip', ...south.rider, event: 'pickup' }, 404)
+  await device('dispatch', { action: 'clear', ...north.rider }, 403)
+  await device('family/' + north.student.id, undefined, 403)
+  for (const path of ['fees/', 'myfees/']) await device(path + sessionId, undefined, 403)
+  for (const path of ['audit', 'assistant', 'marks', 'grading', 'fees', 'students', 'register'])
+    await device(path, {}, 403)
+  await device('routes/' + north.route.id, { name: 'Changed' }, 403, 'PATCH')
+  await device('vehicles/' + north.vehicle.id, { capacity: 20 }, 403, 'PATCH')
+  await device('riders/' + north.student.id, {}, 403, 'DELETE')
+  assert.equal(storage.writes, writes)
+})
+
+test('only administrators manage transporter accounts, even with delegated transport permissions', async () => {
+  const { admin, visitor, driver, login, south } = await transporterSchool()
+  const path = 'transporters/' + driver.id
+  const change = { revision: driver.revision, routeIds: [south.route.id] }
+  const other = {
+    name: 'Second driver',
+    email: 'second@example.test',
+    password: 'TestD2',
+    phone: '555-0102',
+    routeIds: [south.route.id],
+    enabled: true,
+  }
+  const guest = visitor()
+  await guest('transporters', other, 401)
+  await guest(path, change, 401, 'PATCH')
+  const role = (await admin('accessroles', { name: 'Bus office', grants: ['transport'] })).accessControl
+    .roles[0]
+  const staff = { name: 'Bus manager', email: 'manager@example.test', password: 'TestM1' }
+  await admin('officers', { ...staff, roleId: role.id, enabled: true })
+  for (const account of [accounts.student, accounts.parent, accounts.teacher, staff, login]) {
+    const caller = visitor()
+    const state = await caller('login', account)
+    assert.equal(state.transporters, undefined)
+    await caller('transporters', other, 403)
+    await caller(path, change, 403, 'PATCH')
+  }
+  await admin('transporters', { ...other, password: 'short' }, 400)
+  await admin('transporters', { ...other, routeIds: driver.routeIds }, 409)
+  assert.deepEqual((await admin()).transporters, [driver])
+  const created = await admin('transporters', other)
+  assert.equal(created.transporters.length, 2)
+  await admin(path, change, 409, 'PATCH')
+  assert.deepEqual((await admin()).transporters, created.transporters)
+  const audit = JSON.stringify(await admin('audit', { resource: 'transporters' }))
+  for (const secret of [login.password, other.password, driver.phone, other.phone])
+    assert.ok(!audit.includes(secret))
+})
+
+test('transporter access follows committed route changes and disabling revokes every session', async () => {
+  const { visitor, storage, admin, north, south, driver, login } = await transporterSchool()
+  const first = visitor()
+  const second = visitor()
+  const before = await first('login', login)
+  await second('login', login)
+  const path = 'transporters/' + driver.id
+  const both = { revision: driver.revision, routeIds: [north.route.id, south.route.id] }
+  const writes = storage.writes
+  storage.conflict = true
+  await admin(path, both, 409, 'PATCH')
+  storage.conflict = false
+  assert.equal(storage.writes, writes)
+  assert.deepEqual(await first(), before)
+  assert.deepEqual((await admin()).transporters, [driver])
+
+  const [updated] = (await admin(path, both, 200, 'PATCH')).transporters
+  assert.deepEqual(updated, { ...driver, routeIds: both.routeIds, revision: driver.revision + 1 })
+  assert.deepEqual((await second()).routes, [north.route, south.route])
+  await admin(path, { revision: driver.revision, enabled: false }, 409, 'PATCH')
+  const change = { revision: updated.revision, routeIds: [] }
+  const [removed] = (await admin(path, change, 200, 'PATCH')).transporters
+  assert.deepEqual(removed.routeIds, [])
+  for (const device of [first, second]) {
+    const state = await device()
+    assert.equal(state.user.id, driver.id)
+    for (const key of ['routes', 'riders', 'vehicles', 'students']) assert.deepEqual(state[key], [])
+    assert.deepEqual(state.connect.buses, [])
+    await device('tracking/' + north.route.id, undefined, 404)
+    await device('dispatch', { action: 'trip', ...north.rider, event: 'pickup' }, 404)
+  }
+  const { id, ...details } = removed
+  const edit = { ...details, phone: '555-0123', enabled: false }
+  const disabled = await admin(path, edit, 200, 'PATCH')
+  assert.deepEqual(disabled.transporters, [{ id, ...edit, revision: removed.revision + 1 }])
+  for (const device of [first, second]) {
+    assert.equal((await device()).user, null)
+    await device('tracking/' + north.route.id, undefined, 401)
+  }
+  await visitor()('login', login, 401)
+  await admin(path, { revision: disabled.transporters[0].revision, enabled: true }, 200, 'PATCH')
+  for (const device of [first, second]) assert.equal((await device()).user, null)
+  assert.equal((await first('login', login)).user.id, driver.id)
+})

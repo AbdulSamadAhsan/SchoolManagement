@@ -205,6 +205,7 @@ export async function recover(db, input, demo, files) {
     .prepare(
       `SELECT id,name,email,password FROM users WHERE email=? AND password IS NOT NULL
  AND NOT EXISTS(SELECT 1 FROM inactive_students WHERE studentId=users.id)
+ AND (role<>'transporter' OR EXISTS(SELECT 1 FROM transporter_accounts WHERE userId=users.id AND enabled=1))
  AND NOT EXISTS(SELECT 1 FROM office_members WHERE userId=users.id AND enabled=0)`,
     )
     .get(email)

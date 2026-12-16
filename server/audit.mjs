@@ -24,7 +24,7 @@ export function trackCreated(id) {
   scope.getStore()?.push(id)
 }
 const keys = new Set(
-  'name classId studentId teacherId sessionId subjectId parentId studentIds subjectIds classIds date startDate endDate type title dueDate active status amountMinor amount paidMinor revision email role grants roleId enabled room adjustments category permissions records results method reason response decision bookId grade score'.split(
+  'name classId routeId routeIds stopId studentId teacherId sessionId subjectId parentId studentIds subjectIds classIds date startDate endDate type title dueDate active status amountMinor amount paidMinor revision email role grants roleId enabled room adjustments category permissions records results method reason response decision bookId grade score'.split(
     ' ',
   ),
 )
@@ -44,6 +44,8 @@ function log(db, actor, path, method, input, created, outcome) {
     'teacherId',
     'subjectId',
     'classId',
+    'routeId',
+    'stopId',
     'sessionId',
     'feeId',
     'roleId',

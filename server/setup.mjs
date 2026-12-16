@@ -12,12 +12,12 @@ export function localBootstrap() {
   const logins = [
     'Classwell | Greenfield Academy',
     '',
-    'Role       Email address                 Password',
+    'Role         Email address                    Password',
     '',
   ]
   const hashes = {}
   const used = new Set()
-  for (const role of ['admin', 'teacher', 'student', 'parent']) {
+  for (const role of ['admin', 'teacher', 'student', 'parent', 'transporter']) {
     const email = role + '@classwell.example'
     let password
     do {
@@ -25,7 +25,7 @@ export function localBootstrap() {
     } while (used.has(password) || !/[A-Z]/.test(password) || !/[a-z]/.test(password))
     used.add(password)
     hashes[role] = accountFields({ name: role, email, password }).password
-    logins.push(role.padEnd(11) + email.padEnd(30) + password)
+    logins.push(role.padEnd(13) + email.padEnd(33) + password)
   }
   logins.push(
     '',

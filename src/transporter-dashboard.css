@@ -1,0 +1,225 @@
+.transporter-dashboard {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+  gap: clamp(16px, 1.65vw, 26px);
+  overflow-wrap: anywhere;
+  --route-pad: clamp(16px, 2vw, 26px);
+}
+.transporter-route,
+.transporter-vehicle {
+  padding: var(--route-pad);
+}
+.panel.transporter-route {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) min(38%, 244px);
+  gap: 18px 8px;
+  align-items: center;
+  background: #dff6ec;
+  border-color: #ceecde;
+}
+.transporter-route small,
+.transporter-counts,
+.transporter-counts span,
+.transporter-actions,
+.transporter-vehicle h2,
+.transporter-seats,
+.transporter-riders,
+.transporter-riders > span,
+.transporter-times small {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.transporter-route small {
+  color: var(--green);
+  font-weight: 640;
+  font-size: 13.5px;
+}
+.transporter-route h2 {
+  margin: 6px 0 12px;
+  font-size: clamp(22px, 2.1vw, 30px);
+  letter-spacing: -0.8px;
+}
+.transporter-counts {
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  color: #36584f;
+  font-weight: 560;
+}
+.transporter-route img {
+  width: 100%;
+  height: auto;
+}
+.transporter-actions {
+  grid-column: 1 / -1;
+  gap: 10px;
+  align-items: stretch;
+  align-self: end;
+}
+.transporter-vehicle {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.transporter-vehicle h2 {
+  gap: 12px;
+}
+.transporter-vehicle dl,
+.transporter-times {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.transporter-vehicle dl {
+  margin: 18px 0;
+}
+.transporter-vehicle dt,
+.transporter-seats,
+.transporter-vehicle p {
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.transporter-vehicle dd {
+  font-weight: 650;
+  margin: 4px 0 0;
+}
+.transporter-seats,
+.transporter-vehicle p {
+  padding-top: 14px;
+}
+.transporter-seats {
+  border-top: 1px solid var(--line);
+  margin-top: auto;
+  justify-content: space-between;
+}
+.transporter-seats b {
+  color: var(--text);
+}
+.transporter-vehicle progress {
+  width: 100%;
+  height: 7px;
+  margin-top: 7px;
+  border: none;
+  border-radius: 8px;
+  overflow: hidden;
+  accent-color: var(--green);
+  background: var(--line);
+}
+.transporter-vehicle progress::-webkit-progress-bar {
+  background: var(--line);
+}
+.transporter-vehicle progress::-webkit-progress-value {
+  background: #309a7d;
+  border-radius: 8px;
+}
+.transporter-schedule {
+  grid-column: 1 / -1;
+}
+.transporter-schedule .panel-head {
+  padding-inline: var(--route-pad);
+  border-bottom: 1px solid var(--line);
+}
+.transporter-schedule .filter-search {
+  width: min(45%, 302px);
+}
+.transporter-schedule ol {
+  padding: 0 var(--route-pad);
+  list-style: none;
+}
+.transporter-schedule li {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) clamp(200px, 26%, 310px);
+  gap: 12px;
+  position: relative;
+  padding: 20px 0;
+}
+.transporter-schedule li:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  inset: 52px auto -20px 15px;
+  border-left: 2px dashed #b5dace;
+}
+.transporter-schedule li + li::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 44px;
+  border-top: 1px solid var(--line);
+}
+.transporter-schedule .round-icon {
+  width: 32px;
+  height: 32px;
+}
+.transporter-stop h3 {
+  font-size: 16px;
+  margin: 4px 0 8px;
+}
+.transporter-riders,
+.transporter-riders > span {
+  flex-wrap: wrap;
+  font-size: 13.5px;
+}
+.transporter-riders {
+  gap: 8px 18px;
+}
+.transporter-times {
+  padding-top: 3px;
+  font-variant-numeric: tabular-nums;
+}
+.transporter-times small {
+  margin-bottom: 6px;
+  font-weight: 530;
+}
+.transporter-times svg {
+  color: #a06a18;
+}
+.transporter-times > div + div svg {
+  color: #7157bc;
+}
+@container (max-width: 780px) {
+  .transporter-route,
+  .transporter-vehicle {
+    grid-column: 1 / -1;
+  }
+  .transporter-route {
+    grid-template-columns: minmax(0, 1fr) min(37%, 200px);
+  }
+  .transporter-vehicle dl {
+    margin: 12px 0;
+  }
+  .transporter-seats {
+    padding-top: 10px;
+  }
+}
+@container (max-width: 550px) {
+  .transporter-actions button {
+    flex: 1;
+    padding: 6px 10px;
+    font-size: 13px;
+    white-space: normal;
+  }
+  .transporter-schedule .panel-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .transporter-schedule .filter-search {
+    width: 100%;
+  }
+  .transporter-schedule li {
+    grid-template-columns: 32px minmax(0, 1fr);
+  }
+  .transporter-times {
+    grid-column: 2;
+  }
+}
+@media (max-width: 540px) {
+  .page-head.transporter-dashboard-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
+  }
+  .page-head.transporter-dashboard-head select {
+    max-width: 100%;
+  }
+}

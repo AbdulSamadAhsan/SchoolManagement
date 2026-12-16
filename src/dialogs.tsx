@@ -189,7 +189,8 @@ function SearchDialog({ school, open, navigate }: Actions) {
           messages: 'parent teacher conversations chat messages',
           marks: 'exam grades scores marks',
           materials: 'study materials download upload files',
-          homework: 'homework and assignments submit upload work comparison plagiarism detection rubrics grading',
+          homework:
+            'homework and assignments submit upload work comparison plagiarism detection rubrics grading',
           myattendance: 'attendance history',
           register: 'mark student attendance register',
           schedule: 'class timetable schedule',
@@ -304,7 +305,32 @@ function Information({ school, open, navigate, about }: { about: boolean } & Act
           </>
         ) : (
           <>
-            {school.user.role === 'admin' ? (
+            {school.user.role === 'transporter' ? (
+              <>
+                <div>
+                  <h3>Where are my riders?</h3>
+                  <p>
+                    Open My routes and choose a route to see your vehicle, stops and riders. Contact the
+                    school office if a route or rider is missing.
+                  </p>
+                </div>
+                <div>
+                  <h3>How do I share a trip?</h3>
+                  <p>
+                    While parked, select GPS &amp; stop alerts, start sharing and allow location access. Keep
+                    the page open and stop sharing at the end of the trip. Confirm pickups and drop-offs only
+                    when stopped.
+                  </p>
+                </div>
+                <div>
+                  <h3>How do I report a delay?</h3>
+                  <p>
+                    Choose New report in Transport reports and check back for the school’s response. For
+                    emergencies, contact emergency services directly.
+                  </p>
+                </div>
+              </>
+            ) : school.user.role === 'admin' ? (
               <>
                 <div>
                   <h3>How do I set up a class?</h3>
@@ -430,7 +456,8 @@ function Information({ school, open, navigate, about }: { about: boolean } & Act
                   <p>
                     In Transport, add a vehicle with a seat capacity. Create a route, select its vehicle and
                     add pickup stops. Under Riders, select Assign student and choose a route and stop. To move
-                    a rider, edit their assignment.
+                    a rider, edit their assignment. Open Transporters to create a sign-in and assign routes.
+                    Review delays and vehicle issues in Transport reports.
                   </p>
                 </div>
                 <div>
