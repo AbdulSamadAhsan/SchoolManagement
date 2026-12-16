@@ -309,6 +309,7 @@ export function Dashboard(actions: Actions) {
           {(
             [
               'family',
+              'assistant',
               'comparison',
               'recommendations',
               'diary',

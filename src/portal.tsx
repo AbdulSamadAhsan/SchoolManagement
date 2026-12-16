@@ -147,6 +147,7 @@ export function PortalTools({ school, navigate }: Actions) {
   if (!teaching && !student) return null
   const unread = school.conversations?.reduce((n, c) => n + c.unread, 0) || 0
   const extra = {
+    assistant: { tone: 'mint', description: 'Ask about your school records' },
     mentor: { tone: 'lilac', description: 'Study help and personal goals' },
     careers: { tone: 'mint', description: 'Career paths and counseling' },
     wallet: { tone: 'yellow', description: 'Your balance and fee payments' },
@@ -200,6 +201,7 @@ export function PortalTools({ school, navigate }: Actions) {
     'syllabus',
     'studentlife',
     'offline',
+    'assistant',
     'mentor',
     'careers',
     'wallet',

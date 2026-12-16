@@ -168,6 +168,7 @@ function Sidebar({
         </button>
         <nav ref={navRef} aria-label="Main navigation">
           {link('dashboard')}
+          {link('assistant')}
           {school.user.role === 'admin' ? (
             adminGroups
               .filter((group) => group.pages.some((key) => accessible(school.user, key)))
@@ -491,6 +492,7 @@ function App() {
         'budgets',
         'careers',
         'mentor',
+        'assistant',
         'recommendations',
         'consents',
         'concerns',

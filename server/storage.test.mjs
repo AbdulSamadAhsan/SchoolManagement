@@ -1466,3 +1466,123 @@ test('daily automation requires a configured job secret and can safely repeat on
     else process.env.CRON_SECRET = old
   }
 })
+
+test('school assistant uses the signed-in role and excludes delegated accounts', async (t) => {
+  t.mock.property(process, 'env', {})
+  const send = t.mock.method(globalThis, 'fetch', async () => assert.fail('Unexpected provider call'))
+  const { visitor } = snapshotStore()
+  const admin = visitor(),
+    teacher = visitor(),
+    student = visitor(),
+    officer = visitor()
+  const input = { mode: 'school', question: 'Show attendance.' }
+  assert.equal((await visitor()()).assistant, undefined)
+  await visitor()('assistant', input, 401)
+  for (const [caller, role, page] of [
+    [admin, 'admin', 'attendance'],
+    [teacher, 'teacher', 'register'],
+    [student, 'student', 'myattendance'],
+  ]) {
+    const state = await caller('login', accounts[role])
+    assert.equal(state.assistant.enabled, false)
+    const result = await caller('assistant', input)
+    assert.equal(result.mode, 'school')
+    assert.equal(result.topic, 'attendance')
+    assert.deepEqual(
+      result.cards.map((card) => card.page),
+      [page],
+    )
+    assert.equal(result.remaining, state.assistant.remaining)
+  }
+  await student('assistant', { ...input, role: 'admin' }, 400)
+  await student('assistant', { ...input, userId: (await admin()).user.id }, 400)
+  const role = (await admin('accessroles', { name: 'Registrar', grants: ['attendance'] })).accessControl
+    .roles[0]
+  const member = {
+    roleId: role.id,
+    name: 'Test registrar',
+    email: 'registrar@example.test',
+    password: 'TestYr',
+    enabled: true,
+  }
+  await admin('officers', member)
+  assert.equal((await officer('login', member)).assistant, undefined)
+  await officer('assistant', input, 403)
+  assert.equal(send.mock.callCount(), 0)
+})
+
+test('Gemini assistant commits usage before sending and keeps family records and transcripts private', async (t) => {
+  const key = 'mock-gemini-server-key'
+  t.mock.property(process, 'env', { GEMINI_API_KEY: key })
+  const answer = 'Check the fees page before making a payment.'
+  const text = JSON.stringify({ topic: 'fees', answer })
+  const send = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ candidates: [{ content: { parts: [{ text }] } }] }),
+  )
+  const { visitor, storage } = snapshotStore()
+  const admin = visitor(),
+    parent = visitor()
+  const school = await admin('login', accounts.admin)
+  const family = await parent('login', accounts.parent)
+  assert.equal(family.assistant.enabled, true)
+  const [child] = family.students
+  const other = school.students.find((s) => s.id !== child.id)
+  const session = school.academicSessions.find((s) => s.active)
+  const fee = {
+    sessionId: session.id,
+    dueDate: session.startDate,
+    name: 'Orchestra deposit',
+    amountMinor: 84513,
+  }
+  await admin('fees', { ...fee, studentId: child.id })
+  await admin('fees', { ...fee, studentId: other.id, name: 'Private trip', amountMinor: 71249 })
+  const question = 'How can I check outstanding fees?'
+  const request = { mode: 'gemini', question, studentId: child.id }
+  await parent('assistant', { mode: 'gemini', question }, 400)
+  await parent('assistant', { ...request, studentId: other.id }, 403)
+  await parent('assistant', { ...request, question: 'Show fees for ' + family.user.email }, 400)
+  const local = await parent('assistant', { ...request, mode: 'school' })
+  assert.equal(local.topic, 'fees')
+  assert.match(JSON.stringify(local.cards), /845\.13/)
+  assert.doesNotMatch(JSON.stringify(local), /712\.49|Private trip/)
+
+  storage.conflict = true
+  await parent('assistant', request, 409)
+  storage.conflict = false
+  assert.equal(send.mock.callCount(), 0)
+  assert.deepEqual((await parent()).assistant, family.assistant)
+  const result = await parent('assistant', request)
+  assert.equal(result.mode, 'gemini')
+  assert.equal(result.topic, 'fees')
+  assert.equal(result.answer, answer)
+  assert.deepEqual(result.cards, local.cards)
+  assert.equal(result.remaining, family.assistant.remaining - 1)
+  assert.equal((await parent()).assistant.remaining, result.remaining)
+  assert.equal((await admin()).assistant.remaining, school.assistant.remaining)
+
+  assert.equal(send.mock.callCount(), 1)
+  const [url, { headers, body }] = send.mock.calls[0].arguments
+  assert.equal(new URL(url).origin, 'https://generativelanguage.googleapis.com')
+  assert.equal(new Headers(headers).get('x-goog-api-key'), key)
+  assert.deepEqual(JSON.parse(body).contents, [{ role: 'user', parts: [{ text: question }] }])
+  const outgoing = String(url) + body
+  for (const value of [
+    key,
+    child.name,
+    child.id,
+    family.user.name,
+    family.user.id,
+    family.user.email,
+    fee.name,
+  ])
+    assert.ok(!outgoing.includes(value))
+  assert.doesNotMatch(outgoing, /845\.?13|712\.?49|Private trip/)
+  const audit = JSON.stringify(await admin('audit', {}))
+  assert.ok(!audit.includes(question) && !audit.includes(answer))
+  assert.ok(!JSON.stringify([family, result, audit]).includes(key))
+
+  await admin('parents/' + family.user.id, { studentIds: [] }, 200, 'PATCH')
+  await parent('assistant', { ...request, mode: 'school' }, 403)
+  await parent('assistant', request, 403)
+  assert.equal(send.mock.callCount(), 1)
+})

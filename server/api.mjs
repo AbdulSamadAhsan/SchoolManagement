@@ -1,4 +1,5 @@
 import * as showcase from './showcase.mjs'
+import * as assistant from './assistant.mjs'
 import * as mentor from './mentor.mjs'
 import * as studio from './studio.mjs'
 import * as dispatch from './dispatch.mjs'
@@ -284,6 +285,7 @@ export function createApi(db, demo, failures = new Map(), files) {
           const portalRoles = {
             goals: ['student'],
             counseling: ['student', 'teacher'],
+            assistant: ['admin', 'teacher', 'student', 'parent'],
             coach: ['student', 'teacher'],
             webcheck: ['teacher'],
             rubrics: ['teacher'],
@@ -338,6 +340,8 @@ export function createApi(db, demo, failures = new Map(), files) {
             return method === 'GET' ? data : auth.state(demo, userId)
           }
           if (method === 'POST' && path === '/api/showcase') return showcase.manage(db, auth.current, input)
+          if (method === 'POST' && path === '/api/assistant')
+            return assistant.ask(db, auth.current, input, files)
           if (method === 'POST' && path === '/api/coach') return mentor.coach(db, auth.current, input)
           if (method === 'POST' && path === '/api/lectures')
             return studio.lectures(db, auth.current, input, files)

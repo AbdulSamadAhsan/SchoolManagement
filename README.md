@@ -4,6 +4,21 @@ All four roles require sign-in.
 
 [Open Classwell](https://classwell-school-manager.vercel.app/)
 
+## Classwell AI
+
+Sign in and open [Classwell AI](https://classwell-school-manager.vercel.app/#assistant) below Dashboard. Pick a suggested question or write your own. Choose **School only** to look up current school records, or **Ask Gemini** for additional guidance. Both options are read-only. Use the links in a result to check the source.
+
+| Role | Try asking |
+| --- | --- |
+| Administrator | How much is outstanding in fees this session? |
+| Teacher | Which students could use extra support in mathematics? |
+| Student | What should I revise for my next exam? |
+| Parent | Has my child improved since last session? |
+
+Teachers can narrow the search by subject and linked class. Parents choose a linked child. Students see their own records. A teacher's suggested check-ins use weighted marks below 60% per subject, excluding pending scores. Review individual work before deciding how to help.
+
+**Ask Gemini** sends your question, role and previous topic, if any, to Google. Classwell calculates the figures separately and does not attach school records to the request. Leave names and private information out of questions. New chat, changing the selection or leaving the page clears the conversation. Use fictional data in the shared demo. See [Gemini setup, limits and privacy](server/INTEGRATIONS.md#classwell-ai-and-gemini).
+
 ## New tools by role
 
 | Role | Where to start |
@@ -204,6 +219,8 @@ To update an existing deployment, link its Vercel project and run `vercel deploy
 See the [server guide](server/README.md) for configuration, sessions and local storage. Sample portraits are credited in [AVATARS.md](AVATARS.md).
 
 ## Checks
+
+- Run `npm run test:assistant` after building for the four roles, mobile layouts, links, privacy checks and a simulated Gemini provider.
 
 - After building, run `npm run test:extended` for admissions, permissions, approvals, QR and passkey check-in, online lessons, the student and teacher tools, and family services. GPS, cameras, passkeys and SMS use test devices or simulated providers.
 

@@ -10,6 +10,7 @@ import type { FacultyState } from './faculty'
 import type { CareState } from './care'
 import type { GovernanceState } from './governance'
 import {
+  BotMessageSquare,
   ArrowRightLeft,
   WalletCards,
   CalendarCheck,
@@ -149,6 +150,12 @@ export const portalPages = {
 export type PortalPage = keyof typeof portalPages
 export const isPortalPage = (page: string): page is PortalPage => Object.hasOwn(portalPages, page)
 export const officePages = {
+  assistant: {
+    title: 'Classwell AI',
+    icon: BotMessageSquare,
+    roles: ['admin', 'teacher', 'student', 'parent'],
+    keywords: 'Gemini role based chatbot assistant ask school questions AI chat help',
+  },
   mentor: {
     title: 'Study assistant',
     icon: Sparkles,
@@ -643,6 +650,7 @@ export interface State
     MentorState,
     DispatchState,
     GovernanceState {
+  assistant?: { enabled: boolean; remaining: number }
   branding?: Branding
   familyWork?: { studentId: string; coursework: Coursework[]; submissions: Submission[] }[]
   demo: boolean

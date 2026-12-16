@@ -5,6 +5,7 @@ import type { Actions, OfficePage } from './model'
 import { Leave } from './leave'
 import { Diary } from './coursework'
 const views = {
+  assistant: lazy(() => import('./assistant').then((m) => ({ default: m.Assistant }))),
   mentor: lazy(() => import('./mentor').then((m) => ({ default: m.Mentor }))),
   careers: lazy(() => import('./mentor').then((m) => ({ default: m.Careers }))),
   budgets: lazy(() => import('./treasury').then((m) => ({ default: m.Budgets }))),

@@ -2,7 +2,7 @@
 
 Use Node.js 24. Run `npm ci`, `npm run build` and `npm start` from the project root. For development, `npm run dev` starts the frontend and proxies API requests to port 3001.
 
-See the [feature and service guide](INTEGRATIONS.md) for account security, service configuration, offline storage, financial workflows and scheduled jobs.
+See the [feature and service guide](INTEGRATIONS.md) for [Classwell AI and Gemini](INTEGRATIONS.md#classwell-ai-and-gemini), account security, service configuration, offline storage, financial workflows and scheduled jobs.
 
 ## Accounts and sessions
 

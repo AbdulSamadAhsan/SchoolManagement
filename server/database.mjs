@@ -1,4 +1,5 @@
 import * as showcase from './showcase.mjs'
+import * as assistant from './assistant.mjs'
 import * as mentor from './mentor.mjs'
 import * as studio from './studio.mjs'
 import * as dispatch from './dispatch.mjs'
@@ -293,6 +294,7 @@ export function openDatabase({ dbPath, demo, admin, onMigrate, bootstrap }) {
         faculty,
         studentlife,
         registry,
+        assistant,
         mentor,
         studio,
         dispatch,

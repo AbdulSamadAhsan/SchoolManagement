@@ -2,6 +2,20 @@
 
 Classwell adds tools to the existing four roles. Use **Search school** to find each tool. Existing credentials, active sessions, class and subject links, fee ledgers and role boundaries continue to apply. Do not use real personal, financial or academic information on the shared sample school.
 
+## Classwell AI and Gemini
+
+The four primary roles can use **Classwell AI** after signing in. Delegated staff accounts have no access. The server validates every request against the current role and school links. **School only** searches the available topics in English and works without an API key. It never contacts Google. Fee balances, attendance, grades, suggested check-ins and comparisons come from Classwell. Answers link back to the relevant school pages.
+
+1. Create a dedicated key in Google AI Studio. Restrict its use to the Gemini API and set appropriate provider quotas. Review provider terms, data handling, age requirements and school permissions before enabling access for your school. Use fictional examples in the shared demo.
+2. Set `GEMINI_API_KEY` in the environment of the Node server before starting it. For Vercel, set it as a sensitive production environment variable and redeploy. Keep it out of source files, browser settings and `VITE_` variables. If exposed, rotate it, replace the production value, redeploy and revoke the old key.
+3. Sign in, open **Classwell AI** and try **Ask Gemini** with a generic question. Confirm that the reply includes **Gemini guidance**. Removing the variable and redeploying leaves **School only** available. This setting is independent of the existing Study assistant and Question bank.
+
+Google receives the typed question, role, available topic names and at most one previous topic label. The request excludes previous messages, selected IDs, balances, names from the roster, file contents and other school records. Users can still type personal details. The server checks some common contact and credential patterns, so never rely on automatic filtering. Google’s own data retention policies apply. The app keeps up to 12 turns in page memory and stores only usage counters and the last request time for this feature. Chat text stays out of the school's audit trail.
+
+Classwell reserves an allowance before contacting the provider. The limits are 12 requests per account and 60 per school per UTC day, with two seconds between requests for an account. Failed provider attempts count. Usage resets at midnight UTC. The Flash-Lite model has an 18-second request timeout. If Gemini times out, rejects a question or reaches a limit, the app can still display matching school records. Verify AI guidance independently. The assistant cannot change school records.
+
+Run `node --test server/assistant*.test.mjs server/storage.test.mjs` for role restrictions, record calculations, provider handling and quota checks. After building, `npm run test:assistant` exercises all four roles with a simulated provider.
+
 ## Sign-in security
 
 Users of all four roles and delegated staff can open **Sign-in security** from the account menu. Set up an authenticator by confirming the current password, scanning the QR code or entering the setup key and verifying a six-digit time-based code. Setup lasts ten minutes. This signs out other sessions. Each authenticator code works once, so wait for a fresh code before a new login. Use a personal test account to try this in a shared school.

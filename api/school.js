@@ -82,7 +82,7 @@ export function handler({
     let folder
     try {
       if (
-        !/^\/api\/(family\/STU-\d+(?:\/ACY-\d+)?|childfiles\/STU-\d+\/(?:ANS|CWK)-\d+|exhibit|showcase|daily|security|recovery|intake|stripehook|lectures|webcheck|coach|website|apply|audit|state|login|logout|account|(?:intakefile|goals|counseling|rubrics|dispatch|budgets|transferspay|wallets|students|teachers|parents|classes|subjects|vehicles|routes|riders|academics|attendance|fees|payments|periods|exams|adjustments|transactions|staffattendance|payroll|grading|events|books|loans|inventory|stock|register|marks|coursework|files|messages|leave|myfees|submissions|site|transfers|alumni|branches|studyplans|portfolios|scholarships|clubs|reservations|badges|lessons|discussions|replies|tracking|questions|papers|syllabus|recommendations|checkin|generate|substitutes|concerns|consents|safety|alerts|accessroles|officers|expenses|expensepolicy|feedback|childleave|updates|quizzes|attempts|chat|meetings|admissions|promotions|notices|certificates|rooms|stays|vacancies|applicants|visitors|online|branding|reminders|workbooks)(?:\/[A-Z]+-\d+)?)$/.test(
+        !/^\/api\/(family\/STU-\d+(?:\/ACY-\d+)?|childfiles\/STU-\d+\/(?:ANS|CWK)-\d+|exhibit|showcase|daily|security|recovery|intake|stripehook|lectures|webcheck|assistant|coach|website|apply|audit|state|login|logout|account|(?:intakefile|goals|counseling|rubrics|dispatch|budgets|transferspay|wallets|students|teachers|parents|classes|subjects|vehicles|routes|riders|academics|attendance|fees|payments|periods|exams|adjustments|transactions|staffattendance|payroll|grading|events|books|loans|inventory|stock|register|marks|coursework|files|messages|leave|myfees|submissions|site|transfers|alumni|branches|studyplans|portfolios|scholarships|clubs|reservations|badges|lessons|discussions|replies|tracking|questions|papers|syllabus|recommendations|checkin|generate|substitutes|concerns|consents|safety|alerts|accessroles|officers|expenses|expensepolicy|feedback|childleave|updates|quizzes|attempts|chat|meetings|admissions|promotions|notices|certificates|rooms|stays|vacancies|applicants|visitors|online|branding|reminders|workbooks)(?:\/[A-Z]+-\d+)?)$/.test(
           path,
         )
       ) {
@@ -121,6 +121,11 @@ export function handler({
         },
       })
       const files = attachments(demo, load, save, remove)
+      // Only contact Google after the usage reservation survives the conditional write.
+      let runAssistant
+      files.afterAssistant = (run) => {
+        runAssistant = run
+      }
       let dispatchJobs = [],
         recovery
       files.afterDispatch = (jobs) => {
@@ -161,6 +166,7 @@ export function handler({
           }),
         )
       }
+      if (runAssistant) state = await runAssistant()
       if (recovery) await sendRecovery(recovery)
       if (dispatchJobs.length) await commitDispatch(dispatchJobs, { key, load, save, folder, demo })
       if (smsJobs.length) await commitAlerts(smsJobs, { key, load, save, folder, demo })
