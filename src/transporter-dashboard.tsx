@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import {
   BusFront,
+  ClipboardCheck,
   CalendarDays,
   CircleHelp,
   MapPin,
@@ -187,7 +188,7 @@ export function TransporterDashboard({ school, navigate, open }: Actions) {
   const assigned = riders.filter((r) => r.routeId === route?.id)
   const illustration = <img src="/art/transport.svg" alt="" width="240" height="128" />
 
-  function visit(page: 'tracking' | 'transportReports') {
+  function visit(page: 'tracking' | 'transportReports' | 'fleet') {
     rememberRoute(route.id)
     navigate(page)
   }
@@ -260,6 +261,9 @@ export function TransporterDashboard({ school, navigate, open }: Actions) {
               </button>
               <button className="secondary" onClick={() => visit('transportReports')}>
                 <TriangleAlert /> Report delay or issue
+              </button>
+              <button className="secondary" onClick={() => visit('fleet')}>
+                <ClipboardCheck /> Fleet &amp; trips
               </button>
             </div>
           </section>

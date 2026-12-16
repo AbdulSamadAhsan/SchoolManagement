@@ -15,6 +15,29 @@ export const schema = `
   CREATE INDEX IF NOT EXISTS attendance_by_student ON attendance(studentId);
 `
 
+// A register only needs the dates. Keep applications, reasons and decisions
+// private, and limit each teacher's view to their current roster and session.
+export function readApprovedLeave(db, teacherId) {
+  if (!teacherId)
+    return db
+      .prepare("SELECT studentId,startDate,endDate FROM student_leave_requests WHERE status='approved'")
+      .all()
+  return db
+    .prepare(
+      `
+    SELECT l.studentId,max(l.startDate,a.startDate) AS startDate,min(l.endDate,a.endDate) AS endDate
+    FROM student_leave_requests l
+    JOIN users u ON u.id=l.studentId AND u.role='student'
+    JOIN academic_sessions a ON a.active=1 AND l.startDate<=a.endDate AND l.endDate>=a.startDate
+    WHERE l.status='approved' AND u.classId IN (
+      SELECT sc.classId FROM teacher_subjects ts JOIN subject_classes sc USING(subjectId)
+      WHERE ts.teacherId=?
+    )
+  `,
+    )
+    .all(teacherId)
+}
+
 export function read(db) {
   const attendance = db
     .prepare(
@@ -24,7 +47,7 @@ export function read(db) {
   `,
     )
     .all()
-  return { attendance: attendance.map((row) => ({ ...row })) }
+  return { attendance: attendance.map((row) => ({ ...row })), approvedLeave: readApprovedLeave(db) }
 }
 
 const statuses = new Set(['present', 'absent', 'late', 'excused'])

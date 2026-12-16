@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { gzipSync, gunzipSync } from 'node:zlib'
 import { BlobPreconditionFailedError } from '@vercel/blob'
 import { transaction } from './sqlite.mjs'
+import { primarySchool } from './school-scope.mjs'
 import { RequestError, field } from './validation.mjs'
 
 // Web Push subscriptions come from browsers. Never turn a user-supplied URL
@@ -62,6 +63,10 @@ function provider() {
 }
 export function channels(db) {
   const demo = db.prepare('SELECT mode FROM school').get()?.mode !== 'live'
+  if (!primarySchool(db)) {
+    const status = demo ? 'Demo' : 'Unconfigured'
+    return { demo, enabled: false, email: status, push: status, publicKey: null }
+  }
   const { token, from, root, vapid } = provider()
   const enabled = !!db.prepare('SELECT enabled FROM dispatch_control WHERE id=1').get()?.enabled
   const mode = (ok) => (demo ? 'Demo' : !ok ? 'Unconfigured' : enabled ? 'Live' : 'Paused')

@@ -5,6 +5,16 @@ import type { Actions, OfficePage } from './model'
 import { Leave } from './leave'
 import { Diary } from './coursework'
 const views = {
+  fleet: lazy(() => import('./fleet').then((m) => ({ default: m.Fleet }))),
+  assessment: lazy(() => import('./assessment').then((m) => ({ default: m.Assessment }))),
+  wellbeing: lazy(() => import('./wellbeing').then((m) => ({ default: m.Wellbeing }))),
+  personnel: lazy(() => import('./personnel').then((m) => ({ default: m.Personnel }))),
+  purchasing: lazy(() => import('./purchasing').then((m) => ({ default: m.Purchasing }))),
+  carry: lazy(() => import('./carry').then((m) => ({ default: m.Carry }))),
+  graduates: lazy(() => import('./operations').then((m) => ({ default: m.Graduates }))),
+  network: lazy(() => import('./operations').then((m) => ({ default: m.Network }))),
+  policy: lazy(() => import('./operations').then((m) => ({ default: m.Policy }))),
+  oversight: lazy(() => import('./operations').then((m) => ({ default: m.Oversight }))),
   assistant: lazy(() => import('./assistant').then((m) => ({ default: m.Assistant }))),
   mentor: lazy(() => import('./mentor').then((m) => ({ default: m.Mentor }))),
   careers: lazy(() => import('./mentor').then((m) => ({ default: m.Careers }))),

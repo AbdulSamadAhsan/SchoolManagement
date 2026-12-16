@@ -32,7 +32,9 @@ self.addEventListener('activate', (e) =>
 self.addEventListener('fetch', (e) => {
   const req = e.request,
     url = new URL(req.url)
-  if (req.method !== 'GET' || url.origin !== location.origin || url.search) return
+  if (req.method !== 'GET' || url.origin !== location.origin) return
+  // School links use the same public shell. Keep all API requests out of the cache.
+  if (url.search && !(req.mode === 'navigate' && /^\?school=[a-z][a-z0-9-]{2,31}$/.test(url.search))) return
   if (req.mode === 'navigate' && (url.pathname === '/' || url.pathname === '/index.html')) {
     const load = fetch(req)
     const saved = load.then((r) => (r.ok ? prepare(r.clone()) : undefined)).catch(() => {})

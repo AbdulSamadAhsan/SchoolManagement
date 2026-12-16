@@ -1,4 +1,5 @@
 import { nextId } from './database.mjs'
+import { carryOnActivation, checkCarryDates } from './carry.mjs'
 import { field, RequestError } from './validation.mjs'
 
 export const schema = `
@@ -51,7 +52,8 @@ export function read(db) {
 
 // Scheduled periods occupy a session but do not have an individual calendar date.
 const dependencies = [
-  ['budget_lines',null,'financial budgets'],
+  ['fee_carry_links', null, 'carried balances'],
+  ['budget_lines', null, 'financial budgets'],
   ['live_lessons', null, 'online classes or recordings'],
   ['discussions', null, 'discussion threads'],
   ['expense_requests', 'date', 'expense requests'],
@@ -121,7 +123,10 @@ export function edit(db, method, collection, id, input) {
   if (current && (startDate > current.startDate || endDate < current.endDate)) {
     checkUsage(db, id, { startDate, endDate })
   }
+  if (current && (startDate < current.startDate || endDate > current.endDate))
+    checkCarryDates(db, id, startDate, endDate)
   const activating = data.active && !current?.active
+  const sessionId = current ? id : nextId(db, 'session')
   if (activating) db.exec('UPDATE academic_sessions SET active=0 WHERE active=1')
   if (current) {
     db.prepare('UPDATE academic_sessions SET name=?,startDate=?,endDate=?,active=? WHERE id=?').run(
@@ -133,17 +138,18 @@ export function edit(db, method, collection, id, input) {
     )
   } else {
     db.prepare('INSERT INTO academic_sessions (id,name,startDate,endDate,active) VALUES (?,?,?,?,?)').run(
-      nextId(db, 'session'),
+      sessionId,
       name,
       startDate,
       endDate,
       Number(data.active),
     )
   }
+  const carried = activating ? carryOnActivation(db, sessionId) : 0
   const action = activating
     ? 'became the active academic session'
     : current
       ? 'was updated'
       : 'was added as an academic session'
-  return { name, action }
+  return { name, action: carried ? action + ' · carried forward ' + carried + ' outstanding fees' : action }
 }

@@ -1,0 +1,48 @@
+.purchasing .secondary[aria-pressed='true'] {
+  color: var(--green);
+  border-color: var(--green);
+  background: var(--faint);
+}
+.purchase-dates,
+.purchase-item {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.purchase-item {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--faint);
+}
+.purchase-tally {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: space-between;
+}
+.purchase-card summary {
+  color: var(--green);
+  cursor: pointer;
+  font-weight: 650;
+}
+.purchase-card details[open] small {
+  margin-block: 7px;
+}
+@media (max-width: 660px) {
+  .purchase-item {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  }
+  .purchase-item label:first-of-type {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 480px) {
+  .purchase-dates {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .purchasing .secondary {
+    padding-inline: 11px;
+  }
+}

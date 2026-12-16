@@ -3,6 +3,7 @@ import { nextId, transaction } from './database.mjs'
 import { schoolDate, schoolSession } from './academics.mjs'
 import { edit as editStaff } from './staff.mjs'
 import { field, RequestError } from './validation.mjs'
+import { primarySchool, schedulerEnabled } from './school-scope.mjs'
 
 export const schema = `
  CREATE TABLE IF NOT EXISTS payroll_payouts (
@@ -24,6 +25,8 @@ function provider(db) {
   const demo = db.prepare('SELECT mode FROM school').get().mode === 'demo'
   const currency = db.prepare('SELECT currency FROM online_settings WHERE id=1').get()?.currency || ''
   if (demo) return { mode: 'Demo', currency }
+  // Teacher IDs are only unique within each school's own database.
+  if (!primarySchool(db)) return { mode: 'Disabled', currency }
   const {
     PAYROLL_TRANSFER_URL: url,
     PAYROLL_TRANSFER_SECRET: secret,
@@ -72,7 +75,7 @@ export function readPayouts(db) {
     mode: config.mode,
     today: date(),
     ready,
-    scheduler: Boolean(process.env.CRON_SECRET),
+    scheduler: schedulerEnabled(db),
     items: db
       .prepare(
         `SELECT id,slipId,teacherId,sessionId,month,amountMinor,mode,currency,due,approvedBy,created,checked,reference,status

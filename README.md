@@ -4,6 +4,49 @@ Administrators, teachers, students, parents and transporters each sign in with t
 
 [Open Classwell](https://classwell-school-manager.vercel.app/)
 
+## School operations and role presets
+
+Open **Administration → Roles & permissions → Add staff** as a full administrator. Pick a preset or a saved role. Assign the account to a branch when required and save. The first assignment saves the preset as a reusable role. Use **New role** to tailor the permissions. The five original sign-in types continue to work. Role presets use the same session and authorization checks. They do not create users or default passwords until assigned.
+
+| Preset | Workspace and access |
+| --- | --- |
+| Super Admin | The primary school’s **School network** lists independent schools and lets a network owner create, pause or restore them. A dedicated Super Admin has network access only. |
+| Principal | View school summaries and student reports, and review expenses. |
+| Vice principal | Academic and attendance tools, reports and discipline records. |
+| Branch manager | Single-branch summaries, attendance, reports, timetables, exams, fees and admissions. Select a branch when adding the account. |
+| HR manager | Employee contracts, leave balances, appraisals, hiring, attendance and teacher payroll. Salary transfers remain a separate administrator permission. |
+| Admissions officer | Review applications and documents and enroll students. |
+| Exam controller | Schedule exams, review marks, arrange accommodations and decide review requests. |
+| Hostel warden | Manage rooms, bed assignments, daily roll calls and incidents. |
+| School nurse | Maintain clinic profiles, allergies, medications, visit records and family summaries. |
+| School counselor | Respond to appointment requests and maintain private case notes. |
+| Transport coordinator | Manage vehicles and routes, see fleet data and live trips, and review reports. Transporter credentials stay with full administrators. |
+| Alumni member | After assigning the account, open **Alumni portal → Link record**. The member can edit contact information and request transcripts for this graduate only. |
+
+Other presets cover library, accounting, cashier, reception, inventory, purchasing and audit work. Each account has one role. Select only the permissions required for the job. New roles and new accounts are separate from the existing directory.
+
+### Start a school or configure sign-in
+
+- For an additional campus within a shared school use **Branches**. For a separate school use **School network → Add school**, choose a unique code, set up its administrator and share its sign-in link. The new school starts empty. School records, sign-in cookies and user accounts are separate. Pausing access ends active sessions. Storage still shares the deployment’s private snapshot and write limit. The primary school owns the external providers and daily scheduled job.
+- **Security policy** sets a minimum password length for new passwords and can require mixed case and numbers. Set up your personal authenticator and save your recovery codes before requiring two-step verification for administrators, staff or everyone. The six-character default remains for compatibility. Do not enforce MFA on shared sample accounts.
+- **Security policy → Connect terminal** creates a revocable check-in credential for a school device gateway. See the [terminal protocol](server/INTEGRATIONS.md#attendance-terminals). Keep biometric records on the device.
+
+### Academic and family workflows
+
+- Open **Exam review**. Select **Require approval** before marks entry, or use **Draft marks**. The teacher submits changes for review and the controller approves or returns them. Only publication changes the visible scores. Existing direct entry remains available for exams without a review workflow. Students can request rechecks or appeal a result. Linked parents can request reviews. Track teacher replies and controller decisions under **Requests**. **Accommodations** records individual extra time and instructions.
+- Students can save unfinished quizzes and resume them. Teachers can permit up to five attempts. The highest submitted score counts. New submission edits and grading changes retain earlier homework versions, attachments and feedback from this upgrade onward.
+- Approved student leave appears as an excused suggestion in the register. Staff confirm it before saving. Saved marks, pending edits and check-ins take precedence. Leave reasons stay private.
+- **Parent meetings** supports teacher availability slots. Parents can book free slots for linked children. The school checks the teaching timetable, approved teacher leave, cover, live lessons and overlapping appointments. Meeting times display locally. Timetable conflicts use UTC.
+- **Health & wellbeing** provides student and family health history, parent medication decisions, counseling requests and the appropriately restricted staff workspaces. Use only fictional data on the shared demo.
+
+### Finance and transport workflows
+
+- **Employee records** supports contracts, leave and appraisals for teachers and support staff. Eligible teacher contracts can create a pending payslip. **Purchasing** links suppliers, orders, stock receipts and invoice payment references. Recording an invoice reference does not post a second ledger expense. Account for an expense in the ledger or approvals workflow.
+- In **Fee carry-forward**, review eligible balances and enable automatic linking when a later session becomes active. You can also apply it to the active session after reviewing the preview. A carried balance links to the original charge. Adjustments, voids and payments update the displayed balance without duplicating the debt.
+- **Fleet & trips** covers service, mileage, fuel and document renewals. Transporters reconcile journey lists, record no-shows and review trip history. Parents can skip a particular ride. The local route assistant answers questions about the assigned route and prepares issue reports for review.
+- Pin stop coordinates for route suggestions. The suggested order is a distance-based heuristic. Arrival estimates use straight-line distance, 25 km/h and two minutes per stop, with a timetable fallback. They do not use live traffic. Trip days use UTC. SOS creates an in-app alert and offers a phone link when configured. It does not call emergency services. Use the interface only while safely stopped.
+- The web app supports installation on eligible devices. See [Android and iOS clients](clients/README.md) for device builds, permissions and the separate background trip-sharing flow. Vercel hosts the portal and API. Mobile binaries use separate platform signing and distribution.
+
 ## Classwell AI
 
 Administrators, teachers, students and parents can open [Classwell AI](https://classwell-school-manager.vercel.app/#assistant) below Dashboard. Pick a suggested question or write your own. Choose **School only** to look up current school records, or **Ask Gemini** for additional guidance. Use the links in a result to check the source. To make changes, choose an action or enter a command using **School only**.
@@ -47,7 +90,7 @@ Every role can use **Sign-in security** and **Mobile app**. The shared demo simu
 
 ## Sign in
 
-Every account signs in with its email address and case-sensitive password. The server determines the role from the account. Use **Account menu → Sign out** before changing users. To change an email address or password, enter the current password in **Account settings**. Passwords are exactly six characters without spaces.
+Every account signs in with its email address and case-sensitive password. The server determines the role from the account. Use **Account menu → Sign out** before changing users. To change an email address or password, enter the current password in **Account settings**. The default is six characters without spaces. Administrators can set longer passwords in Security policy.
 
 | Role | School records available |
 | --- | --- |
@@ -89,7 +132,7 @@ The [school website](https://classwell-school-manager.vercel.app/#website) and [
 ### Transporter accounts and trips
 
 1. As an administrator, open **Transport**. Add a vehicle, set up a route and its stops, then assign students under **Riders**. The driver field on a vehicle is for contact details. A separate transporter account controls access.
-2. Open **Transporters → Add transporter**. Enter a name, email and a six-character password without spaces. A phone number and route assignments are optional. One transporter can cover multiple routes. Each route can have one transporter at a time.
+2. Open **Transporters → Add transporter**. Enter a name, email and a password following school policy. A phone number and route assignments are optional. One transporter can cover multiple routes. Each route can have one transporter at a time.
 3. Sign in as the transporter and open **My routes**. Choose a route, then check the vehicle and scheduled stops. Search by stop or student. Access is limited to assigned routes and excludes grades, fees and family contact records.
 4. While parked, choose **GPS & stop alerts → Start trip → Share location** on an authorized device. Keep the page visible and stop sharing when you finish. Confirm arrivals and each rider’s pickup and drop-off only after verifying them. Linked parents can follow the live trip and receive updates.
 5. Use **Report delay or issue** to send a delay, route problem or vehicle issue to the school. Administrators open **Transport reports → Review** to respond and mark a report **In review** or **Resolved**. Transporters can see their own reports and responses on currently assigned routes.
@@ -123,7 +166,7 @@ The [school website](https://classwell-school-manager.vercel.app/#website) and [
 
 - In **View submissions**, choose **Grade submission** for a score out of 100 and comments. Grading locks the answer. **Reopen work** removes the grade and permits corrections. These scores are separate from exam marks.
 - **Class updates** supports lesson plans, announcements and individual behavior remarks. Check the audience before publishing. Students and linked parents can read published items relating to them.
-- Use **Online quizzes** to draft up to 30 weighted multiple-choice questions. Publish for the class, optionally close early, and release scores when ready. Each student has one attempt. Optional deadlines use UTC.
+- Use **Online quizzes** to draft up to 30 weighted multiple-choice questions. Publish for the class, optionally close early, and release scores when ready. The default is one attempt. Teachers may allow up to five. Optional deadlines use UTC.
 - Review **Performance** for classes and subjects you teach. Open **Attendance & payslips** to check your attendance by session and print payslips.
 - Use **Student chat** for a private student conversation. Use **Parent meetings** to propose, reschedule, accept, decline or cancel meetings. Times display in the browser’s time zone.
 
@@ -133,7 +176,7 @@ Open **My school** on your dashboard or use the sidebar.
 
 - Choose the academic session in **Attendance history**, **Fees & receipts** or **Results & report cards**. Select a payment receipt or report card and print or save as PDF. A voided payment cannot be printed as a valid receipt.
 - **My timetable** shows the active class schedule. **My transport** shows your assigned route, stop, pickup and drop-off times and vehicle details.
-- In **Homework & assignments**, open a task and submit an answer, an attachment or both. An edit replaces your submission and updates its timestamp. Submissions after the due date are accepted and marked late, using UTC dates.
+- In **Homework & assignments**, open a task and submit an answer, an attachment or both. An edit updates your current submission and retains the previous version. Submissions after the due date are accepted and marked late, using UTC dates.
 - Use **Study materials** to read or download content posted for your current class.
 
 - Open **Class updates** for your lessons and remarks. **Teacher chat** reaches teachers through current subject links.
@@ -193,7 +236,7 @@ Use **Report cards → Grading scale** to change grade labels and minimum percen
 
 Open **Academic sessions** and choose **Manage fees** beside a school year. You can bookmark that year's page or select another year from the dropdown. Opening **Fees** from the sidebar starts in the active year.
 
-Every session starts with its own empty fee list. Charges, payment history, searches and totals apply only to the selected year. Nothing carries forward automatically. To collect an outstanding fee from an earlier year, open that year's page and enter the actual payment date. The payment stays with the original charge even when received early or late.
+Every session starts with its own empty fee list. Charges, payment history, searches and totals apply only to the selected year. Automatic carry-forward is off by default. When enabled it links outstanding fees without copying the original charges. To collect an outstanding fee from an earlier year, open that year's page and enter the actual payment date. The payment stays with the original charge even when received early or late.
 
 To correct a fee, select its status or choose **Edit status** from its row menu. **Paid** records the remaining balance. For **Partial**, enter the total received to date. **Unpaid** resets the paid amount to zero. The app previews the new balance and asks for confirmation before voiding any receipts. Voided entries remain in the fee's payment history. A correction can create a replacement receipt for the portion still paid. These changes do not transfer or refund money.
 
@@ -235,7 +278,7 @@ The server keeps all sample accounts in the same local SQLite database. A fresh 
 
 ## Hosting
 
-The current Vercel project is `classwell-school-manager`. It uses a private Vercel Blob store for a shared sample school. **Use fictional information only.** All five roles require credentials. Earlier anonymous per-browser schools are separate and are never merged into this school. A six-character password is weak for real student records. For a production school, allow longer passwords, require two-step verification and review privacy, retention and backup requirements.
+The current Vercel project is `classwell-school-manager`. It uses a private Vercel Blob store for a shared sample school. **Use fictional information only.** All five roles require credentials. Earlier anonymous per-browser schools are separate and are never merged into this school. A six-character password is weak for real student records. Before using real records, configure longer passwords, require two-step verification and review privacy, retention and backup requirements.
 
 The app builds with Vite and runs its API in Node.js 24. A fresh deployment with sample data requires private Blob storage and a sensitive server variable named `CLASSWELL_BOOTSTRAP` containing the JSON from a fresh local `.data/bootstrap.json`. This file contains salted scrypt hashes for the sample accounts. Existing deployments can keep their original four hashes. Administrators can create transporter accounts in the app. Protect it as a secret. The data directory, tests and generated credential sheet are excluded from deployment.
 
@@ -244,6 +287,8 @@ To update an existing deployment, link its Vercel project and run `vercel deploy
 See the [server guide](server/README.md) for configuration, sessions and local storage. Sample portraits are credited in [AVATARS.md](AVATARS.md).
 
 ## Checks
+
+- Run `npm run build` followed by `npm run test:operations` for independent school sign-in, role dashboards, exam approval, policy changes and new page layouts.
 
 - Run `npm run test:assistant` after building for the four AI roles, mobile layouts, privacy checks, action confirmation and cancellation, and a simulated Gemini provider.
 

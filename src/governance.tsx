@@ -7,11 +7,14 @@ import { displayAmount, displayDate, parseAmount } from './billing'
 import { defaultDate } from './attendance'
 import './governance.css'
 
-interface Role {
+interface Preset {
   id: string
   name: string
-  revision: number
   grants: string[]
+  branchRequired: boolean
+}
+interface Role extends Preset {
+  revision: number
 }
 interface Officer {
   id: string
@@ -41,7 +44,27 @@ interface Expense {
   voided: number
 }
 export interface GovernanceState {
+  oversight?: {
+    scope: string
+    sessionId: string
+    classes: {
+      id: string
+      name: string
+      students: number
+      present: number
+      marked: number
+      exams: number
+      average: number | null
+      billedMinor: number
+      paidMinor: number
+    }[]
+    teachers: number
+    staffPresent: number
+    staffMarked: number
+  }
+  officeAccess?: { grants: string[]; branch: string | null }
   accessControl?: {
+    presets: Preset[]
     roles: Role[]
     accounts: Officer[]
     options: { key: string; label: string; branchAllowed: boolean }[]
@@ -51,36 +74,62 @@ export interface GovernanceState {
 type AccessDialog =
   { view: 'role'; role?: Role } | { view: 'officer'; officer?: Officer } | { view: 'remove'; role: Role }
 export function Access({ school, write }: Actions) {
-  const { roles, accounts, options } = school.accessControl!
+  const { roles, accounts, options, presets } = school.accessControl!
   const branches = school.registry?.branches || []
   const branchGrants = options.filter((o) => o.branchAllowed).map((o) => o.key)
+  const isScoped = (role: Preset) => role.grants.every((key) => branchGrants.includes(key))
+  const unused = presets.filter((p) => !roles.some((r) => r.name.toLowerCase() === p.name.toLowerCase()))
   const [selectedRole, selectRole] = useState('')
   const [dialog, show] = useState<AccessDialog>()
+  const [presetId, choosePreset] = useState('')
+  const [chosen, setChosen] = useState<string[]>([])
+  const [branchOnly, setBranchOnly] = useState(false)
+  const [roleName, setRoleName] = useState('')
+  const applyPreset = (preset?: Preset) => {
+    choosePreset(preset?.id || '')
+    setChosen(preset?.grants || [])
+    setBranchOnly(preset?.branchRequired || false)
+    setRoleName(preset?.name || '')
+  }
+  const editor = (role?: Role) => {
+    applyPreset(role)
+    show({ view: 'role', role })
+  }
   const close = () => {
     show(undefined)
     selectRole('')
   }
   const who = dialog?.view === 'officer' ? dialog.officer : undefined
   const current = dialog?.view === 'role' ? dialog.role : undefined
-  const scopedRole = roles
-    .find((r) => r.id === (selectedRole || who?.roleId))
-    ?.grants.every((key) => branchGrants.includes(key))
+  const assigned = [...roles, ...unused].find((r) => r.id === (selectedRole || who?.roleId))
+  const scopedRole = assigned && isScoped(assigned)
   const restricted = !!current && accounts.some((a) => a.roleId === current.id && a.branchId)
+  const schoolWide = !!current && accounts.some((a) => a.roleId === current.id && !a.branchId)
+  const exclusive = (key: string) => ['graduates', 'network'].includes(key)
+  const describe = (role: Preset) =>
+    options
+      .filter((o) => role.grants.includes(o.key))
+      .map((o) => o.label)
+      .join(' · ')
+  const assign = (role?: Preset) => {
+    selectRole(role?.id || '')
+    show({ view: 'officer' })
+  }
   return (
     <>
       <div className="page-head">
         <div>
           <h1>Roles &amp; permissions</h1>
-          <p className="date">Create staff accounts with access to selected admin tools.</p>
+          <p className="date">Assign a preset to a new account or tailor the permissions in a custom role.</p>
         </div>
-        <button className="primary" onClick={() => show({ view: 'role' })}>
+        <button className="primary" onClick={() => editor()}>
           <Plus />
           New role
         </button>
       </div>
       <section className="panel gov-list">
         <div className="panel-head">
-          <h2>Custom roles · {roles.length}</h2>
+          <h2>School roles · {roles.length}</h2>
         </div>
         {roles.map((role) => (
           <div key={role.id} className="gov-row">
@@ -90,18 +139,15 @@ export function Access({ school, write }: Actions) {
             <div>
               <b>{role.name}</b>
               <small>
-                {options
-                  .filter((o) => role.grants.includes(o.key))
-                  .map((o) => o.label)
-                  .join(' · ')}
+                {role.branchRequired && 'Single branch only · '}
+                {describe(role)}
               </small>
             </div>
             <div className="gov-buttons">
-              <button
-                className="secondary"
-                onClick={() => show({ view: 'role', role })}
-                aria-label={'Edit ' + role.name}
-              >
+              <button className="text-btn" onClick={() => assign(role)} aria-label={'Assign ' + role.name}>
+                Assign
+              </button>
+              <button className="secondary" onClick={() => editor(role)} aria-label={'Edit ' + role.name}>
                 <Pencil />
                 Edit
               </button>
@@ -116,16 +162,13 @@ export function Access({ school, write }: Actions) {
           </div>
         ))}
         {!roles.length && (
-          <p>
-            Create a role for a librarian, accountant or another staff member. The five built-in roles keep
-            their current permissions.
-          </p>
+          <p>No saved roles yet. Choose a preset when adding staff to save it here for reuse.</p>
         )}
       </section>
       <section className="panel gov-list">
         <div className="panel-head">
           <h2>Staff accounts</h2>
-          <button className="secondary" disabled={!roles.length} onClick={() => show({ view: 'officer' })}>
+          <button className="secondary" onClick={() => assign()}>
             <UserPlus />
             Add staff
           </button>
@@ -150,56 +193,137 @@ export function Access({ school, write }: Actions) {
             </button>
           </div>
         ))}
-        {!accounts.length && (
-          <p>Staff sign in with their own email and password. Add a role first to enable staff accounts.</p>
-        )}
+        {!accounts.length && <p>Staff and alumni sign in with their own email and password.</p>}
       </section>
+      {!!unused.length && (
+        <section className="panel gov-list">
+          <div className="panel-head">
+            <h2>Role presets</h2>
+          </div>
+          <div className="gov-presets">
+            {unused.map((preset) => (
+              <button className="gov-preset" key={preset.id} onClick={() => assign(preset)}>
+                <UserPlus size={17} />
+                <span>
+                  {preset.name}
+                  <small>
+                    {preset.branchRequired
+                      ? 'Single branch only'
+                      : isScoped(preset)
+                        ? 'One or all branches'
+                        : 'School-wide'}
+                  </small>
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
       {dialog?.view === 'role' && (
         <Modal close={close} title={current ? 'Edit role' : 'New role'} wide>
           <SubmitForm
             close={close}
             submit={current ? 'Save changes' : 'Create role'}
+            disabled={!chosen.length}
             onSave={async (d) => {
               await write(
                 current ? 'accessroles/' + current.id : 'accessroles',
-                { name: d.get('name'), grants: d.getAll('grant'), revision: current?.revision },
+                {
+                  name: d.get('name'),
+                  grants: chosen,
+                  branchRequired: branchOnly,
+                  revision: current?.revision,
+                },
                 current ? 'PATCH' : 'POST',
                 'Role saved',
               )
               close()
             }}
           >
+            {!current && (
+              <label>
+                Start with a preset
+                <select
+                  aria-label="Start with a preset"
+                  value={presetId}
+                  onChange={(e) => applyPreset(presets.find((p) => p.id === e.target.value))}
+                >
+                  <option value="">Custom permissions</option>
+                  {presets.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label>
               Role name
               <input
                 name="name"
-                defaultValue={current?.name}
+                value={roleName}
+                onChange={(e) => setRoleName(e.target.value)}
                 data-focus
                 required
                 maxLength={55}
                 placeholder="e.g. Librarian"
               />
             </label>
-            <div className="gov-options">
-              {options.map((o) => (
-                <label key={o.key}>
-                  <input
-                    type="checkbox"
-                    name="grant"
-                    value={o.key}
-                    defaultChecked={current?.grants.includes(o.key)}
-                    disabled={restricted && !o.branchAllowed}
-                  />
-                  {o.label}
-                </label>
-              ))}
-            </div>
+            <label>
+              Branch policy
+              <select
+                value={branchOnly ? 'one' : 'any'}
+                onChange={(e) => setBranchOnly(e.target.value === 'one')}
+              >
+                <option value="any">Allow school-wide accounts</option>
+                <option
+                  value="one"
+                  disabled={schoolWide || chosen.some((key) => !branchGrants.includes(key))}
+                >
+                  Require a single branch
+                </option>
+              </select>
+            </label>
             <p className="muted">
-              {restricted
-                ? 'This role has branch accounts. Only branch permissions are available. '
-                : 'For a branch role, select only student or staff attendance, timetable and exams, or fees. '}
-              Directory access includes resetting student, teacher and parent passwords.
+              {chosen.length} selected.{' '}
+              {restricted || branchOnly
+                ? 'Only permissions for one branch are available.'
+                : 'Choose only branch permissions to support individual campus assignments.'}
               {current && ' Saving signs affected staff out immediately.'}
+            </p>
+            {[true, false].map((local) => (
+              <div key={String(local)}>
+                <h3 className="gov-heading">{local ? 'One or all branches' : 'School-wide only'}</h3>
+                <div className="gov-options">
+                  {options
+                    .filter((o) => o.branchAllowed === local)
+                    .map((o) => (
+                      <label key={o.key}>
+                        <input
+                          type="checkbox"
+                          name="grant"
+                          value={o.key}
+                          checked={chosen.includes(o.key)}
+                          onChange={(e) =>
+                            setChosen(
+                              e.target.checked ? [...chosen, o.key] : chosen.filter((key) => key !== o.key),
+                            )
+                          }
+                          disabled={
+                            ((restricted || branchOnly) && !o.branchAllowed) ||
+                            (!chosen.includes(o.key) &&
+                              (chosen.some(exclusive) || (exclusive(o.key) && !!chosen.length)))
+                          }
+                        />
+                        {o.label}
+                      </label>
+                    ))}
+                </div>
+              </div>
+            ))}
+            <p className="muted">
+              Directory access includes password resets. Alumni and network access each require a dedicated
+              role.
             </p>
           </SubmitForm>
         </Modal>
@@ -232,7 +356,12 @@ export function Access({ school, write }: Actions) {
             onSave={async (d) => {
               await write(
                 who ? 'officers/' + who.id : 'officers',
-                { ...Object.fromEntries(d), enabled: d.get('enabled') === 'yes', revision: who?.revision },
+                {
+                  ...Object.fromEntries(d),
+                  enabled: d.get('enabled') === 'yes',
+                  revision: who?.revision,
+                  roleRevision: roles.find((r) => r.id === assigned?.id)?.revision,
+                },
                 who ? 'PATCH' : 'POST',
                 'Staff account saved',
               )
@@ -259,47 +388,74 @@ export function Access({ school, write }: Actions) {
               <input
                 type="password"
                 name="password"
+                aria-label={who ? 'New password (optional)' : 'Password'}
                 required={!who}
                 autoComplete="new-password"
-                pattern="[^\s]{6}"
-                maxLength={6}
-                placeholder={who ? 'Leave blank to keep current password' : 'Six characters without spaces'}
+                pattern="[^\s]{6,128}"
+                maxLength={128}
+                placeholder={who ? 'Leave blank to keep current password' : 'Enter a password'}
               />
+              <small>Use the school password policy. The default is six characters without spaces.</small>
             </label>
             <label>
               Role
               <select
                 name="roleId"
+                aria-label="Role"
                 required
-                defaultValue={who?.roleId || ''}
+                value={assigned?.id || ''}
                 onChange={(e) => selectRole(e.target.value)}
               >
                 <option value="" disabled>
                   Select role
                 </option>
-                {roles.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.name}
-                  </option>
-                ))}
+                {!!roles.length && (
+                  <optgroup label="School roles">
+                    {roles.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {!!unused.length && (
+                  <optgroup label="Create from preset">
+                    {unused.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
+              {assigned && <small>{describe(assigned)}</small>}
             </label>
             <label>
               Branch access
-              <select name="branchId" defaultValue={who?.branchId || ''}>
-                <option value="">All branches</option>
+              <select
+                name="branchId"
+                aria-label="Branch access"
+                key={assigned?.id}
+                defaultValue={scopedRole ? who?.branchId || '' : ''}
+                required={assigned?.branchRequired}
+              >
+                <option value="" disabled={assigned?.branchRequired}>
+                  {assigned?.branchRequired ? 'Select a branch' : 'All branches'}
+                </option>
                 {branches.map((b) => (
-                  <option key={b.id} value={b.id}>
+                  <option key={b.id} value={b.id} disabled={!scopedRole}>
                     {b.name}
                   </option>
                 ))}
               </select>
               <small>
-                {!branches.length
-                  ? 'Create a branch to limit access to one campus.'
-                  : scopedRole === false
-                    ? 'This role includes school-wide permissions. Choose a role limited to attendance, fees or academics to limit access.'
-                    : 'Branch access follows the current class and teacher rosters, including fee and staff attendance history.'}
+                {assigned?.branchRequired && branches.length
+                  ? 'This role requires a single branch.'
+                  : !branches.length
+                    ? 'Create a branch to limit access to one campus.'
+                    : scopedRole === false
+                      ? 'This role requires school-wide access.'
+                      : 'Branch access follows the current class and teacher rosters, including fee and staff attendance history.'}
               </small>
             </label>
             <label>

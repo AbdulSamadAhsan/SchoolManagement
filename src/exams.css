@@ -199,3 +199,15 @@
     margin-left: 5px;
   }
 }
+.form-body label.exam-draft-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+.form-body label.exam-draft-choice input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--green);
+}

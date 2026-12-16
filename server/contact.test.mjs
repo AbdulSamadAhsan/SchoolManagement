@@ -154,3 +154,91 @@ test('scheduled meetings prevent double booking during requests and confirmation
   )
   post(parent, 'meetings', { ...request, startsAt: first.endsAt })
 })
+
+test('slots are scoped to current families, book once and become ordinary cancellable appointments', (t) => {
+  const { db, view, post, patch, request, enable } = setup(t)
+  const second = { id: 'PAR-002', role: 'parent' }
+  enable(second.id)
+  db.prepare('INSERT OR IGNORE INTO parent_students VALUES (?,?)').run(second.id, other.id)
+  const offer = { action: 'offer', startsAt: request.startsAt, minutes: 30, video: true }
+  const send = (as, body) => post(as, 'meetings', body)
+  assert.throws(() => send(parent, offer), { status: 403 })
+  send(teacher, offer)
+  const [slot] = view(parent).meetingSlots
+  assert.equal(slot.location, 'Video meeting')
+  assert.equal(view(student).meetingSlots, undefined)
+  assert.throws(() => send(teacher, offer), { status: 409 })
+  assert.throws(() => send(parent, request), { status: 409 })
+  const book = {
+    action: 'book',
+    slotId: slot.id,
+    contactId: teacher.id,
+    topic: 'Learning plan',
+    studentId: student.id,
+  }
+  assert.throws(() => send(teacher, book), { status: 403 })
+  assert.throws(() => send(parent, { ...book, studentId: other.id }), { status: 403 })
+  assert.throws(() => send(parent, { action: 'withdraw', slotId: slot.id }), { status: 403 })
+  send(parent, { ...book, startsAt: tomorrow(60), location: 'Tampered' })
+  const [scheduled] = view(teacher).meetings
+  assert.equal(scheduled.status, 'Scheduled')
+  assert.equal(scheduled.startsAt, offer.startsAt)
+  assert.match(scheduled.location, /^https:\/\/meet\.jit\.si\//)
+  assert.deepEqual(view(second).meetingSlots, [])
+  assert.deepEqual(view(second).meetings, [])
+  assert.throws(() => send(second, { ...book, studentId: other.id }), { status: 409 })
+  assert.throws(() => send(teacher, offer), { status: 409 })
+  patch(parent, 'meetings', scheduled.id, { action: 'cancel', revision: scheduled.revision })
+  assert.deepEqual(view(teacher).meetingSlots, [])
+  send(teacher, offer)
+  const [next] = view(parent).meetingSlots
+  assert.notEqual(next.id, slot.id)
+  db.prepare('DELETE FROM parent_students WHERE parentId=?').run(parent.id)
+  assert.deepEqual(view(parent).meetingSlots, [])
+  assert.throws(() => send(parent, { ...book, slotId: next.id }), { status: 403 })
+  send(teacher, { action: 'withdraw', slotId: next.id })
+  assert.deepEqual(view(teacher).meetingSlots, [])
+})
+
+test('new timetable and leave conflicts hide offers and prevent stale bookings or acceptance', (t) => {
+  const { db, view, post, patch, request } = setup(t)
+  const day = tomorrow(0).slice(0, 10)
+  const start = day + 'T09:00:00.000Z'
+  const offer = { action: 'offer', startsAt: start, minutes: 30, location: 'Office' }
+  const send = (as, body) => post(as, 'meetings', body)
+  send(teacher, offer)
+  const [slot] = view(parent).meetingSlots
+  const book = { ...request, action: 'book', slotId: slot.id }
+  const { subjectId, classId } = db
+    .prepare(
+      'SELECT subjectId,classId FROM teacher_subjects JOIN subject_classes USING(subjectId) WHERE teacherId=?',
+    )
+    .get(teacher.id)
+  db.prepare('UPDATE academic_sessions SET endDate=? WHERE active=1').run(day)
+  db.prepare(
+    `INSERT INTO periods (id,sessionId,classId,subjectId,day,startTime,endTime,room)
+    VALUES ('TEST',(SELECT id FROM academic_sessions WHERE active=1),?,?,?,'09:15','10:00','A')`,
+  ).run(classId, subjectId, new Date(day).getUTCDay() || 7)
+  assert.deepEqual(view(parent).meetingSlots, [])
+  assert.equal(view(teacher).meetingSlots[0].blocked, true)
+  assert.throws(() => send(parent, book), { status: 409 })
+  assert.throws(() => send(teacher, { ...offer, startsAt: day + 'T09:30:00.000Z' }), { status: 409 })
+  send(parent, { ...request, startsAt: day + 'T10:00:00.000Z' })
+  const [pending] = view(teacher).meetings
+  db.exec("DELETE FROM periods WHERE id='TEST'")
+  assert.equal(view(parent).meetingSlots.length, 1)
+  db.prepare(
+    `INSERT INTO leave_requests(id,teacherId,type,startDate,endDate,reason,submittedAt,status,resolvedAt)
+      VALUES ('TEST',?,'sick',?,?,'Private reason',?,'approved',?)`,
+  ).run(teacher.id, day, day, start, start)
+  assert.deepEqual(view(parent).meetingSlots, [])
+  assert.throws(() => send(parent, book), { status: 409 })
+  assert.throws(() => patch(teacher, 'meetings', pending.id, { action: 'accept', revision: 1 }), {
+    status: 409,
+  })
+  // Use the next midnight so the test stays independent of the current UTC time.
+  const nextDay = new Date(Date.parse(day) + 86400000).toISOString().slice(0, 10)
+  db.prepare("UPDATE leave_requests SET startDate=?,endDate=? WHERE id='TEST'").run(nextDay, nextDay)
+  assert.throws(() => send(teacher, { ...offer, startsAt: day + 'T23:45:00.000Z' }), { status: 409 })
+  send(teacher, { ...offer, startsAt: day + 'T23:30:00.000Z' })
+})

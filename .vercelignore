@@ -10,3 +10,4 @@ shared
 library-files
 *.zip
 portfolio
+clients/

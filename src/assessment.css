@@ -1,0 +1,111 @@
+.assessment .page-head,
+.as-tabs,
+.as-row,
+.as-tools,
+.as-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.as-tabs {
+  margin-bottom: 16px;
+}
+.as-tabs button {
+  border-radius: 10px;
+  font-size: 14px;
+  background: white;
+  border: 1px solid var(--line);
+  padding: 10px 14px;
+  font-weight: 600;
+}
+.as-tabs button[aria-pressed='true'] {
+  background: var(--green);
+  color: white;
+  border-color: var(--green);
+}
+.as-row,
+.as-tools {
+  justify-content: space-between;
+  padding: clamp(16px, 2vw, 24px);
+}
+.as-row {
+  border-top: 1px solid var(--line);
+  line-height: 1.55;
+}
+.as-info {
+  min-width: 0;
+  flex: 1 1 300px;
+  overflow-wrap: anywhere;
+}
+.as-info h2,
+.as-info p {
+  margin: 6px 0 0;
+}
+.as-info p {
+  font-size: 14px;
+}
+.as-info small,
+.as-changes small {
+  display: block;
+  color: var(--sub);
+  font-weight: 450;
+  font-size: 13px;
+}
+.as-status {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 650;
+  border-radius: 8px;
+  padding: 4px 9px;
+  margin-bottom: 7px;
+}
+.as-tools .filter-search {
+  display: flex;
+  width: min(100%, 370px);
+}
+.as-tools select {
+  width: auto;
+  max-width: 100%;
+}
+.as-actions button {
+  font-size: 13px;
+  padding-inline: 12px;
+  min-height: 36px;
+}
+.as-info details {
+  margin-top: 8px;
+}
+.as-info summary {
+  color: var(--green);
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 650;
+}
+.as-changes {
+  max-height: 35dvh;
+  overflow: auto;
+  font-size: 14px;
+  min-height: 90px;
+}
+.as-changes > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(66px, 0.35fr) minmax(50px, 0.35fr);
+  text-align: right;
+  gap: 9px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.as-changes > div > :first-child {
+  text-align: left;
+}
+@media (max-width: 600px) {
+  .as-tabs button {
+    padding-inline: 10px;
+    font-size: 13px;
+  }
+  .as-tools select {
+    width: 100%;
+  }
+}

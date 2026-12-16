@@ -167,8 +167,12 @@ function ApplicationForm({
           </label>
           <label>
             Requested class
-            <select name="classId" defaultValue={applicant?.classId || ''}>
-              <option value="">Unassigned</option>
+            <select
+              name="classId"
+              required={!!school.officeAccess?.branch}
+              defaultValue={applicant?.classId || ''}
+            >
+              <option value="">{school.officeAccess?.branch ? 'Select class' : 'Unassigned'}</option>
               <ClassOptions school={school} />
             </select>
           </label>
@@ -229,7 +233,11 @@ function ApplicationReview({
   const pending = a.status === 'pending'
   const unverified = a.documents?.some((doc) => doc.status !== 'verified')
   const [decision, setDecision] = useState(a.status === 'declined' ? 'reopen' : '')
-  const student = school.students.find((s) => s.id === a.studentId)
+  const student =
+    (!school.officeAccess || school.officeAccess.grants.includes('people')) &&
+    school.students.find((s) => s.id === a.studentId)
+  const decide = !school.officeAccess || school.officeAccess.grants.includes('enroll')
+  const verify = !school.officeAccess || school.officeAccess.grants.includes('documents')
   const details = (
     <div className="enrollment-details">
       <h3>{a.name}</h3>
@@ -249,7 +257,7 @@ function ApplicationReview({
             <dd>{a.guardianEmail}</dd>
           </>
         )}
-        <dt>{student ? 'Class at entry' : 'Requested class'}</dt>
+        <dt>{a.studentId ? 'Class at entry' : 'Requested class'}</dt>
         <dd>{className(school, a.classId)}</dd>
         {a.birthDate && (
           <>
@@ -290,7 +298,16 @@ function ApplicationReview({
           </>
         )}
       </dl>
-      {!!a.documents?.length && <DocumentReview documents={a.documents} write={write} pending={pending} />}
+      {!!a.documents?.length &&
+        (verify ? (
+          <DocumentReview documents={a.documents} write={write} pending={pending} />
+        ) : (
+          a.documents.map((doc) => (
+            <p key={doc.id}>
+              {doc.category} · {doc.status}
+            </p>
+          ))
+        ))}
     </div>
   )
   const submit =
@@ -315,6 +332,15 @@ function ApplicationReview({
               }}
             >
               View student · {student.id} <ArrowRight size={16} />
+            </button>
+          </div>
+        </>
+      ) : !decide || a.studentId ? (
+        <>
+          <div className="form-body">{details}</div>
+          <div className="modal-actions">
+            <button className="secondary" onClick={close}>
+              Close
             </button>
           </div>
         </>
@@ -364,8 +390,12 @@ function ApplicationReview({
             <>
               <label>
                 Class
-                <select name="classId" defaultValue={a.classId || ''}>
-                  <option value="">Unassigned</option>
+                <select
+                  name="classId"
+                  required={!!school.officeAccess?.branch}
+                  defaultValue={a.classId || ''}
+                >
+                  <option value="">{school.officeAccess?.branch ? 'Select class' : 'Unassigned'}</option>
                   <ClassOptions school={school} />
                 </select>
                 <small>This will immediately add {a.name} to Students and close the application.</small>
@@ -377,13 +407,11 @@ function ApplicationReview({
                     type="password"
                     name="password"
                     autoComplete="new-password"
-                    placeholder="6 characters"
-                    pattern="[^\s]{6}"
-                    title="Use exactly six characters without spaces."
+                    placeholder="Password"
+                    pattern="[^\s]{6,128}"
+                    maxLength={128}
                   />
-                  <small>
-                    Use six characters without spaces to enable sign-in, or set a password later in Students.
-                  </small>
+                  <small>Use the school password policy. The default is six characters without spaces.</small>
                 </label>
               ) : (
                 <small>You can add sign-in details later in Students.</small>
@@ -425,6 +453,7 @@ export function Admissions(actions: Actions) {
         .includes(query.trim().toLowerCase()),
   )
   const pending = entries.filter((a) => a.status === 'pending').length
+  const canEdit = !school.officeAccess || school.officeAccess.grants.includes('admissions')
   const enrolled = entries.filter((a) => a.status === 'enrolled').length
   return (
     <>
@@ -435,10 +464,12 @@ export function Admissions(actions: Actions) {
             {pending} pending · {enrolled} enrolled · {entries.length - pending - enrolled} declined
           </small>
         </div>
-        <button className="primary" onClick={() => setDialog({ kind: 'add' })}>
-          <Plus size={18} />
-          Add application
-        </button>
+        {canEdit && (
+          <button className="primary" onClick={() => setDialog({ kind: 'add' })}>
+            <Plus size={18} />
+            Add application
+          </button>
+        )}
       </div>
       <section className="panel enrollment-panel">
         <Filters
@@ -489,7 +520,7 @@ export function Admissions(actions: Actions) {
               <button className="text-btn" onClick={() => setDialog({ kind: 'review', applicant: a })}>
                 {a.status === 'pending' ? 'Review' : 'Details'} <ArrowRight size={15} />
               </button>
-              {a.status === 'pending' && (
+              {canEdit && a.status === 'pending' && (
                 <Popup label={'Actions for ' + a.name} trigger={<Ellipsis />}>
                   <button onClick={() => setDialog({ kind: 'edit', applicant: a })}>
                     <Pencil />

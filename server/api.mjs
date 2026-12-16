@@ -1,3 +1,13 @@
+import * as fleet from './fleet.mjs'
+import * as assessment from './assessment.mjs'
+import * as wellbeing from './wellbeing.mjs'
+import * as personnel from './personnel.mjs'
+import * as purchasing from './purchasing.mjs'
+import * as carry from './carry.mjs'
+import * as graduates from './graduates.mjs'
+import * as network from './network.mjs'
+import { sessionToken, schedulerEnabled } from './school-scope.mjs'
+import * as policy from './policy.mjs'
 import * as transporters from './transporters.mjs'
 import * as transportReports from './transport-reports.mjs'
 import * as showcase from './showcase.mjs'
@@ -41,6 +51,15 @@ import { downloadFile, editCoursework, editSubmission } from './coursework.mjs'
 import { RequestError, checkCredentials, field } from './validation.mjs'
 
 const officeEditors = {
+  fleet: fleet.edit,
+  assessment: assessment.edit,
+  wellbeing: wellbeing.edit,
+  personnel: personnel.edit,
+  purchasing: purchasing.edit,
+  carry: carry.edit,
+  graduates: graduates.edit,
+  network: network.edit,
+  policy: policy.edit,
   transporters: transporters.edit,
   transportreports: transportReports.edit,
   goals: mentor.edit,
@@ -146,8 +165,9 @@ async function readBody(req, path) {
   return obj
 }
 
-function session(db, req, res) {
-  const token = req.headers.cookie?.match(/(?:^|;\s*)classwell_auth=([0-9a-f]{64})(?:;|$)/)?.[1]
+function session(db, req, res, code) {
+  const cookie = network.cookieName(code)
+  const token = sessionToken(req, code)
   const tokenHash = hash(token || '')
   const current = db
     .prepare(
@@ -180,7 +200,7 @@ function session(db, req, res) {
       const secure = req.socket?.encrypted || req.headers['x-forwarded-proto']?.split(',')[0] === 'https'
       res.setHeader(
         'Set-Cookie',
-        `classwell_auth=${nextToken}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${userId ? lifetime : 0}${secure ? '; Secure' : ''}`,
+        `${cookie}=${nextToken}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${userId ? lifetime : 0}${secure ? '; Secure' : ''}`,
       )
       return userId
     },
@@ -211,14 +231,20 @@ async function notify(db, files, user) {
   else await dispatch.deliver(db, jobs)
 }
 
-export function createApi(db, demo, failures = new Map(), files) {
+export function createApi(db, demo, failures = new Map(), files, code = '') {
   return async function api(req, res, path) {
+    if (!code && req.headers['x-classwell-school']) {
+      const site = network.schoolCode(req)
+      return network.withSchool(db, site, async (child) =>
+        createApi(child, demo, failures, undefined, site)(req, res, path),
+      )
+    }
     let method = req.method
     if (path === '/api/demo') throw new RequestError('Demo access is disabled.', 403)
     if (method === 'POST' && path === '/api/stripehook') return settlement.webhook(db, req)
     if (method === 'GET' && path === '/api/daily') {
       const token = process.env.CRON_SECRET
-      if (!token || req.headers.authorization !== 'Bearer ' + token)
+      if (!schedulerEnabled(db) || req.headers.authorization !== 'Bearer ' + token)
         throw new RequestError('Scheduled job authorization required.', 403)
       db.prepare('DELETE FROM portfolio_links WHERE expires<=?').run(Date.now())
       db.prepare('DELETE FROM auth_email WHERE expires<=?').run(Date.now())
@@ -246,7 +272,14 @@ export function createApi(db, demo, failures = new Map(), files) {
       return { completed: jobs.length - failed.length, failed }
     }
     let input = method === 'GET' ? {} : await readBody(req, path)
-    const auth = session(db, req, res)
+    if (method === 'POST' && path === '/api/terminal') return policy.terminal(db, req, input)
+    const auth = session(db, req, res, code)
+    if (
+      auth.current &&
+      policy.needsEnrollment(db, auth.current) &&
+      !['/api/state', '/api/login', '/api/logout', '/api/security'].includes(path)
+    )
+      throw new RequestError('Set up two-step verification before continuing.', 403)
     if (method === 'POST' && path === '/api/assistant' && Object.hasOwn(input, 'stage')) {
       const plan = prepare(db, auth, input)
       if (input.stage !== 'confirm') return plan
@@ -282,14 +315,17 @@ export function createApi(db, demo, failures = new Map(), files) {
         userId = auth.change(login(db, failures, input))
       } else {
         if (!userId) throw new RequestError('Please sign in to continue.', 401)
-        if (method === 'POST' && path === '/api/security')
+        if (method === 'POST' && path === '/api/security') {
+          if (input.action === 'disable' && policy.required(db, auth.current))
+            throw new RequestError('The school requires two-step verification for your role.', 403)
           return security.manage(db, auth.current, auth.tokenHash, input)
+        }
         if (method === 'POST' && path === '/api/account') {
           editOwnAccount(db, userId, auth.tokenHash, input)
         } else {
           const family = path.match(/^\/api\/family\/(STU-\d+)(?:\/(ACY-\d+))?$/)
           if (family && method === 'GET') return readFamily(db, auth.current, family[1], family[2])
-          const attachment = path.match(/^\/api\/childfiles\/(STU-\d+)\/((?:ANS|CWK)-\d+)$/)
+          const attachment = path.match(/^\/api\/childfiles\/(STU-\d+)\/((?:ANS|CWK|HST)-\d+)$/)
           if (attachment && method === 'GET')
             return downloadChildFile(db, auth.current, attachment[1], attachment[2], files)
           const route = path.match(/^\/api\/([a-z]+)(?:\/([A-Z]+-\d+))?$/)
@@ -298,6 +334,9 @@ export function createApi(db, demo, failures = new Map(), files) {
           const { role } = auth.current
           control.authorize(db, auth.current, collection, method, input, id)
           const portalRoles = {
+            fleet: ['admin', 'transporter', 'parent'],
+            assessment: ['admin', 'teacher', 'student', 'parent'],
+            wellbeing: ['admin', 'student', 'parent'],
             goals: ['student'],
             counseling: ['student', 'teacher'],
             assistant: ['admin', 'teacher', 'student', 'parent'],

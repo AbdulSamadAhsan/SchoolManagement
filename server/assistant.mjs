@@ -1,4 +1,5 @@
 import { transaction } from './sqlite.mjs'
+import { primarySchool } from './school-scope.mjs'
 import { RequestError, field } from './validation.mjs'
 import { staffCards } from './assistant-staff.mjs'
 import { learningCards } from './assistant-learning.mjs'
@@ -19,7 +20,7 @@ export const schema = `
 const perAccount = 12
 const perSchool = 60
 const utcDay = (now) => now.toISOString().slice(0, 10)
-const configured = () => Boolean(process.env.GEMINI_API_KEY?.trim())
+const configured = (db) => Boolean(process.env.GEMINI_API_KEY?.trim()) && primarySchool(db)
 const regular = (user) =>
   ['admin', 'teacher', 'student', 'parent'].includes(user?.role) && !user.id.startsWith('OFC-')
 function remaining(db, id, day) {
@@ -37,7 +38,7 @@ export function read(db, user) {
   if (!regular(user)) return {}
   return {
     assistant: {
-      enabled: configured(),
+      enabled: configured(db),
       remaining: remaining(db, user.id, utcDay(new Date())),
       actions: menu(user),
     },
@@ -302,7 +303,7 @@ export async function ask(db, user, input, files) {
     }
   }
   if (input.mode === 'school') return build({}, left)
-  if (!configured()) return build({ notice: 'Gemini is not configured for this school.' }, left)
+  if (!configured(db)) return build({ notice: 'Gemini is not configured for this school.' }, left)
   if (personal.test(question))
     throw new RequestError('Remove contact details, links, school IDs or credentials, or use School only.')
   const available = reserve(db, user.id, now)

@@ -40,7 +40,7 @@ export function read(db) {
   return { exams }
 }
 
-function validMarks(value) {
+export function validMarks(value) {
   return (
     Number.isFinite(value) &&
     value >= 0 &&
@@ -51,7 +51,7 @@ function validMarks(value) {
 
 // Treat results as individual changes. Omitted entries are preserved, zero
 // is a recorded score and an explicit null clears a student's mark.
-function updateResults(db, id, classId, totalMarks, results) {
+export function updateResults(db, id, classId, totalMarks, results) {
   if (!Array.isArray(results)) throw new RequestError('Provide a list of student marks.')
   const seen = new Set()
   const check = db.prepare(`
@@ -87,6 +87,26 @@ export function edit(db, method, collection, id, input) {
   if (collection !== 'exams') throw new RequestError('Unknown collection.', 404)
   const previous = id && db.prepare('SELECT * FROM exams WHERE id=?').get(id)
   if (id && !previous) throw new RequestError('Exam not found.', 404)
+  if (previous) {
+    // The teacher, office, workbook and assistant paths all pass this boundary.
+    // Direct saves remain available for exams outside the approval workflow.
+    const managed = db.prepare('SELECT 1 FROM exam_releases WHERE examId=?').get(id)
+    if (managed && input.results !== undefined)
+      throw new RequestError('Save a draft in Exam review. These marks require approval.', 409)
+    const reviewed = db.prepare('SELECT 1 FROM exam_reviews WHERE examId=?').get(id)
+    const support = db.prepare('SELECT 1 FROM exam_accommodations WHERE examId=?').get(id)
+    if (
+      (managed || reviewed || support) &&
+      (method === 'DELETE' ||
+        ['classId', 'subjectId'].some((key) => input[key] !== undefined && input[key] !== previous[key]))
+    )
+      throw new RequestError(
+        'This exam has linked reviews or accommodations and cannot be removed or reassigned.',
+        409,
+      )
+    if ((managed || reviewed) && input.totalMarks !== undefined && input.totalMarks !== previous.totalMarks)
+      throw new RequestError('The mark scale cannot change after review starts.', 409)
+  }
   if (method === 'DELETE') {
     db.prepare('DELETE FROM exams WHERE id=?').run(id)
     return { name: previous.name, action: 'was removed from the exam schedule' }

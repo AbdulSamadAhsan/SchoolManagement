@@ -1,5 +1,6 @@
 import { field, RequestError } from './validation.mjs'
 import { transaction } from './sqlite.mjs'
+import { primarySchool } from './school-scope.mjs'
 
 // The attendance register is updated by both teachers and administrators. Queue
 // new absences inside the same transaction, including multi-student edits.
@@ -60,6 +61,7 @@ function settings(db) {
 
 function mode(db) {
   if (db.prepare('SELECT mode FROM school').get()?.mode !== 'live') return 'Demo'
+  if (!primarySchool(db)) return 'Not configured'
   const { TWILIO_ACCOUNT_SID: sid, TWILIO_AUTH_TOKEN: token, TWILIO_FROM_NUMBER: phone } = process.env
   return /^AC[a-f\d]{32}$/i.test(sid || '') && token && /^\+[1-9]\d{7,14}$/.test(phone || '')
     ? 'Live'

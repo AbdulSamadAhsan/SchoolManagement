@@ -94,6 +94,23 @@
 .att-toolbar .error {
   margin-top: 12px;
 }
+.att-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 12px;
+  background: var(--faint);
+  padding: 8px 12px;
+  border-radius: 9px;
+  font-size: 13px;
+}
+.att-row .identity .att-leave {
+  color: var(--green);
+  font-weight: 600;
+  white-space: normal;
+}
 .att-row,
 .att-history button {
   width: 100%;

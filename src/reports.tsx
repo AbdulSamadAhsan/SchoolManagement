@@ -1,7 +1,7 @@
 import { useBranding } from './school-brand'
 import { useState } from 'react'
 import { FileText, Plus, Printer, Settings2, Trash2 } from 'lucide-react'
-import { compare, type Classroom, type ManagementProps, type School, type Student } from './model'
+import { accessible, compare, type Classroom, type ManagementProps, type School, type Student } from './model'
 import { SubmitForm } from './forms'
 import { learningStudent } from './learning'
 import { Modal } from './ui'
@@ -395,10 +395,14 @@ export function Reports(props: ManagementProps) {
             Generate report
           </button>
         )}
-        <button className="secondary" type="button" onClick={() => setEditing(true)}>
-          <Settings2 />
-          Grading scale
-        </button>
+        {(!school.officeAccess ||
+          (!school.officeAccess.branch &&
+            school.officeAccess.grants.some((key) => key === 'exam' || key === 'academic'))) && (
+          <button className="secondary" type="button" onClick={() => setEditing(true)}>
+            <Settings2 />
+            Grading scale
+          </button>
+        )}
       </form>
       {generated && ready && group ? (
         selected.map((student) => (
@@ -419,32 +423,40 @@ export function Reports(props: ManagementProps) {
           {!group ? (
             <>
               <b>No classes yet</b>
-              <button className="text-btn" onClick={() => navigate('classes')}>
-                Manage classes
-              </button>
+              {accessible(school.user, 'classes') && (
+                <button className="text-btn" onClick={() => navigate('classes')}>
+                  Manage classes
+                </button>
+              )}
             </>
           ) : !exams.length ? (
             <>
               <b>No exams for {group.name} in this session</b>
               <span>Schedule exams and enter marks to generate report cards.</span>
-              <button className="text-btn" onClick={() => navigate('exams')}>
-                Open exams
-              </button>
+              {accessible(school.user, 'exams') && (
+                <button className="text-btn" onClick={() => navigate('exams')}>
+                  Open exams
+                </button>
+              )}
             </>
           ) : !students.length ? (
             <>
               <b>No students in this class</b>
-              <button className="text-btn" onClick={() => navigate('students')}>
-                Manage students
-              </button>
+              {accessible(school.user, 'students') && (
+                <button className="text-btn" onClick={() => navigate('students')}>
+                  Manage students
+                </button>
+              )}
             </>
           ) : !gradedIds.size ? (
             <>
               <b>No marks recorded yet</b>
-              <span>Choose a student to preview a pending report or enter marks in Exams.</span>
-              <button className="text-btn" onClick={() => navigate('exams')}>
-                Open exams
-              </button>
+              <span>Choose a student to preview a pending report.</span>
+              {accessible(school.user, 'exams') && (
+                <button className="text-btn" onClick={() => navigate('exams')}>
+                  Open exams
+                </button>
+              )}
             </>
           ) : (
             <>

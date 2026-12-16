@@ -1,3 +1,4 @@
+import { sessionToken } from '../server/school-scope.mjs'
 import { commitDispatch } from '../server/dispatch-delivery.mjs'
 import { sendRecovery } from '../server/security.mjs'
 import { commitAlerts } from '../server/care-delivery.mjs'
@@ -82,7 +83,7 @@ export function handler({
     let folder
     try {
       if (
-        !/^\/api\/(family\/STU-\d+(?:\/ACY-\d+)?|childfiles\/STU-\d+\/(?:ANS|CWK)-\d+|exhibit|showcase|daily|security|recovery|intake|stripehook|lectures|webcheck|assistant|coach|website|apply|audit|state|login|logout|account|(?:transporters|transportreports|intakefile|goals|counseling|rubrics|dispatch|budgets|transferspay|wallets|students|teachers|parents|classes|subjects|vehicles|routes|riders|academics|attendance|fees|payments|periods|exams|adjustments|transactions|staffattendance|payroll|grading|events|books|loans|inventory|stock|register|marks|coursework|files|messages|leave|myfees|submissions|site|transfers|alumni|branches|studyplans|portfolios|scholarships|clubs|reservations|badges|lessons|discussions|replies|tracking|questions|papers|syllabus|recommendations|checkin|generate|substitutes|concerns|consents|safety|alerts|accessroles|officers|expenses|expensepolicy|feedback|childleave|updates|quizzes|attempts|chat|meetings|admissions|promotions|notices|certificates|rooms|stays|vacancies|applicants|visitors|online|branding|reminders|workbooks)(?:\/[A-Z]+-\d+)?)$/.test(
+        !/^\/api\/(family\/STU-\d+(?:\/ACY-\d+)?|childfiles\/STU-\d+\/(?:ANS|CWK|HST)-\d+|exhibit|showcase|daily|security|recovery|intake|stripehook|lectures|webcheck|assistant|coach|website|apply|audit|state|login|logout|account|(?:transporters|transportreports|intakefile|goals|counseling|rubrics|dispatch|budgets|transferspay|wallets|students|teachers|parents|classes|subjects|vehicles|routes|riders|academics|attendance|fees|payments|periods|exams|adjustments|transactions|staffattendance|payroll|grading|events|books|loans|inventory|stock|register|marks|coursework|files|messages|leave|myfees|submissions|site|transfers|alumni|branches|studyplans|portfolios|scholarships|clubs|reservations|badges|lessons|discussions|replies|tracking|questions|papers|syllabus|recommendations|checkin|generate|substitutes|concerns|consents|safety|alerts|accessroles|officers|expenses|expensepolicy|feedback|childleave|updates|quizzes|attempts|chat|meetings|admissions|promotions|notices|certificates|rooms|stays|vacancies|applicants|visitors|online|branding|reminders|workbooks|fleet|assessment|wellbeing|personnel|purchasing|carry|graduates|network|policy|terminal)(?:\/[A-Z]+-\d+)?)$/.test(
           path,
         )
       ) {
@@ -91,9 +92,16 @@ export function handler({
       const publicSite =
         (req.method === 'GET' && (path === '/api/website' || path === '/api/daily')) ||
         (req.method === 'POST' &&
-          ['/api/apply', '/api/exhibit', '/api/intake', '/api/stripehook', '/api/recovery'].includes(path))
+          [
+            '/api/apply',
+            '/api/exhibit',
+            '/api/intake',
+            '/api/stripehook',
+            '/api/recovery',
+            '/api/terminal',
+          ].includes(path))
       const viewLogin = req.method === 'GET' && path === '/api/state'
-      if (!/(?:^|;\s*)classwell_auth=[a-f0-9]{64}(?:;|$)/.test(req.headers.cookie || '')) {
+      if (!sessionToken(req)) {
         if (!viewLogin && !publicSite && path !== '/api/login' && path !== '/api/logout')
           throw new RequestError('Please sign in to continue.', 401)
       }
@@ -148,7 +156,14 @@ export function handler({
           // Failed password checks also update the school's sign-in limiter.
           if (
             !(error instanceof RequestError) ||
-            !['/api/login', '/api/account', '/api/security', '/api/recovery'].includes(path)
+            ![
+              '/api/login',
+              '/api/account',
+              '/api/security',
+              '/api/recovery',
+              '/api/policy',
+              '/api/network',
+            ].includes(path)
           )
             throw error
           rejection = error

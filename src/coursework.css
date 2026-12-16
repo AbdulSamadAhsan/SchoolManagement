@@ -119,6 +119,26 @@
 .cw-response .cw-file {
   margin-top: 12px;
 }
+.cw-versions {
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+.cw-versions summary {
+  padding-top: 12px;
+  color: var(--green);
+  font-weight: 650;
+  cursor: pointer;
+}
+.cw-versions > div {
+  margin-top: 12px;
+  padding: 5px 12px;
+  border-left: 3px solid var(--line);
+}
+.cw-versions small,
+.cw-response .feedback-box small {
+  margin-top: 5px;
+}
 .cw-read .filter-search.cw-search {
   display: flex;
 }

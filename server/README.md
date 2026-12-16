@@ -27,7 +27,7 @@ A signed-out state request returns the public login branding and empty directori
 | `/api/childleave` | Parents can submit for a linked child and withdraw only their own pending requests. |
 | `/api/feedback/<submissionId>` | The publishing teacher can set a score and comment or reopen a graded submission using its current revision. |
 | `/api/updates` | Teachers manage class lessons, announcements and student-specific remarks. Only published records are shared with the applicable students and families. |
-| `/api/quizzes` and `/api/attempts` | Teachers publish quizzes and release results. Students submit one attempt per quiz. Answers are graded on the server. |
+| `/api/quizzes` and `/api/attempts` | Teachers publish quizzes and release results. Students can save a draft and submit up to the configured number of attempts. Answers are graded on the server. |
 | `/api/chat` and `/api/meetings` | Teacher–student messages and parent–teacher meeting proposals use live class and subject relationships. |
 | `/api/online` | The administrator configures payments, reconciles checkouts and approves or declines transfers. Students and linked parents can initiate payment and check their own card requests. |
 
@@ -122,7 +122,7 @@ This is a sample application. The short password policy and snapshot storage are
 
 ## Role extensions
 
-The migrations run against the existing school and preserve the four original account types. Custom staff use office accounts with a current grant list. Access is checked per request and responses are projected to the fields needed for those tools. Grant changes revoke existing sessions. Existing delegated roles keep school-wide access unless a branch is selected for an eligible staff account. Public applications and CMS pages use `POST /api/apply`, `POST /api/intake` and `GET /api/website`. The tracking endpoint requires a private application reference and contact number. Public submissions are rate limited and do not authorize login.
+The migrations run against the existing school and preserve existing account types. Custom staff use office accounts with a current grant list. Access is checked per request and responses are projected to the fields needed for those tools. Grant changes revoke existing sessions. Existing delegated roles keep school-wide access unless a branch is selected for an eligible staff account. Public applications and CMS pages use `POST /api/apply`, `POST /api/intake` and `GET /api/website`. The tracking endpoint requires a private application reference and contact number. Public submissions are rate limited and do not authorize login.
 
 Audit entries record successful changes, identifiable failed credential checks, sign-ins and sign-outs. Logs include a UTC timestamp, actor, module, operation, relevant IDs and selected field names. They omit request bodies, credential values and GPS coordinates. The audit table rejects ordinary updates and deletes. This history lives inside the same database as the school. Protect database access, including the school-held Ed25519 teacher signing keys, as privileged access.
 

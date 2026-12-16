@@ -15,6 +15,8 @@ interface Question {
 interface Attempt {
   studentId: string
   studentName: string
+  number: number
+  counts?: boolean
   score?: number
   answers?: number[]
   submittedAt: string
@@ -33,6 +35,8 @@ interface Quiz {
   status: 'draft' | 'open' | 'closed' | 'released'
   closed: boolean
   shuffle?: boolean
+  maxAttempts: number
+  draft?: { answers: (number | null)[]; revision: number; savedAt: string }
   count: number
   total: number
   attempts: Attempt[]
@@ -66,6 +70,7 @@ function QuizEditor({ school, write, close, quiz }: Controls & { quiz?: Quiz }) 
         sessionId: session.id,
         questions,
         shuffle: form.get('order') === 'random',
+        maxAttempts: Number(form.get('maxAttempts')),
         revision: quiz?.revision,
       },
       quiz ? 'PATCH' : 'POST',
@@ -122,14 +127,25 @@ function QuizEditor({ school, write, close, quiz }: Controls & { quiz?: Quiz }) 
           />
           <small>Submissions close at the end of this day in UTC. Leave blank to close manually.</small>
         </label>
-        <label>
-          Question order
-          <select name="order" defaultValue={quiz?.shuffle ? 'random' : 'fixed'}>
-            <option value="fixed">As written</option>
-            <option value="random">Shuffle automatically for each student</option>
-          </select>
-          <small>Each student keeps the same order when reopening the quiz.</small>
-        </label>
+        <div className="qz-pair">
+          <label>
+            Question order
+            <select name="order" defaultValue={quiz?.shuffle ? 'random' : 'fixed'}>
+              <option value="fixed">As written</option>
+              <option value="random">Shuffle automatically for each student</option>
+            </select>
+            <small>Each student keeps the same order when reopening the quiz.</small>
+          </label>
+          <label>
+            Attempts per student
+            <select name="maxAttempts" defaultValue={quiz?.maxAttempts ?? 1}>
+              {[1, 2, 3, 4, 5].map((number) => (
+                <option key={number}>{number}</option>
+              ))}
+            </select>
+            <small>The highest score counts. Publish to lock this limit.</small>
+          </label>
+        </div>
         {questions.map((question, i) => {
           const { choices, correct, points } = question
           function removeChoice(index: number) {
@@ -248,44 +264,115 @@ function QuizEditor({ school, write, close, quiz }: Controls & { quiz?: Quiz }) 
 }
 
 function TakeQuiz({ quiz, write, close }: Controls & { quiz: Quiz }) {
-  async function submit(form: FormData) {
-    const answers = quiz.questions.map((_, i) => Number(form.get('answer' + i)))
-    await write('attempts', { quizId: quiz.id, answers }, 'POST', 'Quiz submitted')
-    close()
+  const attemptNumber = quiz.attempts.length + 1
+  const [answers, setAnswers] = useState(() => quiz.draft?.answers ?? quiz.questions.map(() => null))
+  const [busy, setBusy] = useState<'save' | 'submit'>()
+  const [error, setError] = useState('')
+  const answered = answers.filter((value) => value !== null).length
+  const changed = answers.some((value, i) => value !== (quiz.draft?.answers[i] ?? null))
+  function cancel(event?: { preventDefault(): void }) {
+    event?.preventDefault()
+    if (!busy && (!changed || window.confirm('Discard unsaved answers?'))) close()
+  }
+  async function persist(action: 'save' | 'submit') {
+    if (busy) return
+    setBusy(action)
+    setError('')
+    try {
+      await write(
+        'attempts',
+        { quizId: quiz.id, answers, action, attemptNumber, draftRevision: quiz.draft?.revision ?? 0 },
+        'POST',
+        action === 'save' ? 'Quiz progress saved' : 'Quiz submitted',
+      )
+      close()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(undefined)
+    }
   }
   return (
-    <Modal wide title="Take quiz" close={close}>
-      <SubmitForm onSave={submit} close={close} submit="Submit quiz">
-        <div className="qz-intro">
-          <h3>{quiz.title}</h3>
-          <p>Answer all questions. You have one attempt and cannot change submitted answers.</p>
+    <Modal
+      wide
+      title={quiz.draft ? 'Resume quiz' : attemptNumber > 1 ? 'Retake quiz' : 'Take quiz'}
+      close={cancel}
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          void persist('submit')
+        }}
+      >
+        <div className="form-body">
+          <div className="qz-intro">
+            <h3>{quiz.title}</h3>
+            <p>
+              Attempt {attemptNumber} of {quiz.maxAttempts}.{' '}
+              {quiz.maxAttempts > 1 && 'Your highest score counts. '}
+              Save and exit to finish later while the quiz is open.
+            </p>
+            <small>Submitting locks your answers for this attempt.</small>
+          </div>
+          {quiz.questions.map(({ prompt, choices, points }, i) => (
+            <fieldset key={i} className="qz-question">
+              <legend>
+                {i + 1}. {prompt}
+              </legend>
+              <small>
+                {points} {points === 1 ? 'point' : 'points'}
+              </small>
+              {choices.map((option, j) => (
+                <label className="qz-option" key={j}>
+                  <input
+                    required
+                    type="radio"
+                    name={'answer' + i}
+                    value={j}
+                    checked={answers[i] === j}
+                    disabled={!!busy}
+                    onChange={() => setAnswers(answers.map((value, index) => (index === i ? j : value)))}
+                  />
+                  <span>{option}</span>
+                </label>
+              ))}
+            </fieldset>
+          ))}
         </div>
-        {quiz.questions.map(({ prompt, choices, points }, i) => (
-          <fieldset key={i} className="qz-question">
-            <legend>
-              {i + 1}. {prompt}
-            </legend>
-            <small>
-              {points} {points === 1 ? 'point' : 'points'}
-            </small>
-            {choices.map((option, j) => (
-              <label className="qz-option" key={j}>
-                <input required type="radio" name={'answer' + i} value={j} />
-                <span>{option}</span>
-              </label>
-            ))}
-          </fieldset>
-        ))}
-      </SubmitForm>
+        <div className="modal-actions qz-submit">
+          {error && (
+            <div className="error" role="alert">
+              {error}
+            </div>
+          )}
+          <small aria-live="polite">
+            {answered} of {quiz.count} answered
+          </small>
+          <button
+            type="button"
+            className="secondary"
+            disabled={!!busy || !changed}
+            onClick={() => persist('save')}
+          >
+            {busy === 'save' ? 'Saving…' : 'Save and exit'}
+          </button>
+          <button type="submit" className="primary" disabled={!!busy || answered < quiz.count}>
+            {busy === 'submit' ? 'Submitting…' : 'Submit quiz'}
+          </button>
+        </div>
+      </form>
     </Modal>
   )
 }
 
 const scoreLabel = (attempt: Attempt, quiz: Quiz) =>
   `${attempt.score} / ${quiz.total} · ${Math.round((100 * attempt.score!) / quiz.total)}%`
+const policyLabel = (quiz: Quiz) =>
+  quiz.maxAttempts === 1 ? '1 attempt' : quiz.maxAttempts + ' attempts · Highest score counts'
+const attemptLabel = (attempt: Attempt) => 'Attempt ' + attempt.number + (attempt.counts ? ' · Best' : '')
 function Review({ quiz, close, teacher }: { quiz: Quiz; close: () => void; teacher: boolean }) {
-  const [selected, choose] = useState(teacher ? '' : quiz.attempts[0]?.studentId)
-  const attempt = quiz.attempts.find((item) => item.studentId === selected)
+  const [selected, choose] = useState(teacher ? -1 : quiz.attempts.findIndex((item) => item.counts))
+  const attempt = quiz.attempts[selected]
   return (
     <Modal wide title={teacher ? 'Review quiz' : 'Review answers'} close={close}>
       <div className="form-body">
@@ -296,14 +383,15 @@ function Review({ quiz, close, teacher }: { quiz: Quiz; close: () => void; teach
             {quiz.shuffle ? ' · Shuffled' : ''}
           </small>
         </div>
-        {teacher && quiz.attempts.length > 0 && (
+        {quiz.attempts.length > (teacher ? 0 : 1) && (
           <label>
             View answers
-            <select value={selected} onChange={(event) => choose(event.target.value)}>
-              <option value="">Answer key</option>
-              {quiz.attempts.map((item) => (
-                <option key={item.studentId} value={item.studentId}>
-                  {item.studentName} · {item.studentId}
+            <select value={selected} onChange={(event) => choose(Number(event.target.value))}>
+              {teacher && <option value={-1}>Answer key</option>}
+              {quiz.attempts.map((item, index) => (
+                <option key={index} value={index}>
+                  {teacher && item.studentName + ' · ' + item.studentId}
+                  {quiz.maxAttempts > 1 && (teacher ? ' · ' : '') + attemptLabel(item)}
                 </option>
               ))}
             </select>
@@ -312,10 +400,14 @@ function Review({ quiz, close, teacher }: { quiz: Quiz; close: () => void; teach
         {teacher && !attempt && quiz.attempts.length > 0 && (
           <div>
             <h3>Submissions</h3>
-            {quiz.attempts.map((item) => (
-              <button key={item.studentId} className="qz-attempt" onClick={() => choose(item.studentId)}>
+            {quiz.attempts.map((item, index) => (
+              <button key={index} className="qz-attempt" onClick={() => choose(index)}>
                 <span>
-                  {item.studentName} <small>{item.studentId}</small>
+                  {item.studentName}{' '}
+                  <small>
+                    {item.studentId}
+                    {quiz.maxAttempts > 1 && ' · ' + attemptLabel(item)}
+                  </small>
                 </span>
                 <b>{scoreLabel(item, quiz)}</b>
               </button>
@@ -324,7 +416,10 @@ function Review({ quiz, close, teacher }: { quiz: Quiz; close: () => void; teach
         )}
         {attempt && (
           <div className="qz-intro">
-            <b>{scoreLabel(attempt, quiz)}</b>
+            <b>
+              {scoreLabel(attempt, quiz)}
+              {quiz.maxAttempts > 1 && ' · ' + attemptLabel(attempt)}
+            </b>
             <small>Submitted {new Date(attempt.submittedAt).toLocaleString()}</small>
           </div>
         )}
@@ -356,11 +451,14 @@ function Review({ quiz, close, teacher }: { quiz: Quiz; close: () => void; teach
 }
 
 const changes = {
-  open: ['Publish quiz', 'Students in this class can submit once. Questions and scores will be locked.'],
-  closed: ['Close quiz', 'End submissions now. Scores stay private until you release them.'],
+  open: ['Publish quiz', 'Publishing locks the questions, points and attempt limit.'],
+  closed: [
+    'Close quiz',
+    'End submissions now and discard unfinished drafts. Scores stay private until you release them.',
+  ],
   released: [
     'Release results',
-    'End submissions and share each score with the student and linked parents. Students can review their answers. This cannot be undone.',
+    'End submissions and discard unfinished drafts. Students can review every attempt. Linked parents see the highest score. This cannot be undone.',
   ],
   delete: ['Delete draft', 'Remove this unpublished quiz permanently.'],
 }
@@ -383,6 +481,7 @@ function Confirm({ write, close, quiz, action }: Controls & { quiz: Quiz; action
       <SubmitForm close={close} onSave={submit} submit={title} danger={action === 'delete'}>
         <p>
           <b>{quiz.title}</b> · {quiz.className} · {quiz.subjectName}
+          {action === 'open' && <small>{policyLabel(quiz)}</small>}
         </p>
         <p>{hint}</p>
       </SubmitForm>
@@ -458,15 +557,20 @@ export function Quizzes({ school, write }: Actions) {
           const released = status === 'released'
           const draft = status === 'draft'
           const submitted = student && attempts.length > 0
+          const available = student && status === 'open' && !closed && attempts.length < quiz.maxAttempts
           const label = released
             ? 'Results released'
             : draft
               ? 'Draft'
-              : submitted
-                ? 'Submitted'
-                : closed
-                  ? 'Closed'
-                  : 'Open'
+              : quiz.draft
+                ? 'In progress'
+                : submitted && available
+                  ? 'Retake available'
+                  : submitted
+                    ? 'Submitted'
+                    : closed
+                      ? 'Closed'
+                      : 'Open'
           const show = (type: Exclude<Dialog['type'], 'edit'>) => setDialog({ type, quiz })
           return (
             <article key={quiz.id} className="qz-row">
@@ -489,19 +593,38 @@ export function Quizzes({ school, write }: Actions) {
                   {!teacher && quiz.teacherName + ' · '}
                   {quiz.count} {quiz.count === 1 ? 'question' : 'questions'} · {quiz.total}{' '}
                   {quiz.total === 1 ? 'point' : 'points'}
+                  {(teacher || student) && ' · ' + policyLabel(quiz)}
                   {quiz.dueDate && ' · Due ' + displayDate(quiz.dueDate) + ' (UTC)'}
-                  {teacher && !draft && ' · ' + attempts.length + ' submitted'}
+                  {teacher && !draft && ' · ' + attempts.filter((a) => a.counts).length + ' submitted'}
                 </small>
+                {quiz.draft && (
+                  <p>
+                    Saved {new Date(quiz.draft.savedAt).toLocaleString()} ·{' '}
+                    {quiz.draft.answers.filter((v) => v !== null).length} of {quiz.count} answered
+                  </p>
+                )}
                 {released &&
                   !teacher &&
-                  attempts.map((attempt) => (
-                    <div className="qz-grade" key={attempt.studentId}>
-                      <CheckCircle2 size={17} />
-                      {!student && attempt.studentName + ' · '}
-                      {scoreLabel(attempt, quiz)}
-                    </div>
-                  ))}
-                {submitted && !released && <p>Waiting for your teacher to release results.</p>}
+                  attempts
+                    .filter((a) => a.counts)
+                    .map((attempt) => (
+                      <div className="qz-grade" key={attempt.studentId}>
+                        <CheckCircle2 size={17} />
+                        {!student && attempt.studentName + ' · '}
+                        {scoreLabel(attempt, quiz)}
+                        {quiz.maxAttempts > 1 && ' · ' + attemptLabel(attempt)}
+                      </div>
+                    ))}
+                {submitted && !released && (
+                  <p>
+                    {available
+                      ? attempts.length +
+                        ' of ' +
+                        quiz.maxAttempts +
+                        ' attempts submitted. Scores appear after release.'
+                      : 'Waiting for your teacher to release results.'}
+                  </p>
+                )}
                 {teacher && (
                   <div className="qz-actions">
                     <button className="secondary" onClick={() => show('review')}>
@@ -536,7 +659,7 @@ export function Quizzes({ school, write }: Actions) {
                     )}
                   </div>
                 )}
-                {student && (released || !submitted) && (
+                {student && (released || available) && (
                   <div className="qz-actions">
                     {released ? (
                       <button className="secondary" onClick={() => show('review')}>
@@ -544,7 +667,7 @@ export function Quizzes({ school, write }: Actions) {
                       </button>
                     ) : (
                       <button className="primary" onClick={() => show('take')}>
-                        Take quiz
+                        {quiz.draft ? 'Resume quiz' : submitted ? 'Retake quiz' : 'Take quiz'}
                       </button>
                     )}
                   </div>

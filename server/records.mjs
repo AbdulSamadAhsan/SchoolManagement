@@ -75,6 +75,7 @@ function findRecord(db, kind, id) {
 
 const protectedRecords = {
   teacher: [
+    ['employee_contracts', 'employment contracts'],
     ['live_lessons', 'online classes or recordings'],
     ['studio_videos', 'unfinished private lecture uploads'],
     ['faculty_topics', 'syllabus topics'],
@@ -91,6 +92,13 @@ const protectedRecords = {
     ['payroll', 'payslips'],
   ],
   student: [
+    ['exam_drafts', 'draft marks'],
+    ['exam_reviews', 'exam review history'],
+    ['clinic_profiles', 'protected records'],
+    ['clinic_visits', 'protected records'],
+    ['clinic_medications', 'protected records'],
+    ['counselor_appointments', 'protected records'],
+    ['student_incidents', 'protected records'],
     ['wallet_entries', 'wallet history'],
     ['portfolio_projects', 'portfolio entries'],
     ['study_plans', 'study plans'],
@@ -210,7 +218,7 @@ function updateLinks(db, kind, id, target, ids) {
 }
 
 function savePerson(db, kind, id, input, previous) {
-  const { name, email, password } = accountFields(input, previous)
+  const { name, email, password } = accountFields(input, previous, db)
   let classId = previous?.classId || null
   if (kind === 'student' && input.classId !== undefined) {
     classId = input.classId === '' ? null : input.classId
@@ -344,7 +352,7 @@ export function editOwnAccount(db, userId, tokenHash, input) {
       // Commit the failed attempt before returning an authentication error.
       return false
     }
-    const { name, email, password } = accountFields(input, current)
+    const { name, email, password } = accountFields(input, current, db)
     db.prepare('UPDATE users SET name=?,email=?,password=? WHERE id=?').run(name, email, password, userId)
     if (newEmail || newPassword) {
       db.prepare('DELETE FROM sessions WHERE userId=? AND tokenHash<>?').run(userId, tokenHash)

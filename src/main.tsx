@@ -1,3 +1,5 @@
+import { schoolCode } from './school-code'
+import { Security as EnrollSecurity } from './security'
 import { TransporterDashboard } from './transporter-dashboard'
 import { Alerts } from './alerts'
 import { lazy, Suspense, Fragment, useCallback, useEffect, useRef, useState } from 'react'
@@ -178,6 +180,7 @@ function Sidebar({
             <>
               <h3>Transport</h3>
               {link('tracking')}
+              {link('fleet')}
               {link('transportReports')}
               <h3>Account</h3>
               {link('mobile')}
@@ -214,6 +217,7 @@ function Sidebar({
               {link('mentor')}
               {link('careers')}
               {link('marks')}
+              {link('assessment')}
               {link('results')}
               {link('schedule')}
               {link('quizzes')}
@@ -232,6 +236,8 @@ function Sidebar({
               {link('mytransport')}
               {link('mystaff')}
               {link('services')}
+              {link('wellbeing')}
+              {link('fleet')}
               {link('studentlife')}
               {link('approvals')}
               {link('tracking')}
@@ -419,7 +425,7 @@ function App() {
     }
     // Remove stale privileged views in every open tab when the account changes.
     function authChanged(e: StorageEvent) {
-      if (e.key === 'classwell-auth-change') window.location.reload()
+      if (e.key === 'classwell-auth-change' + schoolCode) window.location.reload()
     }
     function pageRestored(e: PageTransitionEvent) {
       if (e.persisted) window.location.reload()
@@ -447,16 +453,23 @@ function App() {
       if (document.hidden) return
       request('state')
         .then((current) => {
-          if (active && current.sessionExpiresAt !== expires) window.location.reload()
+          if (
+            active &&
+            (current.sessionExpiresAt !== expires || !!current.enrollFactor !== !!state?.enrollFactor)
+          )
+            window.location.reload()
         })
-        .catch(() => {
-          if (active && serverTime() >= expires) window.location.reload()
+        .catch((error) => {
+          if (active && (serverTime() >= expires || (schoolCode && error.status === 404)))
+            window.location.reload()
         })
     }
+    const siteCheck = schoolCode ? window.setInterval(checkAccount, 60000) : undefined
     document.addEventListener('visibilitychange', checkAccount)
     return () => {
       active = false
       clearTimeout(timer)
+      clearInterval(siteCheck)
       document.removeEventListener('visibilitychange', checkAccount)
     }
   }, [state?.sessionExpiresAt, state?.user?.id])
@@ -501,6 +514,16 @@ function App() {
         'diary',
         'approvals',
         'dispatch',
+        'fleet',
+        'assessment',
+        'wellbeing',
+        'personnel',
+        'carry',
+        'purchasing',
+        'network',
+        'policy',
+        'oversight',
+        'graduates',
         'transporters',
         'transportReports',
         'tracking',
@@ -534,7 +557,15 @@ function App() {
       if (!document.hidden && !document.querySelector('dialog')) refresh().catch(() => {})
     }
     if (page !== 'dashboard' && page !== 'online') update()
-    const timer = ['messages', 'chat', 'dashboard', 'notices', 'transportReports'].includes(page)
+    const timer = [
+      'messages',
+      'chat',
+      'dashboard',
+      'notices',
+      'transportReports',
+      'fleet',
+      'tracking',
+    ].includes(page)
       ? window.setInterval(update, 60000)
       : undefined
     document.addEventListener('visibilitychange', update)
@@ -558,7 +589,7 @@ function App() {
         accessible(updated.user, page)
       ))
         navigate('dashboard')
-      localStorage.setItem('classwell-auth-change', String(Date.now()))
+      localStorage.setItem('classwell-auth-change' + schoolCode, String(Date.now()))
     }
     if (message) {
       const kind = collections.find((k) => k === url)
@@ -604,6 +635,16 @@ function App() {
         </Suspense>
       ) : !state.user ? (
         <Login write={write} demo={state.demo} />
+      ) : state.enrollFactor ? (
+        <main className="content" style={{ maxWidth: 840, margin: 'auto' }}>
+          <p role="status">
+            Your school requires two-step verification. Set up your authenticator to continue.
+          </p>
+          <button className="text-btn" onClick={() => write('logout').catch(alert)}>
+            Sign out
+          </button>
+          <EnrollSecurity {...actions} />
+        </main>
       ) : (
         <>
           <Sidebar {...actions} page={active} expanded={sidebar} hide={() => setSidebar(false)} />
@@ -614,9 +655,34 @@ function App() {
               logout={() => write('logout').catch(alert)}
             />
             <main className="content">
+              {state.user.role === 'admin' &&
+                active !== 'fleet' &&
+                state.fleet?.sos?.some((a) => !a.acknowledged) && (
+                  <button
+                    className="secondary"
+                    style={{ color: '#b21a2e', marginBottom: 16 }}
+                    onClick={() => navigate('fleet')}
+                  >
+                    Urgent bus alert · Open Fleet &amp; trips
+                  </button>
+                )}
               {active === 'dashboard' ? (
                 state.user.role === 'transporter' ? (
                   <TransporterDashboard {...actions} />
+                ) : state.user.pages?.includes('graduates') ||
+                  state.user.pages?.includes('network') ||
+                  state.user.pages?.includes('oversight') ? (
+                  <Office
+                    page={
+                      state.user.pages.includes('network')
+                        ? 'network'
+                        : state.user.pages.includes('graduates')
+                          ? 'graduates'
+                          : 'oversight'
+                    }
+                    refresh={refresh}
+                    {...actions}
+                  />
                 ) : (
                   <Dashboard {...actions} />
                 )

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { CalendarPlus, Search, Video } from 'lucide-react'
+import { CalendarPlus, Clock3, Search, Video } from 'lucide-react'
 import type { Actions } from './model'
 import { Messages, type Conversation } from './messages'
 import { Empty, Modal } from './ui'
@@ -20,7 +20,16 @@ interface Meeting {
   revision: number
   status: 'Pending' | 'Scheduled' | 'Declined' | 'Cancelled' | 'Past' | 'Expired'
 }
+interface MeetingSlot {
+  id: number
+  teacherId: string
+  startsAt: string
+  endsAt: string
+  location: string
+  blocked: boolean
+}
 export interface ContactState {
+  meetingSlots?: MeetingSlot[]
   chats?: Conversation[]
   meetings?: Meeting[]
 }
@@ -38,7 +47,7 @@ export function Contact(props: Actions & { refresh?: () => Promise<void> }) {
 
 const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone
 const format = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-function lengthOf(row: Meeting) {
+function lengthOf(row: Meeting | MeetingSlot) {
   return (Date.parse(row.endsAt) - Date.parse(row.startsAt)) / 60000
 }
 function requestKey(c: Conversation) {
@@ -62,7 +71,7 @@ function Slot({ row }: { row?: Meeting }) {
       <label>
         Meeting time
         <input type="datetime-local" name="startsAt" required />
-        <small>Local time in {zone}</small>
+        <small>Times shown in {zone}. Timetable and leave checks use UTC.</small>
       </label>
       <label>
         Duration
@@ -202,6 +211,137 @@ function Appointment({
   )
 }
 
+function SlotPicker({ school, write }: Pick<Actions, 'school' | 'write'>) {
+  const teacher = school.user.role === 'teacher'
+  const [selection, setSelection] = useState<'offer' | MeetingSlot>()
+  const slots = school.meetingSlots || []
+  const families = (slot: MeetingSlot) =>
+    (school.conversations || []).filter((c) => c.contactId === slot.teacherId)
+  const close = () => setSelection(undefined)
+  if (!teacher && !slots.length) return null
+  return (
+    <section className="panel meeting-panel meeting-slots">
+      <div className="meeting-tools">
+        <div>
+          <h2>{teacher ? 'Your open slots' : 'Available slots'}</h2>
+          <small>
+            {teacher
+              ? 'Offer times that parents can book immediately.'
+              : 'Book directly without sending a request.'}{' '}
+            Times shown in {zone}.
+          </small>
+        </div>
+        {teacher && (
+          <button className="secondary" onClick={() => setSelection('offer')}>
+            <Clock3 size={16} /> Offer a slot
+          </button>
+        )}
+      </div>
+      {!!slots.length && (
+        <div className="meeting-slot-list">
+          {slots.map((slot) => (
+            <div className="meeting-slot" key={slot.id}>
+              <div>
+                {!teacher && <small>{families(slot)[0]?.name}</small>}
+                <b>{format.format(new Date(slot.startsAt))}</b>
+                <small>
+                  {lengthOf(slot)} minutes · {slot.location}
+                </small>
+                {slot.blocked && <small className="danger">Schedule conflict · Hidden from parents</small>}
+              </div>
+              <button className="text-btn" onClick={() => setSelection(slot)}>
+                {teacher ? 'Withdraw' : 'Book'}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      {selection === 'offer' ? (
+        <Modal title="Offer a meeting slot" close={close}>
+          <SubmitForm
+            submit="Publish slot"
+            close={close}
+            onSave={async (data) => {
+              await write(
+                'meetings',
+                { action: 'offer', ...slotFields(data) },
+                'POST',
+                'Meeting slot published',
+              )
+              close()
+            }}
+          >
+            <Slot />
+            <small>
+              Any parent in your classes can book this time. Only the family that books can see the video
+              link.
+            </small>
+          </SubmitForm>
+        </Modal>
+      ) : (
+        selection && (
+          <Modal title={teacher ? 'Withdraw this slot?' : 'Book a meeting'} close={close}>
+            <SubmitForm
+              submit={teacher ? 'Withdraw slot' : 'Confirm booking'}
+              danger={teacher}
+              close={close}
+              onSave={async (data) => {
+                const body = teacher
+                  ? { action: 'withdraw' }
+                  : {
+                      action: 'book',
+                      contactId: selection.teacherId,
+                      studentId: data.get('studentId'),
+                      topic: data.get('topic'),
+                    }
+                await write(
+                  'meetings',
+                  { ...body, slotId: selection.id },
+                  'POST',
+                  teacher ? 'Meeting slot withdrawn' : 'Meeting scheduled',
+                )
+                close()
+              }}
+            >
+              <div className="meeting-summary">
+                {!teacher && <b>{families(selection)[0]?.name}</b>}
+                <p>
+                  {format.format(new Date(selection.startsAt))} · {lengthOf(selection)} minutes
+                </p>
+                <p>{selection.location}</p>
+              </div>
+              {!teacher && (
+                <>
+                  <label>
+                    Student
+                    <select name="studentId" required>
+                      {families(selection).map((c) => (
+                        <option key={c.studentId} value={c.studentId}>
+                          {c.studentName} · {c.className} · {c.studentId}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Topic
+                    <input
+                      name="topic"
+                      maxLength={240}
+                      required
+                      data-focus
+                      placeholder="What would you like to discuss?"
+                    />
+                  </label>
+                </>
+              )}
+            </SubmitForm>
+          </Modal>
+        )
+      )}
+    </section>
+  )
+}
+
 export function Meetings({ school, write }: Actions) {
   const [dialog, setDialog] = useState<Meeting | 'new'>()
   const [status, setStatus] = useState('')
@@ -225,6 +365,7 @@ export function Meetings({ school, write }: Actions) {
           <CalendarPlus size={17} /> Request a meeting
         </button>
       </div>
+      <SlotPicker school={school} write={write} />
       <section className="panel meeting-panel">
         <div className="meeting-tools">
           <div>

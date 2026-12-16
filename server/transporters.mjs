@@ -86,7 +86,7 @@ export function edit(db, user, method, collection, id, input) {
     if (id && !current) throw new RequestError('Transporter not found.', 404)
     if (current && input.revision !== current.revision)
       throw new RequestError('This account changed. Refresh and check the route assignments.', 409)
-    const { name, email, password } = accountFields(input, current || {})
+    const { name, email, password } = accountFields(input, current || {}, db)
     if (!email || !password) throw new RequestError('Provide an email and a six-character password.')
     const active = input.enabled === undefined ? (current ? !!current.enabled : true) : input.enabled
     if (typeof active !== 'boolean') throw new RequestError('Choose whether this account is enabled.')

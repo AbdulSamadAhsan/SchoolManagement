@@ -154,6 +154,8 @@ try {
   await button('Fractions practice', main).click()
   await dialog.getByText('These are equivalent fractions.').waitFor()
   await download('answer.txt', finalAnswer, dialog)
+  await dialog.getByText('Version history (1)').click()
+  await download('draft.txt', firstAnswer, dialog)
   await checkWidth()
   await button('Done', dialog).click()
   const { submissions } = await (await page.request.get('/api/state')).json()

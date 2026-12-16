@@ -1,3 +1,4 @@
+import { schoolCode } from './school-code'
 import { useEffect, useState } from 'react'
 import { BookOpen, Download, LockKeyhole, RefreshCw, Trash2 } from 'lucide-react'
 import { SubmitForm } from './forms'
@@ -29,7 +30,7 @@ async function keyFor(pass: string, salt: Uint8Array<ArrayBuffer>) {
 // One locked library per browser profile. Only salt, nonce and version are readable before unlock.
 function storage(change?: { expected: number; next?: Encrypted }) {
   return new Promise<Encrypted | undefined>((resolve, reject) => {
-    const db = indexedDB.open('classwell-offline-library', 1)
+    const db = indexedDB.open('classwell-offline-library' + schoolCode, 1)
     db.onupgradeneeded = () => db.result.createObjectStore('library')
     db.onerror = () => reject(new Error('Offline storage is unavailable on this device.'))
     db.onsuccess = () => {

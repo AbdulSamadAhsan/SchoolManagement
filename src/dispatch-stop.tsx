@@ -39,9 +39,19 @@ export function StopAlerts({ school, write, routeId, fix, latest }: Props) {
   const close = () => open(undefined)
   const info = { routeId, stopId: stop.id }
   function button(type: Action) {
-    const recorded = events.some(
-      (e) => e.event === type && e.studentId === (type === 'arrival' ? '' : studentId),
+    const current = school.fleet?.routes.find((r) => r.id === routeId)
+    const mark = current?.marks.find(
+      (m) => m.day === school.fleet?.today && m.studentId === studentId && m.leg === type,
     )
+    if (mark && mark.status !== 'confirmed')
+      return (
+        <span>
+          {type === 'pickup' ? 'Pickup' : 'Drop-off'} · {mark.status}
+        </span>
+      )
+    const recorded =
+      events.some((e) => e.event === type && e.studentId === (type === 'arrival' ? '' : studentId)) ||
+      mark?.status === 'confirmed'
     return recorded ? (
       <span>{type === 'arrival' ? 'Arrival' : type === 'pickup' ? 'Pickup' : 'Drop-off'} recorded</span>
     ) : (

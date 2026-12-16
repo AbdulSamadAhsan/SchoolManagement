@@ -20,7 +20,7 @@ import {
 } from 'lucide-react'
 import { colors, defaultDate, RegisterHistory, statuses, Totals } from './attendance'
 import { SubmitForm } from './forms'
-import { compare, firstLetter, matches, type ManagementProps, type Teacher } from './model'
+import { accessible, compare, firstLetter, matches, type ManagementProps, type Teacher } from './model'
 import { Avatar, Empty, Modal, Popup } from './ui'
 import './fees.css'
 import './staff.css'
@@ -52,7 +52,13 @@ export interface PayrollRecord {
   attendanceSnapshot: Counts | null
 }
 
-function NoTeachers({ open }: Pick<ManagementProps, 'open'>) {
+function NoTeachers({ open, school }: Pick<ManagementProps, 'open' | 'school'>) {
+  if (!accessible(school.user, 'teachers'))
+    return (
+      <section className="panel">
+        <Empty title="No teachers assigned" hint="Ask an administrator to check the teaching roster." />
+      </section>
+    )
   return (
     <section className="panel">
       <Empty title="No teachers yet" hint="Add a teacher to manage attendance and payroll.">
@@ -120,7 +126,7 @@ function StaffRegister({ school, session, open, write, onPendingChange }: Manage
     }
   }, [pending, onPendingChange])
 
-  if (!school.teachers.length) return <NoTeachers open={open} />
+  if (!school.teachers.length) return <NoTeachers open={open} school={school} />
   const validDate = date >= session.startDate && date <= session.endDate
   const records = (school.teacherAttendance || []).filter((r) => r.sessionId === session.id)
   const saved = new Map(records.filter((r) => r.date === date).map((r) => [r.teacherId, r.status]))
@@ -372,6 +378,8 @@ export function Payroll(props: ManagementProps) {
 
 function MonthlyPayroll({ school, session, write, open, navigate }: ManagementProps) {
   const transfers = school.treasury?.payouts
+  const prepare = !school.officeAccess || school.officeAccess.grants.includes('payroll')
+  const confirmPayment = !school.officeAccess || school.officeAccess.grants.includes('salaryReview')
   const reserved = new Set(
     (transfers?.items || [])
       .filter((s) => s.status === 'Scheduled' || s.status === 'Review')
@@ -381,7 +389,7 @@ function MonthlyPayroll({ school, session, write, open, navigate }: ManagementPr
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('')
   const [dialog, setDialog] = useState<PayDialog | null>(null)
-  if (!school.teachers.length) return <NoTeachers open={open} />
+  if (!school.teachers.length) return <NoTeachers open={open} school={school} />
 
   const start = session.startDate.slice(0, 7)
   const end = session.endDate.slice(0, 7)
@@ -434,10 +442,12 @@ function MonthlyPayroll({ school, session, write, open, navigate }: ManagementPr
             Payroll transfers
           </button>
         )}
-        <button className="primary" disabled={!validMonth || !available.length} onClick={create}>
-          <Plus />
-          Create payslip
-        </button>
+        {prepare && (
+          <button className="primary" disabled={!validMonth || !available.length} onClick={create}>
+            <Plus />
+            Create payslip
+          </button>
+        )}
       </div>
       {!validMonth ? (
         <p role="alert" className="error">
@@ -463,7 +473,11 @@ function MonthlyPayroll({ school, session, write, open, navigate }: ManagementPr
             {!slips.length ? (
               <Empty
                 title="No payslips yet"
-                hint="Create a payslip for a teacher to start this month’s payroll."
+                hint={
+                  prepare
+                    ? 'Create a payslip for a teacher to start this month’s payroll.'
+                    : 'No payroll entries are available for this month.'
+                }
               />
             ) : !visible.length ? (
               <Empty title="No matching payslips">
@@ -507,18 +521,24 @@ function MonthlyPayroll({ school, session, write, open, navigate }: ManagementPr
                       </button>
                       {!slip.paidOn && !reserved.has(slip.id) && (
                         <>
-                          <button onClick={() => setDialog({ view: 'pay', slip })}>
-                            <Banknote />
-                            Mark paid
-                          </button>
-                          <button onClick={() => setDialog({ view: 'edit', slip })}>
-                            <Pencil />
-                            Edit payslip
-                          </button>
-                          <button className="danger" onClick={() => setDialog({ view: 'delete', slip })}>
-                            <Trash2 />
-                            Delete payslip
-                          </button>
+                          {confirmPayment && (
+                            <button onClick={() => setDialog({ view: 'pay', slip })}>
+                              <Banknote />
+                              Mark paid
+                            </button>
+                          )}
+                          {prepare && (
+                            <>
+                              <button onClick={() => setDialog({ view: 'edit', slip })}>
+                                <Pencil />
+                                Edit payslip
+                              </button>
+                              <button className="danger" onClick={() => setDialog({ view: 'delete', slip })}>
+                                <Trash2 />
+                                Delete payslip
+                              </button>
+                            </>
+                          )}
                         </>
                       )}
                     </Popup>
@@ -542,7 +562,9 @@ function MonthlyPayroll({ school, session, write, open, navigate }: ManagementPr
             view={dialog.view}
             slip={dialog.slip}
             pay={
-              reserved.has(dialog.slip.id) ? undefined : () => setDialog({ view: 'pay', slip: dialog.slip })
+              !confirmPayment || reserved.has(dialog.slip.id)
+                ? undefined
+                : () => setDialog({ view: 'pay', slip: dialog.slip })
             }
           />
         ))}

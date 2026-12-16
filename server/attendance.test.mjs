@@ -109,3 +109,30 @@ test('a transfer preserves original attendance and prevents double counting', (t
   assert.equal(snapshot().attendance.length, 2)
   assert.ok(snapshot().attendance.every((r) => r.classId === pine.id))
 })
+
+test('registers suggest approved leave only for the current roster without changing marks or sharing reasons', (t) => {
+  const { db, add, day, session, students, cedar, pine, save, mark, snapshot } = register(t)
+  const teacherId = snapshot().teachers[0].id
+  add('subjects', { name: 'English', classIds: [cedar.id] })
+  editRecord(db, 'PATCH', 'teachers', teacherId, { subjectIds: [snapshot().subjects[0].id] })
+  const studentId = students[0].id
+  const create = db.prepare(`INSERT INTO student_leave_requests
+    (id,studentId,startDate,endDate,type,reason,submittedAt,status,resolvedAt)
+    VALUES (?,?,?,?,'sick','Sensitive reason',?,?,?)`)
+  create.run('LEV-111', studentId, '2000-01-01', '2999-01-01', day.date, 'approved', day.date)
+  create.run('LEV-112', students[1].id, day.date, day.date, day.date, 'pending', null)
+  create.run('LEV-113', students[2].id, day.date, day.date, day.date, 'declined', day.date)
+  const teacher = () => readState(db, false, teacherId).teaching
+  assert.deepEqual(
+    teacher().approvedLeave.map((r) => ({ ...r })),
+    [{ studentId, startDate: session.startDate, endDate: session.endDate }],
+  )
+  assert.deepEqual(snapshot().attendance, [])
+  assert.equal(snapshot().approvedLeave.length, 1)
+  assert.equal(readState(db, false, students[1].id).approvedLeave, undefined)
+  save([mark(0, 'present')])
+  assert.throws(() => save([{ ...mark(0, 'excused'), previous: null }]), { status: 409 })
+  assert.equal(teacher().attendance[0].status, 'present')
+  editRecord(db, 'PATCH', 'students', studentId, { classId: pine.id })
+  assert.deepEqual(teacher().approvedLeave, [])
+})

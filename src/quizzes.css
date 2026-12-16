@@ -72,6 +72,15 @@
   justify-content: space-between;
   text-align: left;
 }
+.qz-submit {
+  flex-wrap: wrap;
+}
+.qz-submit .error {
+  width: 100%;
+}
+.qz-submit small {
+  margin-right: auto;
+}
 .qz-attempt b {
   flex: none;
   color: var(--green);
@@ -133,6 +142,12 @@
   accent-color: var(--green);
 }
 @media (max-width: 540px) {
+  .qz-submit small {
+    width: 100%;
+  }
+  .qz-submit button {
+    flex: 1;
+  }
   .qz-row .entry-icon {
     display: none;
   }

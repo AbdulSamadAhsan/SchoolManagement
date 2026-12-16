@@ -18,7 +18,7 @@ import {
   Users,
   type LucideIcon,
 } from 'lucide-react'
-import { compare, serverTime, type Actions, type Entry, type School, type Write } from './model'
+import { accessible, compare, serverTime, type Actions, type Entry, type School, type Write } from './model'
 import { Avatar, Empty, Modal, Popup } from './ui'
 import { SubmitForm } from './forms'
 import './campus.css'
@@ -378,6 +378,7 @@ function BedFields({ school, room }: { school: School; room: Room }) {
 
 export function Hostel({ school, write, navigate }: Actions) {
   const rooms = school.campusRooms || []
+  const canEdit = !school.officeAccess || school.officeAccess.grants.includes('beds')
   const stays = school.campusStays || []
   const [tab, setTab] = useState('Rooms')
   const [query, search] = useState('')
@@ -472,9 +473,11 @@ export function Hostel({ school, write, navigate }: Actions) {
     <>
       <div className="page-head">
         <h1>Hostel</h1>
-        <button className="primary" onClick={() => roomForm()}>
-          <Plus /> Add room
-        </button>
+        {canEdit && (
+          <button className="primary" onClick={() => roomForm()}>
+            <Plus /> Add room
+          </button>
+        )}
       </div>
       <Overview
         items={[
@@ -491,11 +494,7 @@ export function Hostel({ school, write, navigate }: Actions) {
           label={tab === 'Rooms' ? 'Search rooms or hostels' : 'Search students or beds'}
         >
           {tab !== 'Rooms' && (
-            <select
-              value={roomId}
-              aria-label="Filter by room"
-              onChange={(e) => filterRoom(e.target.value)}
-            >
+            <select value={roomId} aria-label="Filter by room" onChange={(e) => filterRoom(e.target.value)}>
               <option value="">All rooms</option>
               {rooms.map((r) => (
                 <option key={r.id} value={r.id}>
@@ -504,11 +503,7 @@ export function Hostel({ school, write, navigate }: Actions) {
               ))}
             </select>
           )}
-          <select
-            aria-label="Filter by status"
-            value={status}
-            onChange={(e) => filterStatus(e.target.value)}
-          >
+          <select aria-label="Filter by status" value={status} onChange={(e) => filterStatus(e.target.value)}>
             <option value="">All statuses</option>
             {(tab === 'Rooms' ? ['Available', 'Full', 'Closed'] : ['Assigned', 'Released']).map((s) => (
               <option key={s}>{s}</option>
@@ -521,9 +516,7 @@ export function Hostel({ school, write, navigate }: Actions) {
             items={visibleRooms}
             empty={rooms.length ? 'No matching rooms' : 'No rooms yet'}
             hint={
-              rooms.length
-                ? 'Try another room or status.'
-                : 'Add a room to set its capacity and assign beds.'
+              rooms.length ? 'Try another room or status.' : 'Add a room to set its capacity and assign beds.'
             }
             render={(room) => {
               const occupied = counts.get(room.id) || 0
@@ -551,12 +544,20 @@ export function Hostel({ school, write, navigate }: Actions) {
                     )}
                   </div>
                   <div className="camp-actions">
-                    {!canAssign ? (
+                    {!canEdit ? (
+                      <span className="camp-chip tone lilac">
+                        {canAssign ? 'Available' : room.open ? 'Full' : 'Closed'}
+                      </span>
+                    ) : !canAssign ? (
                       <span className="camp-chip tone lilac">{room.open ? 'Full' : 'Closed'}</span>
                     ) : !school.students.length ? (
-                      <button className="text-btn" onClick={() => navigate('students')}>
-                        Add students
-                      </button>
+                      accessible(school.user, 'students') ? (
+                        <button className="text-btn" onClick={() => navigate('students')}>
+                          Add students
+                        </button>
+                      ) : (
+                        <small>No students enrolled</small>
+                      )
                     ) : active.length >= school.students.length ? (
                       <small>All students housed</small>
                     ) : (
@@ -580,7 +581,7 @@ export function Hostel({ school, write, navigate }: Actions) {
                         Assign bed
                       </button>
                     )}
-                    {manage(room, used.has(room.id), () => roomForm(room))}
+                    {canEdit && manage(room, used.has(room.id), () => roomForm(room))}
                   </div>
                 </>
               )
@@ -617,8 +618,8 @@ export function Hostel({ school, write, navigate }: Actions) {
                     {stay.departure && <small>Out · {time(stay.departure)}</small>}
                   </div>
                   <div className="camp-actions">
-                    {stay.departure ? (
-                      <span className="camp-chip tone lilac">Released</span>
+                    {stay.departure || !canEdit ? (
+                      <span className="camp-chip tone lilac">{stay.departure ? 'Released' : 'Assigned'}</span>
                     ) : (
                       <button
                         className="secondary"
@@ -630,8 +631,8 @@ export function Hostel({ school, write, navigate }: Actions) {
                             message: 'Bed released',
                             fields: (
                               <p>
-                                Check out <b>{student.name}</b> and release bed {stay.bed} in{' '}
-                                {room.building} · {room.name}?
+                                Check out <b>{student.name}</b> and release bed {stay.bed} in {room.building}{' '}
+                                · {room.name}?
                               </p>
                             ),
                             values: () => ({ release: true }),
@@ -705,6 +706,7 @@ function ApplyFields({ job, applicant }: { job: Vacancy; applicant?: Applicant }
 
 export function Recruitment({ school, write, open }: Actions) {
   const vacancies = school.vacancies || []
+  const canEdit = !school.officeAccess || school.officeAccess.grants.includes('recruitment')
   const applicants = school.applicants || []
   const [tab, setTab] = useState('Vacancies')
   const [query, search] = useState('')
@@ -799,9 +801,11 @@ export function Recruitment({ school, write, open }: Actions) {
     <>
       <div className="page-head">
         <h1>Recruitment</h1>
-        <button className="primary" onClick={() => vacancyForm()}>
-          <Plus /> Add vacancy
-        </button>
+        {canEdit && (
+          <button className="primary" onClick={() => vacancyForm()}>
+            <Plus /> Add vacancy
+          </button>
+        )}
       </div>
       <Overview
         items={[
@@ -848,14 +852,18 @@ export function Recruitment({ school, write, open }: Actions) {
                       )}
                     </div>
                     <div className="camp-actions">
-                      {available ? (
+                      {!canEdit ? (
+                        <span className="camp-chip tone lilac">
+                          {available ? 'Open' : job.open ? 'Filled' : 'Closed'}
+                        </span>
+                      ) : available ? (
                         <button className="secondary" onClick={() => application(job)}>
                           Add applicant
                         </button>
                       ) : (
                         <span className="camp-chip tone lilac">{job.open ? 'Filled' : 'Closed'}</span>
                       )}
-                      {manage(job, !!job.count, () => vacancyForm(job))}
+                      {canEdit && manage(job, !!job.count, () => vacancyForm(job))}
                     </div>
                   </>
                 )
@@ -916,35 +924,34 @@ export function Recruitment({ school, write, open }: Actions) {
                       </small>
                     </div>
                     <div>
-                      <span
-                        className={'camp-chip tone ' + (hired ? 'mint' : declined ? 'pink' : 'blue')}
-                      >
+                      <span className={'camp-chip tone ' + (hired ? 'mint' : declined ? 'pink' : 'blue')}>
                         {applicant.stage}
                       </span>
                       <small>{time(applicant.updated)}</small>
                     </div>
                     <div className="camp-actions">
-                      {hired ? (
+                      {hired || !canEdit ? (
                         <>
-                          {applicant.teacherId && (
-                            <button
-                              className="text-btn"
-                              onClick={() =>
-                                open({
-                                  type: 'editor',
-                                  kind: 'teachers',
-                                  item: school.teachers.find((t) => t.id === applicant.teacherId)!,
-                                })
-                              }
-                            >
-                              {applicant.teacherId}
-                            </button>
-                          )}
+                          {applicant.teacherId &&
+                            (!school.officeAccess || school.officeAccess.grants.includes('people')) && (
+                              <button
+                                className="text-btn"
+                                onClick={() =>
+                                  open({
+                                    type: 'editor',
+                                    kind: 'teachers',
+                                    item: school.teachers.find((t) => t.id === applicant.teacherId)!,
+                                  })
+                                }
+                              >
+                                {applicant.teacherId}
+                              </button>
+                            )}
                           <button
                             className="secondary"
                             onClick={() =>
                               edit({
-                                title: 'Hire details',
+                                title: hired ? 'Hire details' : 'Application details',
                                 fields: (
                                   <>
                                     <p>
@@ -956,7 +963,7 @@ export function Recruitment({ school, write, open }: Actions) {
                                     <p>
                                       Applied {time(applicant.applied)}
                                       <br />
-                                      Hired {time(applicant.updated)}
+                                      {hired ? 'Hired' : 'Updated'} {time(applicant.updated)}
                                     </p>
                                     {applicant.notes && <p>{applicant.notes}</p>}
                                   </>
@@ -989,9 +996,7 @@ export function Recruitment({ school, write, open }: Actions) {
                                             '. Set a password and assign subjects in Teachers.'
                                           : 'This records a support staff hire in Recruitment. No sign-in account will be created.'}
                                       </p>
-                                      <small>
-                                        Hiring is final. Check the details before confirming.
-                                      </small>
+                                      <small>Hiring is final. Check the details before confirming.</small>
                                     </>
                                   ),
                                   values: () => ({ stage: 'Hired' }),
@@ -1017,8 +1022,8 @@ export function Recruitment({ school, write, open }: Actions) {
                                 message: 'Application deleted',
                                 fields: (
                                   <p>
-                                    Delete the application from <b>{applicant.name}</b> for {job.name}?
-                                    This cannot be undone.
+                                    Delete the application from <b>{applicant.name}</b> for {job.name}? This
+                                    cannot be undone.
                                   </p>
                                 ),
                               })
@@ -1140,9 +1145,7 @@ export function Visitors({ school, write }: Actions) {
           key={query + date + tab}
           items={filtered}
           empty={visitors.length ? 'No matching visits' : 'No visits yet'}
-          hint={
-            visitors.length ? 'Try another date or search term.' : 'Check in a visitor to start the log.'
-          }
+          hint={visitors.length ? 'Try another date or search term.' : 'Check in a visitor to start the log.'}
           render={(visitor) => (
             <>
               <div>

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ClipboardCheck, Ellipsis, Pencil, Plus, Search, Trash2 } from 'lucide-react'
-import { compare, matches, type ManagementProps, type Student } from './model'
+import { compare, matches, type Actions, type ManagementProps, type Student } from './model'
 import { Avatar, Empty, Modal, Popup } from './ui'
 import { SubmitForm } from './forms'
 import './exams.css'
@@ -156,12 +156,23 @@ function ExamForm({
   )
 }
 
-function MarksForm({ school, write, close, exam }: DialogProps & { exam: Exam }) {
+export function MarksForm({
+  school,
+  write,
+  close,
+  exam,
+  draftOnly = false,
+}: Pick<Actions, 'school' | 'write'> & { close: () => void; exam: Exam; draftOnly?: boolean }) {
   const teacher = school.user.role === 'teacher'
+  const release = school.assessment?.releases?.find((item) => item.examId === exam.id)
+  const [draft, setDraft] = useState(draftOnly || !!release)
   const [query, setQuery] = useState('')
   const saved = new Map(exam.results.map((r) => [r.studentId, String(r.marks)]))
+  for (const row of release?.results ?? [])
+    saved.set(row.studentId, row.marks === null ? '' : String(row.marks))
   const [marks, setMarks] = useState(() => Object.fromEntries(saved))
-  const students = school.students.filter((s) => s.classId === exam.classId || saved.has(s.id)).sort(compare)
+  const roster = school.teaching?.students.map((student) => ({ ...student, email: '' })) ?? school.students
+  const students = roster.filter((s) => s.classId === exam.classId || saved.has(s.id)).sort(compare)
   const filtered = students.filter((s) => matches(s, query))
   const changed = students.filter((s) => (marks[s.id] || '') !== (saved.get(s.id) || ''))
   const scores = Object.values(marks)
@@ -174,22 +185,29 @@ function MarksForm({ school, write, close, exam }: DialogProps & { exam: Exam })
   const group = school.classes.find((c) => c.id === exam.classId)
   function cancel(event?: { preventDefault(): void }) {
     event?.preventDefault()
-    if (!teacher || !changed.length || window.confirm('Discard unsaved marks?')) close()
+    if ((!teacher && !draft) || !changed.length || window.confirm('Discard unsaved marks?')) close()
   }
 
   return (
     <Modal wide title={saved.size ? 'Edit marks' : 'Enter marks'} close={cancel}>
       <SubmitForm
         close={cancel}
-        submit="Save marks"
+        submit={draft ? 'Save draft' : 'Save marks'}
         disabled={!changed.length || !valid}
         onSave={async () => {
           const results = changed.map(({ id }) => ({
             studentId: id,
             marks: marks[id] === '' ? null : Number(marks[id]),
-            ...(teacher && { previous: saved.has(id) ? Number(saved.get(id)) : null }),
+            ...((teacher || draft) && { previous: saved.get(id) ? Number(saved.get(id)) : null }),
           }))
-          await write((teacher ? 'marks/' : 'exams/') + exam.id, { results }, 'PATCH', 'Marks saved')
+          if (draft)
+            await write(
+              'assessment',
+              { action: 'draft', examId: exam.id, revision: release?.revision ?? 0, results },
+              'POST',
+              'Draft saved for review',
+            )
+          else await write((teacher ? 'marks/' : 'exams/') + exam.id, { results }, 'PATCH', 'Marks saved')
           close()
         }}
       >
@@ -210,6 +228,18 @@ function MarksForm({ school, write, close, exam }: DialogProps & { exam: Exam })
             </span>
           </div>
         </div>
+        {school.assessment?.releases && !draftOnly && !release && (
+          <label className="exam-draft-choice">
+            <input type="checkbox" checked={draft} onChange={(event) => setDraft(event.target.checked)} />
+            Save as a draft for approval
+          </label>
+        )}
+        {draft && (
+          <small>
+            Students keep their published marks until approval and publication. Submit your changes from Exam
+            review.
+          </small>
+        )}
         {students.length ? (
           <>
             <label className="filter-search exam-find">
@@ -252,7 +282,10 @@ function MarksForm({ school, write, close, exam }: DialogProps & { exam: Exam })
                 Use marks between 0 and {exam.totalMarks} with up to two decimal places.
               </p>
             ) : (
-              <small>Leave ungraded students blank. Clearing a saved mark removes it when you save.</small>
+              <small>
+                Leave ungraded students blank. Clearing a saved mark removes it{' '}
+                {draft ? 'on publication' : 'when you save'}.
+              </small>
             )}
           </>
         ) : (
@@ -358,7 +391,9 @@ export function Exams(props: ManagementProps) {
               const marks = exam.results.map((r) => r.marks)
               const date = new Date(exam.date + 'T' + exam.time)
               const edit = () => setModal({ mode: 'edit', exam })
-              const score = () => setModal({ mode: 'marks', exam })
+              const release = school.assessment?.releases?.find((item) => item.examId === exam.id)
+              const locked = release?.status === 'submitted' || release?.status === 'approved'
+              const score = () => (locked ? props.navigate('assessment') : setModal({ mode: 'marks', exam }))
               return (
                 <tr key={exam.id} onClick={score}>
                   <td>
@@ -401,7 +436,13 @@ export function Exams(props: ManagementProps) {
                         score()
                       }}
                     >
-                      {marks.length ? 'Edit marks' : 'Enter marks'}
+                      {locked
+                        ? 'In review'
+                        : release
+                          ? 'Draft marks'
+                          : marks.length
+                            ? 'Edit marks'
+                            : 'Enter marks'}
                     </button>
                   </td>
                   {canSchedule && (

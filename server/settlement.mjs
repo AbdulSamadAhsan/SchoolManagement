@@ -4,6 +4,7 @@ import { edit as editFee } from './fees.mjs'
 import { schoolDate } from './academics.mjs'
 import { balances, reconcile, settings, stripeConfig } from './online.mjs'
 import { field, RequestError } from './validation.mjs'
+import { schedulerEnabled } from './school-scope.mjs'
 
 const today = () => new Date().toISOString().slice(0, 10)
 const timestamp = () => new Date().toISOString()
@@ -32,7 +33,7 @@ export function configure(db, input) {
     throw new RequestError('Cancel open installment plans before switching off their payment method.', 409)
   if (enabled && !demo(db))
     requireThat(
-      input.card && stripeConfig(db) && process.env.CRON_SECRET,
+      input.card && stripeConfig(db) && schedulerEnabled(db),
       'Enable Stripe Checkout and the daily scheduler before offering live installments.',
     )
   db.prepare('INSERT OR REPLACE INTO installment_settings VALUES (1,?)').run(+enabled)
@@ -66,7 +67,7 @@ export function read(db, user) {
       plans: plans.map((p) => ({ ...p, amountMinor: installment(p) })),
       ...(admin && {
         webhook: !!(stripeConfig(db) && webhookConfigured()),
-        scheduled: !!process.env.CRON_SECRET,
+        scheduled: schedulerEnabled(db),
         history: db.prepare('SELECT * FROM reconciliation_log ORDER BY id DESC LIMIT 40').all(),
       }),
     },
@@ -135,7 +136,7 @@ function terms(db, user, input) {
     400,
   )
   if (!demo(db))
-    requireThat(config.card && process.env.CRON_SECRET, 'Automatic card payments are unavailable.')
+    requireThat(config.card && schedulerEnabled(db), 'Automatic card payments are unavailable.')
   return { feeId, cycles, starts, totalMinor: fee.balanceMinor, currency: config.currency, payerId: user.id }
 }
 async function enroll(db, user, input) {

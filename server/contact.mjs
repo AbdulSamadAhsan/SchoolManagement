@@ -31,6 +31,14 @@ export const schema = `
   );
   CREATE INDEX IF NOT EXISTS meetings_by_teacher ON parent_meetings(teacherId,startsAt);
   CREATE INDEX IF NOT EXISTS meetings_by_parent ON parent_meetings(parentId,startsAt);
+  CREATE TABLE IF NOT EXISTS meeting_slots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    teacherId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    startsAt TEXT NOT NULL,
+    endsAt TEXT NOT NULL,
+    location TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS slots_by_teacher ON meeting_slots(teacherId,startsAt);
 `
 
 // A teacher reaches the class through a subject. Re-evaluate the relationship
@@ -178,7 +186,10 @@ function meetings(db, user) {
 export function read(db, user) {
   const result = {}
   if (user.role === 'student' || user.role === 'teacher') result.chats = chats(db, user)
-  if (user.role === 'teacher' || user.role === 'parent') result.meetings = meetings(db, user)
+  if (user.role === 'teacher' || user.role === 'parent') {
+    result.meetings = meetings(db, user)
+    result.meetingSlots = availableSlots(db, user)
+  }
   return result
 }
 
@@ -204,50 +215,155 @@ function proposal(input) {
   return { startsAt, endsAt, location }
 }
 
-function checkSlot(db, { teacherId, parentId, studentId, startsAt, endsAt, id }) {
+// School dates follow UTC. Check both days of an overnight appointment.
+// Half-open intervals allow consecutive slots and an end exactly at midnight.
+function teachingConflict(db, { teacherId, startsAt, endsAt }) {
+  if (
+    db
+      .prepare('SELECT 1 FROM live_lessons WHERE teacherId=? AND startsAt<? AND endsAt>?')
+      .get(teacherId, endsAt, startsAt)
+  )
+    return true
+  const from = startsAt.slice(0, 10)
+  const to = endsAt.slice(0, 10)
+  for (const date of new Set([from, to])) {
+    const start = date === from ? startsAt.slice(11, 16) : '00:00'
+    const end = date === to ? endsAt.slice(11, 16) : '24:00'
+    if (end === '00:00') continue
+    const day = new Date(date + 'T00:00Z').getUTCDay() || 7
+    if (
+      db
+        .prepare(
+          `SELECT 1 FROM leave_requests WHERE teacherId=? AND status='approved' AND ? BETWEEN startDate AND endDate
+      UNION ALL SELECT 1 FROM periods p JOIN teacher_subjects ts ON ts.subjectId=p.subjectId
+      JOIN academic_sessions a ON a.id=p.sessionId
+      WHERE ts.teacherId=? AND ? BETWEEN a.startDate AND a.endDate AND p.day=? AND p.startTime<? AND p.endTime>?
+      UNION ALL SELECT 1 FROM cover_requests WHERE substituteId=? AND date=? AND status IN ('Offered','Accepted')
+        AND startTime<? AND endTime>? LIMIT 1`,
+        )
+        .get(teacherId, date, teacherId, date, day, end, start, teacherId, date, end, start)
+    )
+      return true
+  }
+  return false
+}
+
+function availableSlots(db, user) {
+  const teacher = user.role === 'teacher'
+  const scope = teacher
+    ? 's.teacherId=?'
+    : `s.teacherId IN (SELECT teacherId FROM (${families}) WHERE parentId=?)`
+  const slots = db
+    .prepare(`SELECT s.* FROM meeting_slots s WHERE ${scope} AND s.startsAt>? ORDER BY s.startsAt`)
+    .all(user.id, new Date().toISOString())
+  const result = []
+  for (const slot of slots) {
+    const blocked = teachingConflict(db, slot)
+    if (!teacher && blocked) continue
+    // Keep the room URL private until a family has actually booked a slot.
+    const location = /^https:\/\//i.test(slot.location) ? 'Video meeting' : slot.location
+    result.push({ ...slot, location, blocked })
+  }
+  return result
+}
+
+function checkSlot(db, slot, bookingId = null) {
+  const { teacherId, parentId = null, studentId = null, startsAt, endsAt, id } = slot
   const collision = db
     .prepare(
       `SELECT 1 ${activeMeetings} WHERE m.id<>? AND m.startsAt<? AND m.endsAt>?
     AND ((m.status='Scheduled' AND (m.teacherId=? OR m.parentId=? OR m.studentId=?))
-      OR (m.status='Pending' AND m.teacherId=? AND m.parentId=? AND m.studentId=?))`,
+      OR (m.status='Pending' AND m.teacherId=? AND (? IS NULL OR (m.parentId=? AND m.studentId=?))))`,
     )
-    .get(id || '', endsAt, startsAt, teacherId, parentId, studentId, teacherId, parentId, studentId)
+    .get(id || '', endsAt, startsAt, teacherId, parentId, studentId, teacherId, parentId, parentId, studentId)
   if (collision)
     throw new RequestError('This meeting conflicts with another appointment. Choose a different time.', 409)
+  if (
+    db
+      .prepare('SELECT 1 FROM meeting_slots WHERE teacherId=? AND startsAt<? AND endsAt>? AND id<>?')
+      .get(teacherId, endsAt, startsAt, bookingId ?? 0)
+  )
+    throw new RequestError(
+      'That time is already offered. Choose another time or book the available slot.',
+      409,
+    )
+  if (teachingConflict(db, slot))
+    throw new RequestError('The teacher is unavailable at this time. Choose another time.', 409)
+}
+
+function offer(db, user, input) {
+  if (user.role !== 'teacher') throw new RequestError('Only teachers may offer meeting slots.', 403)
+  const slot = proposal(input)
+  checkSlot(db, { teacherId: user.id, ...slot })
+  db.prepare('INSERT INTO meeting_slots(teacherId,startsAt,endsAt,location) VALUES (?,?,?,?)').run(
+    user.id,
+    slot.startsAt,
+    slot.endsAt,
+    slot.location,
+  )
+}
+
+function requestMeeting(db, user, input) {
+  const booking = input.action === 'book'
+  if (booking && user.role !== 'parent') throw new RequestError('Only parents may book meeting slots.', 403)
+  const studentId = field(input.studentId, 'Student', true)
+  const contactId = field(input.contactId, 'Contact', true)
+  const [teacherId, parentId] = user.role === 'teacher' ? [user.id, contactId] : [contactId, user.id]
+  if (
+    !db
+      .prepare(`SELECT 1 FROM (${families}) WHERE teacherId=? AND parentId=? AND studentId=?`)
+      .get(teacherId, parentId, studentId)
+  )
+    throw new RequestError('This meeting contact is unavailable.', 403)
+  const topic = field(input.topic, 'Topic', true, 240)
+  const slot = booking
+    ? db
+        .prepare(
+          'SELECT startsAt,endsAt,location FROM meeting_slots WHERE id=? AND teacherId=? AND startsAt>?',
+        )
+        .get(input.slotId, teacherId, new Date().toISOString())
+    : proposal(input)
+  if (!slot) throw new RequestError('This slot is no longer available. Refresh your meetings.', 409)
+  checkSlot(db, { teacherId, parentId, studentId, ...slot }, booking ? input.slotId : null)
+  db.prepare(
+    `INSERT INTO parent_meetings
+      (id,teacherId,parentId,studentId,requesterId,topic,startsAt,endsAt,location,status)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`,
+  ).run(
+    nextId(db, 'meeting'),
+    teacherId,
+    parentId,
+    studentId,
+    user.id,
+    topic,
+    slot.startsAt,
+    slot.endsAt,
+    slot.location,
+    booking ? 'Scheduled' : 'Pending',
+  )
+  // Consume the offer in the same transaction. Cancelling a confirmed meeting
+  // never republishes a private video link.
+  if (booking) db.prepare('DELETE FROM meeting_slots WHERE id=?').run(input.slotId)
 }
 
 function meeting(db, user, method, id, input) {
   meetingRole(user)
   if (method === 'POST' && !id) {
-    const contactId = field(input.contactId, 'Contact', true)
-    const studentId = field(input.studentId, 'Student', true)
-    const [teacherId, parentId] = user.role === 'teacher' ? [user.id, contactId] : [contactId, user.id]
-    if (
-      !db
-        .prepare(`SELECT 1 FROM (${families}) WHERE teacherId=? AND parentId=? AND studentId=?`)
-        .get(teacherId, parentId, studentId)
-    ) {
-      throw new RequestError('This meeting contact is unavailable.', 403)
-    }
-    const topic = field(input.topic, 'Topic', true, 240)
-    const slot = proposal(input)
-    checkSlot(db, { teacherId, parentId, studentId, ...slot })
-    db.prepare(
-      `INSERT INTO parent_meetings
-      (id,teacherId,parentId,studentId,requesterId,topic,startsAt,endsAt,location,status)
-      VALUES (?,?,?,?,?,?,?,?,?,'Pending')`,
-    ).run(
-      nextId(db, 'meeting'),
-      teacherId,
-      parentId,
-      studentId,
-      user.id,
-      topic,
-      slot.startsAt,
-      slot.endsAt,
-      slot.location,
-    )
-    return
+    if (input.action === 'offer') return offer(db, user, input)
+    if (input.action === 'book' || input.action === 'withdraw') {
+      if (!Number.isSafeInteger(input.slotId) || input.slotId < 1)
+        throw new RequestError('Choose a meeting slot.')
+      if (input.action === 'withdraw') {
+        if (user.role !== 'teacher') throw new RequestError('Only teachers may withdraw meeting slots.', 403)
+        const removed = db
+          .prepare('DELETE FROM meeting_slots WHERE id=? AND teacherId=?')
+          .run(input.slotId, user.id)
+        if (!removed.changes)
+          throw new RequestError('This slot is no longer available. Refresh your meetings.', 409)
+        return
+      }
+    } else if (input.action !== undefined) throw new RequestError('Choose a meeting action.')
+    return requestMeeting(db, user, input)
   }
   if (method !== 'PATCH' || !id) throw new RequestError('Method not allowed.', 405)
   const row = db.prepare(`SELECT m.* ${activeMeetings} WHERE m.${user.role}Id=? AND m.id=?`).get(user.id, id)

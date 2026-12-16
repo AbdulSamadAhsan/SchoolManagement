@@ -1,4 +1,5 @@
 import { nextId, transaction } from './database.mjs'
+import { delegation } from './control.mjs'
 import { field, RequestError } from './validation.mjs'
 
 // Keep the route, vehicle and reporter as they were at submission, even after a reassignment or deletion.
@@ -14,13 +15,16 @@ export const schema = `
   CREATE INDEX IF NOT EXISTS reports_by_transporter ON transport_reports(reporterId,routeId);
 `
 
-function administrator(user) {
-  return user?.role === 'admin' && !user.id.startsWith('OFC-')
+function reviewer(db, user) {
+  if (user?.role !== 'admin') return false
+  if (!user.id.startsWith('OFC-')) return true
+  if (!db.prepare('SELECT 1 FROM office_members WHERE userId=? AND enabled=1').get(user.id)) return false
+  return delegation(db, user).allowed.includes('journeys')
 }
 
 export function read(db, user) {
   const order = " ORDER BY r.status='Resolved',r.rowid DESC"
-  if (administrator(user))
+  if (reviewer(db, user))
     return { transportReports: db.prepare('SELECT r.* FROM transport_reports r' + order).all() }
   if (user?.role !== 'transporter') return {}
   const transportReports = db
@@ -103,7 +107,7 @@ export function edit(db, user, method, collection, id, input) {
     return transaction(db, () => submit(db, user, input))
   }
   if (method === 'PATCH' && id) {
-    if (!administrator(user)) throw new RequestError('Administrator access required.', 403)
+    if (!reviewer(db, user)) throw new RequestError('Transport review access required.', 403)
     return transaction(db, () => review(db, id, input))
   }
   throw new RequestError('Method not allowed.', 405)

@@ -253,8 +253,11 @@ function track(db, user, method, id, input) {
   }
   if (action === 'start') {
     if (current) throw new RequestError('A trip is already sharing this route.', 409)
+    if (input.leg !== undefined && !['pickup', 'dropoff'].includes(input.leg))
+      throw new RequestError('Choose pickup or drop-off.')
+    const tripId = nextId(db, 'trip')
     db.prepare('INSERT OR REPLACE INTO bus_positions VALUES (?,?,?,?,?,?,?,?)').run(
-      nextId(db, 'trip'),
+      tripId,
       id,
       lease,
       now,
@@ -263,6 +266,7 @@ function track(db, user, method, id, input) {
       longitude,
       accuracy,
     )
+    if (input.leg) db.prepare('UPDATE fleet_sessions SET leg=? WHERE tripId=?').run(input.leg, tripId)
   } else {
     if (!current || current.lease !== lease || capturedAt <= current.updatedAt)
       throw new RequestError('This trip or GPS fix has expired. Start a new trip.', 409)

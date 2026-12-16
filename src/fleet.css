@@ -1,0 +1,234 @@
+.transporter-actions {
+  flex-wrap: wrap;
+}
+.fleet-heading {
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.fleet-view {
+  --pad: clamp(15px, 2vw, 26px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+  container-type: inline-size;
+}
+.fleet-embedded {
+  margin: var(--connect-pad);
+}
+.fleet-view h2,
+.fleet-view h3,
+.fleet-guidance p,
+.fleet-row,
+.fleet-switch,
+.form-body label.fleet-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.fleet-view h2,
+.fleet-view h3 {
+  letter-spacing: -0.25px;
+  font-size: 17px;
+}
+.fleet-view h3 {
+  font-size: 15px;
+}
+.fleet-view h2 svg,
+.fleet-guidance svg {
+  color: var(--green);
+}
+.fleet-row,
+.fleet-switch {
+  flex-wrap: wrap;
+}
+.fleet-grow {
+  min-width: 0;
+  flex: 1 1 175px;
+}
+.fleet-between {
+  justify-content: space-between;
+}
+.fleet-switch {
+  background: var(--faint);
+  border-radius: 12px;
+  padding: 4px;
+  gap: 3px;
+}
+.fleet-switch button {
+  color: var(--sub);
+  font-size: 13px;
+  font-weight: 640;
+  padding: 8px 13px;
+  border-radius: 9px;
+  gap: 7px;
+}
+.fleet-switch button[aria-pressed='true'] {
+  background: white;
+  color: var(--green);
+  box-shadow: 0 1px 4px #1728361c;
+}
+.fleet-bar,
+.fleet-panel > section {
+  padding: var(--pad);
+}
+.fleet-bar,
+.fleet-panel > section + section {
+  border-bottom: 1px solid var(--line);
+}
+.fleet-panel > section + section {
+  border-top: 1px solid var(--line);
+  border-bottom: none;
+}
+.fleet-bar select {
+  width: min(100%, 290px);
+}
+.fleet-view small,
+.fleet-view label {
+  font-size: 13px;
+  color: var(--sub);
+}
+.fleet-view label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.fleet-view input[type='date'] {
+  width: auto;
+}
+.fleet-view .primary:not(dialog button),
+.fleet-view .secondary {
+  min-height: 38px;
+  padding: 6px 13px;
+  font-size: 13.5px;
+  white-space: normal;
+}
+.fleet-view a.secondary,
+.form-body a.secondary {
+  display: inline-flex;
+  align-items: center;
+  color: var(--green);
+  text-decoration: none;
+  max-width: 100%;
+  width: fit-content;
+  white-space: normal;
+}
+.fleet-warning {
+  color: #924321;
+  background: #fff4e4;
+  padding: 11px 14px;
+  border-radius: 10px;
+  margin-bottom: 12px;
+}
+.fleet-safety .fleet-warning {
+  color: #972832;
+  background: #ffedee;
+}
+.fleet-safety .fleet-warning small {
+  color: inherit;
+}
+.fleet-summary,
+.fleet-answer {
+  padding: 15px 18px;
+  border-radius: 12px;
+  background: #e7f7f0;
+  color: #205d4f;
+  margin-top: 18px;
+}
+.fleet-summary progress {
+  width: 100%;
+  height: 8px;
+  margin-top: 10px;
+  accent-color: var(--green);
+  border: 0;
+}
+.fleet-guidance {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  margin: 17px 0;
+  color: var(--sub);
+}
+.fleet-stop,
+.fleet-footer {
+  border-top: 1px solid var(--line);
+  padding: 18px 0;
+}
+.fleet-footer {
+  padding-bottom: 0;
+}
+.fleet-stop .round-icon {
+  height: 28px;
+  width: 28px;
+  font-size: 13px;
+}
+.fleet-rider {
+  margin: 12px 0 0 38px;
+}
+.fleet-status {
+  padding: 5px 10px;
+  border-radius: 10px;
+  text-transform: capitalize;
+  font-size: 13px;
+  font-weight: 650;
+}
+.fleet-assistant .fleet-row,
+.fleet-answer button {
+  margin-top: 12px;
+}
+.fleet-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr));
+  gap: 8px;
+  margin: 20px 0;
+}
+.fleet-metrics > div {
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--faint);
+}
+.fleet-metrics b {
+  font-size: 17px;
+}
+.fleet-log {
+  margin-top: 22px;
+}
+.fleet-log > div {
+  border-top: 1px solid var(--line);
+  padding: 14px 0;
+}
+.fleet-log h3 {
+  margin-bottom: 10px;
+}
+.fleet-view small {
+  display: block;
+}
+.form-body label.fleet-check input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--green);
+}
+@container (max-width:620px) {
+  .fleet-rider {
+    margin-left: 0;
+  }
+  .fleet-switch button {
+    padding: 8px;
+  }
+  .fleet-switch button svg {
+    display: none;
+  }
+  .fleet-bar select {
+    width: 100%;
+  }
+  .fleet-guidance p {
+    align-items: flex-start;
+  }
+  .fleet-guidance svg {
+    margin-top: 3px;
+  }
+}

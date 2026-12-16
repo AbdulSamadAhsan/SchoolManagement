@@ -1,0 +1,221 @@
+.wb-page,
+.wb-calendar,
+.wb-profile {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.wb-calendar {
+  grid-template-columns: minmax(275px, 320px) minmax(0, 1fr);
+  align-items: start;
+}
+.wb-profile {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+  padding: 0 24px 20px;
+}
+.wb-profile > div {
+  border-radius: 12px;
+  padding: 16px;
+  background: var(--faint);
+}
+.wb-profile > div:first-child {
+  background: #fff4ed;
+}
+.wb-profile > div:first-child h3 {
+  color: #98411a;
+}
+.wb-tabs,
+.wb-line,
+.wb-actions,
+.wb-row,
+.wb-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.wb-head > div:first-of-type,
+.wb-row > div:first-child {
+  flex: 1 1 175px;
+  min-width: 0;
+}
+.wb-head small,
+.wb-row small,
+.wb-profile small {
+  margin-top: 4px;
+}
+.wb-tabs {
+  padding: 6px;
+  gap: 5px;
+}
+.wb-tabs button {
+  flex: 1 1 115px;
+  color: var(--sub);
+  border-radius: 12px;
+  font-weight: 630;
+  padding: 10px 8px;
+  min-height: 42px;
+  gap: 7px;
+}
+.wb-tabs button:hover,
+.wb-tabs button[aria-pressed='true'] {
+  color: var(--green);
+  background: #e0f4eb;
+}
+.wb-actions:empty {
+  display: none;
+}
+.wb-actions input,
+.wb-actions select {
+  width: auto;
+  max-width: min(100%, 245px);
+}
+.wb-row,
+.wb-empty {
+  border-top: 1px solid var(--line);
+  padding: 18px 24px;
+}
+.wb-empty {
+  color: var(--sub);
+}
+.wb-row {
+  gap: 14px;
+}
+.wb-row .wb-actions {
+  max-width: min(100%, 360px);
+}
+.wb-page summary {
+  color: var(--green);
+  font-weight: 630;
+  cursor: pointer;
+  margin: 9px 0;
+}
+.wb-history > summary {
+  padding: 16px 24px;
+  border-top: 1px solid var(--line);
+  margin: 0;
+}
+.wb-row h3,
+.wb-profile h3,
+.wb-month h3 {
+  font-size: 15px;
+}
+.wb-row p,
+.wb-profile p,
+.wb-lines {
+  line-height: 1.55;
+  white-space: pre-wrap;
+  margin-top: 5px;
+  overflow-wrap: anywhere;
+}
+.wb-strip {
+  padding: 0 24px 19px;
+}
+.wb-badge {
+  font-size: 12px;
+  font-weight: 680;
+  padding: 5px 9px;
+  border-radius: 8px;
+}
+.wb-text {
+  display: block;
+  resize: vertical;
+  width: 100%;
+  border: 1px solid #dae1e1;
+  border-radius: 9px;
+  background: white;
+  margin-top: 7px;
+  padding: 9px 12px;
+  color: inherit;
+  font: inherit;
+  font-weight: 430;
+  line-height: 1.5;
+}
+.wb-month {
+  padding: 16px;
+}
+.wb-month .wb-line {
+  justify-content: space-between;
+}
+.wb-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  text-align: center;
+  margin: 10px 0;
+}
+.wb-days small {
+  padding-block: 7px;
+  font-weight: 620;
+}
+.wb-days button {
+  min-height: 37px;
+  position: relative;
+  border-radius: 8px;
+  font-weight: 520;
+}
+.wb-days button:hover {
+  background: var(--faint);
+}
+.wb-days button.booked {
+  color: var(--green);
+  font-weight: 700;
+}
+.wb-days .booked::after {
+  content: '';
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  bottom: 3px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.wb-days button[aria-pressed='true'] {
+  background: var(--green);
+  color: white;
+}
+.wb-month .text-btn {
+  margin-top: 10px;
+}
+@media (max-width: 930px) {
+  .wb-calendar,
+  .wb-profile {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wb-month .wb-days,
+  .wb-month .wb-line {
+    max-width: 440px;
+    margin-inline: auto;
+  }
+}
+@media (max-width: 620px) {
+  .wb-row,
+  .wb-empty,
+  .wb-profile,
+  .wb-strip,
+  .wb-history > summary {
+    padding-inline: 16px;
+  }
+  .wb-page,
+  .wb-profile,
+  .wb-calendar {
+    gap: 12px;
+  }
+  .wb-actions {
+    width: 100%;
+  }
+  .wb-actions input,
+  .wb-actions select {
+    width: 100%;
+    max-width: 100%;
+  }
+  .wb-row .wb-actions {
+    max-width: 100%;
+  }
+  .wb-actions button {
+    flex: auto;
+    white-space: normal;
+    padding-block: 8px;
+  }
+}

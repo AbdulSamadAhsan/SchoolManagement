@@ -60,6 +60,43 @@
   accent-color: var(--green);
   margin: 0;
 }
+.gov-heading {
+  margin: 3px 0 10px;
+  font-size: 15px;
+}
+.gov-options label:has(input:disabled) {
+  opacity: 0.58;
+  cursor: default;
+}
+.gov-options label:has(input:checked) {
+  box-shadow: inset 0 0 0 1px var(--green);
+}
+.gov-presets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(204px, 100%), 1fr));
+  gap: 10px;
+  padding: 18px 22px;
+}
+.gov-preset {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 11px;
+  padding: 14px;
+  background: var(--faint);
+  border-radius: 12px;
+  font-weight: 600;
+}
+.gov-preset svg {
+  color: var(--green);
+  flex-shrink: 0;
+}
+.gov-preset small {
+  font-weight: 400;
+}
+.gov-preset:hover {
+  box-shadow: inset 0 0 0 1px var(--green);
+}
 .gov-list select {
   width: auto;
   max-width: 100%;

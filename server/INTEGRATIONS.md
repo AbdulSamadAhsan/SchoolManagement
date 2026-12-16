@@ -30,7 +30,7 @@ Users of all five roles and delegated staff can open **Sign-in security** from t
 
 **Recovery codes** issues eight single-use codes. Save them securely outside this app. Issuing replacements invalidates all previous codes. A code can replace the authenticator step or reset a forgotten password. Generate codes even without a second factor if recovery email is unavailable. Disabling two-step verification removes the codes. When an administrator changes another user's email or password, old recovery codes become invalid. That user's authenticator remains active.
 
-Select **Forgot password?** on the login page, supply a recovery code and enter the new six-character password twice. A successful reset revokes all sessions and keeps two-step verification enabled. If a user loses the authenticator and has no other sign-in method, the school must verify identity and arrange account recovery with its operator. Enabling two-step verification on a shared login can lock out other visitors.
+Select **Forgot password?** on the login page, supply a recovery code and enter the new password twice using the current school policy. A successful reset revokes all sessions and keeps two-step verification enabled. If a user loses the authenticator and has no other sign-in method, the school must verify identity and arrange account recovery with its operator. Enabling two-step verification on a shared login can lock out other visitors.
 
 A live school with a verified Resend sender can set server-only `RESEND_API_KEY` and `EMAIL_FROM` for email recovery. A code expires after 15 minutes. Requests are throttled per registered address and reset attempts are limited. The public response does not disclose whether an account exists. Email password recovery runs independently of optional notification preferences. Secure the database, which contains authenticator secrets. Before use with real records, revise the six-character password policy, establish an account recovery process and review retention, access and applicable privacy requirements.
 
@@ -66,7 +66,7 @@ Attachments use private Vercel Blob storage or local SQLite. File extensions, si
 
 ### Branch access for delegated administrators
 
-Assign classes and teachers in **Branches**. **Staff access** opens **Roles & permissions**. Create a role with any combination of student attendance, staff attendance, timetables and exams, or student fees and receipts. Select that role and a branch on the staff account. Existing accounts keep all-branch access unless changed. School-wide permissions such as directory access, grading configuration and the finance ledger require all-branch access.
+Assign classes and teachers in **Branches**. **Staff access** opens **Roles & permissions**. Pick a branch-compatible preset or combine branch permissions for school summaries, reports, attendance, timetables, exams, fees, admissions and teacher payroll. Select that role and a branch on the staff account. Existing accounts keep all-branch access unless changed. School-wide permissions such as directory access, grading configuration and the finance ledger require all-branch access.
 
 The server checks each request against current branch assignments. Students follow their class. The student's fee ledger and teacher's attendance history move with their current assignment. Class attendance and exam marks require both the class and the student to be in scope. A full administrator can update an exam that includes students who have left the branch. Reassign any linked staff accounts before deleting a branch.
 
@@ -135,3 +135,21 @@ Run `node --test server/mentor.test.mjs` for role, visibility, provider and vali
 - Teachers can add a recording from **Online classes** or attach one when scheduling or editing a lesson. Use an HTTPS link, upload an MP4 or WebM, or record from a camera or screen and microphone. Browser capture needs HTTPS or localhost, device permission and consent to record. Preview the clip before publishing.
 - Private videos are limited to 128 MiB each and transferred in 2 MiB parts. The local server uses SQLite. Vercel uses private attachments. Only the publishing teacher and enrolled students with current session and subject access can load the clip. **Recordings → Watch** loads the full clip before playback or download. Saving a replacement or deleting the lesson retires its private recording. Teachers can discard interrupted uploads from the recording form. Each teacher may have four unfinished uploads.
 - Verification uses `node server/studio.test.mjs` and, after building, `node tests/studio.mjs`. The browser test uses simulated camera and microphone input plus intercepted public search responses.
+
+## Attendance terminals
+
+Full administrators register a gateway under **Security policy → Connect terminal**. Copy the generated key to the trusted gateway once. The server stores its digest. Revoke compromised keys immediately. Each device should have its own credential.
+
+After verifying an enrolled student or teacher locally, send an HTTPS `POST /api/terminal` with `Authorization: Bearer <device-key>` and `Content-Type: application/json`. For an independent school include `X-Classwell-School` with the code from its school link. The terminal needs a synchronized clock. Use a unique event ID per scan.
+
+```js
+const body = JSON.stringify({ event: crypto.randomUUID(), subject: schoolId, timestamp: Date.now() })
+```
+
+The gateway sends just these three fields. Keep fingerprints, templates and images on the device. Timestamps are UTC milliseconds within two minutes of the server. Replaying an event for the same person is idempotent. Check-ins respect the active academic session and never replace a prior attendance mark. The HTTPS contract is vendor-neutral. Configure the reader or its middleware separately.
+
+## Independent schools
+
+The school code selects an independent SQLite snapshot with a separate session cookie. Only the primary school provisions sites. Each change must match the saved site revision and the primary private Blob version. Each site has separate users, classes, finance records and files. This design shares the deployment’s storage and write capacity. Before scaling to large schools, migrate to managed transactional databases with separate per-school quotas and monitoring.
+
+The primary deployment's external credentials and scheduled jobs are disabled in additional schools. Sample schools retain simulated operations and local tools. Real payments, email, SMS, payroll and external AI in a secondary school require separate provider provisioning and routing. Never reuse payout destinations across schools.

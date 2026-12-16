@@ -1,3 +1,12 @@
+import * as fleet from './fleet.mjs'
+import * as assessment from './assessment.mjs'
+import * as wellbeing from './wellbeing.mjs'
+import * as personnel from './personnel.mjs'
+import * as purchasing from './purchasing.mjs'
+import * as carry from './carry.mjs'
+import * as graduates from './graduates.mjs'
+import * as network from './network.mjs'
+import * as policy from './policy.mjs'
 import * as transporters from './transporters.mjs'
 import * as transportReports from './transport-reports.mjs'
 import * as showcase from './showcase.mjs'
@@ -216,6 +225,12 @@ const prefixes = {
   budget: 'BGT',
   payout: 'PYO',
   wallet: 'WLT',
+  contract: 'CON',
+  appraisal: 'APR',
+  supplier: 'SUP',
+  purchase: 'PUR',
+  delivery: 'DLV',
+  invoice: 'INV',
 }
 
 export function nextId(db, kind) {
@@ -346,6 +361,15 @@ export function openDatabase({ dbPath, demo, admin, onMigrate, bootstrap }) {
         treasury,
         security,
         showcase,
+        fleet,
+        assessment,
+        wellbeing,
+        personnel,
+        purchasing,
+        carry,
+        graduates,
+        network,
+        policy,
       ])
         db.exec(module.schema)
       academics.initialize(db)

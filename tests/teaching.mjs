@@ -94,6 +94,14 @@ try {
     if (await dialog.isVisible())
       assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
   }
+  assert.ok((await page.request.post('/api/login', { data: accounts.student })).ok())
+  const applied = await page.request.post('/api/leave', {
+    data: { type: 'sick', reason: 'Private leave reason', startDate: date, endDate: date },
+  })
+  assert.ok(applied.ok())
+  const [leave] = (await applied.json()).leaveRequests
+  assert.equal(leave.studentId, student.id)
+  await admin('leave/' + leave.id, { status: 'approved' }, 'PATCH')
   const login = await page.request.post('/api/login', { data: accounts.teacher })
   assert.ok(login.ok())
   const { teaching, user } = await login.json()
@@ -107,6 +115,10 @@ try {
   await main.getByText('Already recorded in another class').waitFor()
   assert.equal(await button('Absent for ' + moved.name).count(), 0)
   await button('Mark all present').click()
+  assert.ok(!(await main.innerText()).includes('Private leave reason'))
+  assert.equal(await button('Present for ' + student.name).getAttribute('aria-pressed'), 'false')
+  await button('Mark excused (1)').click()
+  assert.equal(await button('Excused for ' + student.name).getAttribute('aria-pressed'), 'true')
   const absent = button('Absent for ' + student.name)
   await absent.click()
   await button('Save attendance').click()

@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowUpRight, BusFront, MapPin, RefreshCw, Radio, Square } from 'lucide-react'
 import { request, serverTime, type Actions } from './model'
 import { StopAlerts } from './dispatch-stop'
+import { OnBoard, type FleetState } from './fleet'
+import { schoolHeaders } from './school-code'
 import { Empty, Modal } from './ui'
 
 export interface Bus {
@@ -34,7 +36,7 @@ function release(url: string, lease: string) {
   // independently expires access if this final request cannot be delivered.
   return fetch('/api/' + url, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { ...schoolHeaders, 'Content-Type': 'application/json' },
     keepalive: true,
     body: JSON.stringify({ action: 'stop', lease }),
   })
@@ -53,6 +55,9 @@ function LiveBus({
   const url = 'tracking/' + bus.id
   const [snapshot, setSnapshot] = useState<Snapshot>()
   const [events, setEvents] = useState<NonNullable<Actions['school']['dispatch']>['events']>()
+  const [fleet, setFleet] = useState<FleetState['fleet']>()
+  useEffect(() => setFleet(undefined), [actions.school.fleet])
+  const [leg, setLeg] = useState('pickup')
   const [error, setError] = useState('')
   const [fetchError, setFetchError] = useState('')
   const [confirmed, prompt] = useState(false)
@@ -127,6 +132,7 @@ function LiveBus({
             url,
             {
               action,
+              leg,
               lease: active.lease,
               vehicleId: bus.vehicleId,
               capturedAt,
@@ -142,6 +148,7 @@ function LiveBus({
             return
           }
           setEvents(response.dispatch?.events)
+          setFleet(response.fleet)
           void refresh()
           active.timer = window.setTimeout(() => capture(active), interval)
         } catch (e) {
@@ -309,9 +316,17 @@ function LiveBus({
       {canShare && actions.school.dispatch && snapshot && route.vehicleId === bus.vehicleId && (
         <StopAlerts {...actions} routeId={bus.id} fix={fix} latest={events} />
       )}
+      {snapshot && <OnBoard actions={actions} routeId={bus.id} tripId={fix?.id || null} latest={fleet} />}
       {confirmed && (
         <Modal title="Share bus location" close={() => prompt(false)}>
           <div className="form-body">
+            <label>
+              Trip direction for arrival estimates
+              <select value={leg} onChange={(e) => setLeg(e.target.value)}>
+                <option value="pickup">Pickup</option>
+                <option value="dropoff">Drop-off</option>
+              </select>
+            </label>
             <p>
               This will share the current device’s precise location on {route.name} with administrators, the
               assigned transporter and parents of students on this route.
@@ -338,26 +353,22 @@ function LiveBus({
 export function Tracking(actions: Actions) {
   const { school } = actions
   const { role } = school.user
-  const canShare = role === 'admin' || role === 'transporter'
+  const canShare = (role === 'admin' && !school.user.pages) || role === 'transporter'
   const buses = school.connect?.buses || []
   const [selected, select] = useState(() => {
-    if (role === 'transporter') {
-      try {
-        const routeId = sessionStorage.getItem('classwell-bus-route')
-        return buses.find((b) => b.id === routeId)?.id || ''
-      } catch {}
-    }
+    try {
+      const routeId = sessionStorage.getItem('classwell-bus-route')
+      return buses.find((b) => b.id === routeId)?.id || ''
+    } catch {}
     return ''
   })
   const [locked, lock] = useState(false)
   const bus = buses.find((b) => b.id === selected) || buses[0]
   function chooseRoute(id: string) {
     select(id)
-    if (role === 'transporter') {
-      try {
-        sessionStorage.setItem('classwell-bus-route', id)
-      } catch {}
-    }
+    try {
+      sessionStorage.setItem('classwell-bus-route', id)
+    } catch {}
   }
   return (
     <>

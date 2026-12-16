@@ -1,3 +1,12 @@
+import * as fleet from './fleet.mjs'
+import * as assessment from './assessment.mjs'
+import * as wellbeing from './wellbeing.mjs'
+import * as personnel from './personnel.mjs'
+import * as purchasing from './purchasing.mjs'
+import * as carry from './carry.mjs'
+import * as graduates from './graduates.mjs'
+import * as network from './network.mjs'
+import * as policy from './policy.mjs'
 import * as transporters from './transporters.mjs'
 import * as transportReports from './transport-reports.mjs'
 import * as assistant from './assistant.mjs'
@@ -71,7 +80,9 @@ export function readState(db, demo, userId, feeSessionId) {
   const user = db.prepare('SELECT id,name,email,avatar,role FROM users WHERE id=?').get(userId)
   if (!user) return result
   result.user = { ...profile(user), role: user.role }
+  if (policy.needsEnrollment(db, user)) return { ...result, enrollFactor: true }
   if (user.role === 'transporter') {
+    Object.assign(result, fleet.read(db, user))
     // Avoid the academic, finance, family, notifications and directory projections.
     return Object.assign(
       result,
@@ -86,6 +97,15 @@ export function readState(db, demo, userId, feeSessionId) {
   const teacher = user.role === 'teacher'
   Object.assign(
     result,
+    fleet.read(db, user),
+    assessment.read(db, user),
+    wellbeing.read(db, user),
+    personnel.read(db, user),
+    purchasing.read(db, user),
+    carry.read(db, user),
+    graduates.read(db, user),
+    network.read(db, user),
+    policy.read(db, user),
     assistant.read(db, user),
     mentor.read(db, user),
     studio.read(db, user),

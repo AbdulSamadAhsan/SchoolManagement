@@ -161,3 +161,94 @@ test('quiz validation, role restrictions, draft deletion, and server-side deadli
   assert.deepEqual(read('STU-001'), [])
   assert.throws(() => submit([0, 1], 'STU-001', { quizId: 'QIZ-002' }), { status: 409 })
 })
+
+test('private quiz drafts resume in shuffled order and reject stale tabs, transfers and closed quizzes', (t) => {
+  const { db, read, create, update, submit, change } = setup(t)
+  create({ status: 'open', shuffle: true })
+  const student = () => read('STU-001')[0]
+  const questions = student().questions
+  const answers = questions.map((q) => (q.prompt === 'Freezing point?' ? 0 : 1))
+  const save = (values, draftRevision = 0) => submit(values, 'STU-001', { action: 'save', draftRevision })
+  for (const values of [[true, null], [2, null], [0], ['0', null]]) {
+    assert.throws(() => save(values), { status: 400 })
+  }
+  const partial = [answers[0], null]
+  save(partial)
+  assert.deepEqual(student().questions, questions)
+  assert.deepEqual(student().draft.answers, partial)
+  assert.equal(student().draft.revision, 1)
+  assert.deepEqual(student().attempts, [])
+  assert.doesNotMatch(JSON.stringify(student()), /correct|score/)
+  assert.equal(read()[0].draft, undefined)
+  assert.equal(read('STU-002')[0].draft, undefined)
+  assert.deepEqual(read('PAR-001'), [])
+  assert.throws(() => save(answers), { status: 409 })
+  assert.throws(() => submit(answers), { status: 409 })
+  assert.throws(() => submit(partial, 'STU-001', { draftRevision: 1 }), { status: 400 })
+  change('students', 'STU-001', { classId: 'CLS-002' })
+  assert.equal(student(), undefined)
+  assert.throws(() => save(answers, 1), { status: 409 })
+  change('students', 'STU-001', { classId: 'CLS-001' })
+  save(answers, 1)
+  assert.deepEqual(student().draft.answers, answers)
+  assert.throws(() => submit(answers, 'STU-001', { draftRevision: 1 }), { status: 409 })
+  submit(answers, 'STU-001', { draftRevision: 2 })
+  assert.equal(student().draft, undefined)
+  assert.equal(read()[0].attempts[0].score, 3)
+  assert.throws(() => save(partial), { status: 409 })
+  submit([null, 1], 'STU-002', { action: 'save' })
+  update({ status: 'closed', revision: 1 })
+  assert.equal(db.prepare('SELECT count(*) AS n FROM quiz_answer_drafts').get().n, 0)
+  assert.throws(() => submit(partial, 'STU-002', { action: 'save' }), { status: 409 })
+  update({ status: 'released', revision: 2 })
+  assert.deepEqual(student().attempts[0].answers, answers)
+})
+
+test('retakes are opt-in, capped and immutable, retain attempt history and release only the best to family', (t) => {
+  const { read, create, update, submit } = setup(t)
+  for (const maxAttempts of [0, 6, 2.5, '2', null])
+    assert.throws(() => create({ maxAttempts }), { status: 400 })
+  create()
+  assert.equal(read()[0].maxAttempts, 1)
+  update({ maxAttempts: 3, revision: 1 })
+  update({ status: 'open', revision: 2 })
+  assert.throws(() => update({ revision: 3, maxAttempts: 5 }), { status: 400 })
+  const student = () => read('STU-001')[0]
+  const retake = (attemptNumber, answers, options = {}) =>
+    submit(answers, 'STU-001', { attemptNumber, ...options })
+  assert.equal(student().maxAttempts, 3)
+  submit([1, 0])
+  assert.throws(() => submit([0, 1]), { status: 409 })
+  assert.throws(() => retake(3, [1, 0]), { status: 409 })
+  retake(2, [0, null], { action: 'save' })
+  assert.equal(student().attempts.length, 1)
+  assert.deepEqual(student().draft.answers, [0, null])
+  retake(2, [0, 1], { draftRevision: 1 })
+  assert.throws(() => retake(2, [0, 1], { draftRevision: 1 }), { status: 409 })
+  retake(3, [0, 0])
+  assert.throws(() => retake(4, [0, 0]), { status: 409 })
+  assert.throws(() => retake(4, [null, 0], { action: 'save' }), { status: 409 })
+  assert.doesNotMatch(JSON.stringify(student()), /correct|score|counts|answers/)
+  assert.equal(student().attempts.length, 3)
+  assert.deepEqual(read('PAR-001'), [])
+  assert.deepEqual(read('STU-002')[0].attempts, [])
+  submit([1, 1], 'STU-002')
+  assert.equal(read()[0].attempts.length, 4)
+  const history = read()[0].attempts.filter((a) => a.studentId === 'STU-001')
+  assert.deepEqual(
+    history.map((a) => [a.number, a.score, a.counts]),
+    [
+      [1, 0, false],
+      [2, 3, true],
+      [3, 2, false],
+    ],
+  )
+  update({ status: 'released', revision: 3 })
+  assert.deepEqual(student().attempts, history)
+  const family = read('PAR-001')[0].attempts
+  assert.equal(family.length, 1)
+  assert.equal(family[0].score, 3)
+  assert.equal(family[0].number, 2)
+  assert.equal(family[0].answers, undefined)
+  assert.throws(() => submit([0, 1], 'STU-002', { attemptNumber: 2 }), { status: 409 })
+})

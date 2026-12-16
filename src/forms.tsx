@@ -1,3 +1,4 @@
+import { schoolCode } from './school-code'
 import { RecoveryDialog } from './recovery'
 import { useBranding } from './school-brand'
 import { useState, useRef, type FormEvent, type ReactNode } from 'react'
@@ -118,15 +119,15 @@ function PasswordField({ editing = false }: { editing?: boolean }) {
       <input
         name="password"
         type="password"
-        placeholder={editing ? 'Leave blank to keep the current password' : '6 characters'}
+        placeholder={editing ? 'Leave blank to keep the current password' : 'Follow school policy'}
         autoComplete="new-password"
-        pattern="[^\s]{6}"
-        title="Use exactly six characters without spaces."
+        pattern="[^\s]{6,128}"
+        title="Follow the school password policy. The default is six characters."
       />
       <small>
         {editing
-          ? 'Use six characters without spaces.'
-          : 'To enable sign-in, enter an email address and a six-character password.'}
+          ? 'Follow the school password policy. The default is six characters.'
+          : 'To enable sign-in, enter an email address and a password that meets school policy.'}
       </small>
     </label>
   )
@@ -337,7 +338,9 @@ export function Login({ write, demo }: { write: Write; demo: boolean }) {
         </div>
         <section className="login-details" aria-labelledby="login-title">
           <h1 id="login-title">Welcome back</h1>
-          <p className="muted">Sign in to your school account.</p>
+          <p className="muted">
+            {schoolCode ? 'Sign in to ' + schoolName + ' · ' + schoolCode : 'Sign in to your school account.'}
+          </p>
           <SubmitForm
             submit="Sign in"
             onSave={async (data) => {

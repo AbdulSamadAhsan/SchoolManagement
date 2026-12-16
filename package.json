@@ -14,6 +14,7 @@
     "test:flows": "node tests/flows.mjs",
     "test:transport": "node tests/transport.mjs && npm run test:transporters",
     "test:transporters": "node tests/transporters.mjs",
+    "test:operations": "node tests/operations.mjs",
     "test:management": "node tests/management.mjs",
     "test:reports": "node tests/reports.mjs",
     "test:billing": "node tests/billing.mjs",

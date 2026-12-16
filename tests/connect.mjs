@@ -146,9 +146,9 @@ try {
   assert.equal((await student.request.get('/api/tracking/RTE-001')).status(), 403)
   await layout(parent)
   await btn(admin, 'Stop sharing').click()
-  await admin.getByText('No live trip').waitFor()
+  await admin.getByText('No live trip', { exact: true }).waitFor()
   await btn(parent, 'Refresh location').click()
-  await parent.getByText('No live trip').waitFor()
+  await parent.getByText('No live trip', { exact: true }).waitFor()
   assert.deepEqual(errors, [])
   console.log(
     'Passed live room and recording access, forum moderation, video appointments, simulated bus GPS and mobile layouts.',

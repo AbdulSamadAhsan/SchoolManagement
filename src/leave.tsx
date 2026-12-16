@@ -243,7 +243,7 @@ function RequestDetails({
               <small>
                 The {role(request).toLowerCase()} will see your decision and response.{' '}
                 {'studentId' in request
-                  ? 'Attendance is managed separately.'
+                  ? 'Approval suggests Excused for unmarked days. Staff review and save attendance separately.'
                   : 'Attendance and payroll are managed separately.'}
               </small>
             </>

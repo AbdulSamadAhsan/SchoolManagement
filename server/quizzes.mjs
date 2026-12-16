@@ -33,6 +33,26 @@ export const schema = `
     UNIQUE(quizId,studentId)
   );
   CREATE INDEX IF NOT EXISTS attempts_by_student ON quiz_attempts(studentId);
+  CREATE TABLE IF NOT EXISTS quiz_attempt_limits (
+    quizId TEXT PRIMARY KEY REFERENCES quizzes(id) ON DELETE CASCADE,
+    maxAttempts INTEGER NOT NULL CHECK(maxAttempts BETWEEN 1 AND 5)
+  );
+  CREATE TABLE IF NOT EXISTS quiz_retakes (
+    attemptId TEXT NOT NULL REFERENCES quiz_attempts(id) ON DELETE CASCADE,
+    number INTEGER NOT NULL CHECK(number BETWEEN 2 AND 5),
+    answers TEXT NOT NULL,
+    score INTEGER NOT NULL CHECK(score >= 0),
+    submittedAt TEXT NOT NULL,
+    PRIMARY KEY(attemptId,number)
+  );
+  CREATE TABLE IF NOT EXISTS quiz_answer_drafts (
+    quizId TEXT NOT NULL REFERENCES quizzes(id) ON DELETE CASCADE,
+    studentId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    answers TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 1,
+    savedAt TEXT NOT NULL,
+    PRIMARY KEY(quizId,studentId)
+  );
 `
 
 const assigned = `a.active=1 AND EXISTS (
@@ -61,9 +81,11 @@ function visible(db, user, id = null) {
   return db
     .prepare(
       `
-    SELECT q.*, c.name AS className, s.name AS subjectName, a.name AS sessionName, t.name AS teacherName
+    SELECT q.*, c.name AS className, s.name AS subjectName, a.name AS sessionName, t.name AS teacherName,
+           coalesce(l.maxAttempts,1) AS maxAttempts
     FROM quizzes q JOIN classes c ON c.id=q.classId JOIN subjects s ON s.id=q.subjectId
     JOIN academic_sessions a ON a.id=q.sessionId JOIN users t ON t.id=q.teacherId
+    LEFT JOIN quiz_attempt_limits l ON l.quizId=q.id
     WHERE ($id IS NULL OR q.id=$id) AND (${scope[user.role]})
     ORDER BY q.rowid DESC
   `,
@@ -98,20 +120,36 @@ export function read(db, user) {
     : parent
       ? 'u.id IN (SELECT studentId FROM parent_students WHERE parentId=?)'
       : 'u.id=?'
+  // Keep existing submissions as first attempts. Retakes inherit the same
+  // roster and family restrictions through the original attempt.
   const responses = db.prepare(`
-    SELECT qa.studentId, u.name AS studentName, qa.submittedAt, qa.score, qa.answers
-    FROM quiz_attempts qa JOIN users u ON u.id=qa.studentId
-    WHERE qa.quizId=? AND ${attemptScope} ORDER BY u.name, u.id
+    WITH first AS (
+      SELECT qa.*, u.name AS studentName FROM quiz_attempts qa JOIN users u ON u.id=qa.studentId
+      WHERE qa.quizId=? AND ${attemptScope}
+    )
+    SELECT studentId, studentName, submittedAt, score, answers, 1 AS number FROM first
+    UNION ALL
+    SELECT f.studentId, f.studentName, r.submittedAt, r.score, r.answers, r.number
+    FROM first f JOIN quiz_retakes r ON r.attemptId=f.id
+    ORDER BY studentName, studentId, number
   `)
+  const saved = db.prepare(
+    'SELECT answers, revision, savedAt FROM quiz_answer_drafts WHERE quizId=? AND studentId=?',
+  )
   const quizzes = []
   for (const { questions: encoded, ...quiz } of visible(db, user)) {
     const released = quiz.status === 'released'
     const graded = teacher || released
-    const attempts = responses
-      .all(quiz.id, teacher ? quiz.classId : user.id)
+    const rows = responses.all(quiz.id, teacher ? quiz.classId : user.id)
+    const best = new Map()
+    for (const { studentId, score, number } of rows) {
+      if (score > (best.get(studentId)?.score ?? -1)) best.set(studentId, { score, number })
+    }
+    const attempts = rows
+      .filter((row) => !parent || row.number === best.get(row.studentId).number)
       .map(({ score, answers, ...attempt }) => ({
         ...attempt,
-        ...(graded ? { score } : {}),
+        ...(graded ? { score, counts: attempt.number === best.get(attempt.studentId).number } : {}),
         ...(graded && !parent ? { answers: JSON.parse(answers) } : {}),
       }))
     const closed = quiz.status === 'closed' || (quiz.status === 'open' && expired(quiz))
@@ -120,6 +158,13 @@ export function read(db, user) {
     const shuffle = db.prepare('SELECT seed FROM quiz_shuffle WHERE quizId=?').get(quiz.id)
     const order = presentation(user.role === 'student' && shuffle?.seed, user.id, source.length)
     const questions = order.map((i) => source[i])
+    if (user.role === 'student' && !closed && !released) {
+      const draft = saved.get(quiz.id, user.id)
+      if (draft) {
+        const answers = JSON.parse(draft.answers)
+        quiz.draft = { ...draft, answers: order.map((i) => answers[i]) }
+      }
+    }
     if (released && user.role === 'student')
       for (const attempt of attempts) attempt.answers = order.map((i) => attempt.answers[i])
     quizzes.push({
@@ -174,12 +219,28 @@ function questionsFor(value) {
 }
 
 function submit(db, user, input) {
-  onlyFields(input, ['quizId', 'answers'])
+  onlyFields(input, ['quizId', 'answers', 'action', 'attemptNumber', 'draftRevision'])
+  const { action = 'submit', attemptNumber = 1, draftRevision = 0 } = input
+  if (action !== 'save' && action !== 'submit') throw new RequestError('Save answers or submit the quiz.')
   const [quiz] = visible(db, user, field(input.quizId, 'Quiz', true))
   if (!quiz || quiz.status !== 'open' || expired(quiz))
     throw new RequestError('This quiz is no longer available.', 409)
-  if (db.prepare('SELECT 1 FROM quiz_attempts WHERE quizId=? AND studentId=?').get(quiz.id, user.id))
-    throw new RequestError('You already submitted this quiz.', 409)
+  const first = db
+    .prepare(
+      `
+    SELECT qa.id, 1 + (SELECT count(*) FROM quiz_retakes r WHERE r.attemptId=qa.id) AS submitted
+    FROM quiz_attempts qa WHERE qa.quizId=? AND qa.studentId=?
+  `,
+    )
+    .get(quiz.id, user.id)
+  const submitted = first?.submitted ?? 0
+  if (submitted >= quiz.maxAttempts) throw new RequestError('No quiz attempts remain.', 409)
+  const draft = db
+    .prepare('SELECT revision FROM quiz_answer_drafts WHERE quizId=? AND studentId=?')
+    .get(quiz.id, user.id)
+  // A retry or stale tab must not consume a retake or replace a newer draft.
+  if (attemptNumber !== submitted + 1 || draftRevision !== (draft?.revision ?? 0))
+    throw new RequestError('This attempt has changed. Refresh to continue.', 409)
   const { answers: supplied } = input
   const questions = JSON.parse(quiz.questions)
   if (!Array.isArray(supplied) || supplied.length !== questions.length)
@@ -192,13 +253,37 @@ function submit(db, user, input) {
   let score = 0
   questions.forEach(({ choices, correct, points }, index) => {
     const answer = answers[index]
+    if (action === 'save' && answer === null) return
     if (!Number.isInteger(answer) || answer < 0 || answer >= choices.length)
       throw new RequestError('Choose a valid answer for every question.')
     if (answer === correct) score += points
   })
-  db.prepare(
-    'INSERT INTO quiz_attempts(id,quizId,studentId,answers,score,submittedAt) VALUES (?,?,?,?,?,?)',
-  ).run(nextId(db, 'attempt'), quiz.id, user.id, JSON.stringify(answers), score, new Date().toISOString())
+  const encoded = JSON.stringify(answers)
+  const now = new Date().toISOString()
+  if (action === 'save') {
+    db.prepare(
+      `
+      INSERT INTO quiz_answer_drafts(quizId,studentId,answers,savedAt) VALUES (?,?,?,?)
+      ON CONFLICT(quizId,studentId) DO UPDATE SET answers=excluded.answers,
+        savedAt=excluded.savedAt,revision=revision+1
+    `,
+    ).run(quiz.id, user.id, encoded, now)
+    return
+  }
+  if (first) {
+    db.prepare('INSERT INTO quiz_retakes(attemptId,number,answers,score,submittedAt) VALUES (?,?,?,?,?)').run(
+      first.id,
+      attemptNumber,
+      encoded,
+      score,
+      now,
+    )
+  } else {
+    db.prepare(
+      'INSERT INTO quiz_attempts(id,quizId,studentId,answers,score,submittedAt) VALUES (?,?,?,?,?,?)',
+    ).run(nextId(db, 'attempt'), quiz.id, user.id, encoded, score, now)
+  }
+  db.prepare('DELETE FROM quiz_answer_drafts WHERE quizId=? AND studentId=?').run(quiz.id, user.id)
 }
 
 function update(db, user, method, id, input) {
@@ -221,6 +306,7 @@ function update(db, user, method, id, input) {
       throw new RequestError('A published quiz can only be closed or have its results released.', 409)
     }
     db.prepare('UPDATE quizzes SET status=?,revision=revision+1 WHERE id=?').run(input.status, id)
+    db.prepare('DELETE FROM quiz_answer_drafts WHERE quizId=?').run(id)
     return
   }
   onlyFields(input, [
@@ -229,6 +315,7 @@ function update(db, user, method, id, input) {
     'classId',
     'title',
     'questions',
+    'maxAttempts',
     'shuffle',
     'dueDate',
     'status',
@@ -237,6 +324,9 @@ function update(db, user, method, id, input) {
   if (input.shuffle !== undefined && typeof input.shuffle !== 'boolean')
     throw new RequestError('Choose a valid quiz order.')
   const data = { ...current, ...input }
+  const { maxAttempts = 1 } = data
+  if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 5)
+    throw new RequestError('Allow 1 to 5 attempts per student.')
   const session = schoolSession(db, data.sessionId)
   if (!session.active) throw new RequestError('Only the active academic session is available.', 409)
   const subjectId = field(data.subjectId, 'Subject', true)
@@ -281,6 +371,12 @@ function update(db, user, method, id, input) {
   if (input.shuffle === true)
     db.prepare('INSERT OR IGNORE INTO quiz_shuffle VALUES (?,?)').run(id, randomBytes(32).toString('hex'))
   if (input.shuffle === false) db.prepare('DELETE FROM quiz_shuffle WHERE quizId=?').run(id)
+  db.prepare(
+    `
+    INSERT INTO quiz_attempt_limits(quizId,maxAttempts) VALUES (?,?)
+    ON CONFLICT(quizId) DO UPDATE SET maxAttempts=excluded.maxAttempts
+  `,
+  ).run(id, maxAttempts)
 }
 
 export function edit(db, user, method, collection, id, input) {

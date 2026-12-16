@@ -1,4 +1,5 @@
 import * as settlement from './settlement.mjs'
+import { primarySchool } from './school-scope.mjs'
 import { settlementSchema, reservation } from './settlement-schema.mjs'
 import { randomUUID } from 'node:crypto'
 import { nextId, transaction } from './database.mjs'
@@ -123,6 +124,7 @@ export function balances(db, user, feeId = null) {
 }
 
 export function stripeConfig(db) {
+  if (!primarySchool(db)) return null
   // Only a server-configured origin may receive checkout returns.
   const key = process.env.STRIPE_SECRET_KEY || ''
   const demo = db.prepare('SELECT mode FROM school').get()?.mode === 'demo'

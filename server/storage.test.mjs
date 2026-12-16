@@ -49,7 +49,13 @@ function snapshotStore() {
   }
   function visitor() {
     const cookies = new Map()
-    return async (path = 'state', body, expected = 200, method = body ? 'POST' : 'GET') => {
+    return async (
+      path = 'state',
+      body,
+      expected = 200,
+      method = body ? 'POST' : 'GET',
+      extraHeaders = {},
+    ) => {
       const req = {
         url: '/api/school?route=' + path,
         method,
@@ -57,6 +63,7 @@ function snapshotStore() {
         headers: {
           'content-type': 'application/json',
           'x-forwarded-proto': 'https',
+          ...extraHeaders,
           cookie: Array.from(cookies)
             .map(([key, value]) => key + '=' + value)
             .join('; '),
@@ -1027,7 +1034,16 @@ test('students can submit and retrieve only their own work and billing records a
   await teacher('coursework/' + post.id, { revision: post.revision, type: 'material' }, 409, 'PATCH')
   const updated = await one(path, { revision: 1, details: 'Final', file: null }, 200, 'PATCH')
   assert.equal(updated.submissions[0].revision, 2)
-  assert.equal(files.size, 1)
+  assert.equal(files.size, 2)
+  const [originalVersion] = updated.submissions[0].history
+  assert.equal(originalVersion.details, 'Draft')
+  assert.equal(originalVersion.submittedAt, answer.submittedAt)
+  assert.equal(originalVersion.fileKey, undefined)
+  const historyFile = 'files/' + originalVersion.id
+  assert.deepEqual(await teacher(historyFile), file)
+  assert.deepEqual(await one(historyFile), file)
+  await two(historyFile, undefined, 404)
+  await other(historyFile, undefined, 404)
   await teacher(download, undefined, 404)
   await one(path, { revision: 1, details: 'Old' }, 409, 'PATCH')
   const materials = await teacher('coursework', {
@@ -1222,10 +1238,20 @@ test('grading locks a submission until reopened and family attachment access fol
   assert.deepEqual(await parent(path + submission.id), file)
   await student('submissions/' + submission.id, { revision: graded.revision, details: 'New' }, 409, 'PATCH')
   const open = (await teacher(route, { revision: graded.revision }, 200, 'DELETE')).submissions[0]
-  await student('submissions/' + submission.id, { revision: open.revision, details: 'New' }, 200, 'PATCH')
+  const latest = await student(
+    'submissions/' + submission.id,
+    { revision: open.revision, details: 'New' },
+    200,
+    'PATCH',
+  )
+  const [original, reopened] = latest.submissions[0].history
+  assert.equal(reopened.action, 'reopened')
+  assert.deepEqual(reopened.feedback, graded.feedback)
+  assert.deepEqual(await parent(path + original.id), file)
   await admin('parents/' + parentId, { studentIds: [] }, 200, 'PATCH')
   assert.deepEqual((await parent()).familyWork, [])
   await parent(path + task.id, undefined, 403)
+  await parent(path + original.id, undefined, 403)
 })
 
 test('custom staff see only granted data and lose access immediately when permissions change', async () => {
@@ -1860,4 +1886,122 @@ test('transporter access follows committed route changes and disabling revokes e
   await admin(path, { revision: disabled.transporters[0].revision, enabled: true }, 200, 'PATCH')
   for (const device of [first, second]) assert.equal((await device()).user, null)
   assert.equal((await first('login', login)).user.id, driver.id)
+})
+
+test('independent school snapshot, accounts, cookies and suspension survive cold starts', async () => {
+  const { visitor } = snapshotStore()
+  const owner = visitor()
+  await owner('login', accounts.admin)
+  const login = { email: 'owner@example.test', password: 'XZkAef' }
+  const data = {
+    ...login,
+    name: 'North campus',
+    code: 'north',
+    action: 'create',
+    adminName: 'Morgan West',
+    currentPassword: accounts.admin.password,
+  }
+  const created = await owner('network', data)
+  assert.equal(created.network.schools[0].code, 'north')
+  const headers = { 'x-classwell-school': 'north' }
+  const visit = (path, body, status = 200) => owner(path, body, status, body ? 'POST' : 'GET', headers)
+  assert.equal((await visit('state')).user, null)
+  await visit('login', accounts.admin, 401)
+  const school = await visit('login', login)
+  assert.equal(school.branding.name, data.name)
+  assert.equal(school.students.length, 0)
+  assert.equal(school.network, undefined)
+  assert.equal(
+    school.accessControl.presets.some((r) => r.grants.includes('network')),
+    false,
+  )
+  await visit('network', data, 403)
+  await visit('classes', { name: 'Only at North' })
+  assert.deepEqual(
+    (await visit('state')).classes.map((c) => c.name),
+    ['Only at North'],
+  )
+  const root = await owner()
+  assert.equal(root.user.email, accounts.admin.email)
+  assert.ok(root.classes.length > 1)
+  assert.ok(!root.classes.some((c) => c.name === 'Only at North'))
+  const toggle = {
+    action: 'toggle',
+    code: 'north',
+    currentPassword: accounts.admin.password,
+    revision: root.network.schools[0].revision,
+  }
+  const paused = await owner('network', toggle)
+  await visit('state', undefined, 404)
+  await owner('network', { ...toggle, revision: paused.network.schools[0].revision })
+  assert.equal((await visit('state')).user, null)
+  assert.equal((await visit('login', login)).classes[0].name, 'Only at North')
+})
+test('alumni portal access needs a matching link and omits internal notes', async () => {
+  const { visitor } = snapshotStore()
+  const admin = visitor(),
+    member = visitor()
+  await admin('login', accounts.admin)
+  const credentials = { email: 'alumnus@example.test', password: 'XXbLyy' }
+  const created = await admin('officers', {
+    ...credentials,
+    name: 'Jamie',
+    roleId: 'preset:alumni-member',
+    enabled: true,
+  })
+  const userId = created.graduates.accounts[0].id
+  const roster = (
+    await admin('alumni', { name: 'Jamie', year: 2025, className: 'A', notes: 'Private staff notes' })
+  ).graduates.roster
+  const alumnus = roster[0].id
+  assert.equal((await member('login', credentials)).graduates.profile, undefined)
+  const link = { action: 'link', userId, alumnus, previous: null }
+  await admin('graduates', link)
+  assert.equal((await member()).user, null)
+  const own = await member('login', credentials)
+  assert.equal(own.graduates.profile.notes, undefined)
+  assert.equal(own.graduates.accounts, undefined)
+  assert.equal(own.network, undefined)
+  await member('graduates', { action: 'request', alumnus: 'ALM-9000', detail: 'bad' }, 403)
+  await member('graduates', { action: 'request', alumnus, detail: 'Transcript for 2025' })
+  const pending = (await admin()).graduates.requests[0]
+  await admin('graduates', { action: 'respond', request: pending.id, response: 'Ready at the office' })
+  assert.equal((await member()).graduates.requests[0].response, 'Ready at the office')
+  await member('graduates', { action: 'respond', request: pending.id, response: 'Override' }, 403)
+})
+test('strong credentials are opt in and attendance terminal events are scoped and replay safe', async () => {
+  const { visitor } = snapshotStore()
+  const admin = visitor(),
+    device = visitor()
+  await admin('login', accounts.admin)
+  const currentPassword = accounts.admin.password
+  const update = {
+    action: 'configure',
+    currentPassword,
+    minimum: 12,
+    complex: true,
+    mfa: 'none',
+    revision: 0,
+  }
+  await admin('policy', { ...update, mfa: 'everyone' }, 409)
+  await admin('policy', update)
+  const person = { name: 'Teacher', email: 'new.teacher@example.test', password: 'XRkABC' }
+  await admin('teachers', person, 400)
+  await admin('teachers', { ...person, password: 'Stringofletters' }, 400)
+  await admin('teachers', { ...person, password: 'NewTeacher1234' })
+  await visitor()('login', accounts.admin)
+  const secret = '1'.repeat(64)
+  const policy = (await admin('policy', { action: 'register', secret, name: 'Test gate', currentPassword }))
+    .policy
+  assert.ok(!JSON.stringify(policy).includes(secret))
+  const event = { event: 'checkin-1', timestamp: Date.now(), subject: 'STU-001' }
+  const send = (payload, expected = 200) =>
+    device('terminal', payload, expected, 'POST', { authorization: 'Bearer ' + secret })
+  await device('terminal', event, 403)
+  await send({ ...event, biometrics: 'forbidden' }, 400)
+  assert.equal((await send(event)).accepted, true)
+  assert.equal((await send(event)).duplicate, true)
+  assert.equal((await send({ ...event, event: 'checkin-2' })).unchanged, true)
+  await admin('policy', { action: 'revoke', terminal: policy.terminals[0].id, currentPassword })
+  await send(event, 403)
 })

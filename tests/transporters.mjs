@@ -110,9 +110,9 @@ try {
     await save(operator, 'Record update')
   }
   await button(operator, 'Stop sharing').click()
-  await operator.getByText('No live trip').waitFor()
+  await operator.getByText('No live trip', { exact: true }).waitFor()
   await button(parent, 'Refresh location').click()
-  await parent.getByText('No live trip').waitFor()
+  await parent.getByText('No live trip', { exact: true }).waitFor()
   await button(operator, 'My routes').click()
   await button(operator, 'Report delay or issue').click()
   await button(operator, 'New report').click()

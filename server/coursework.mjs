@@ -47,6 +47,25 @@ export const schema = `
     id TEXT PRIMARY KEY REFERENCES submissions(id) ON DELETE CASCADE,
     content BLOB NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS submission_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    submissionId TEXT NOT NULL REFERENCES submissions(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    action TEXT NOT NULL CHECK(action IN ('revised','reopened','regraded')),
+    changedAt TEXT NOT NULL,
+    submittedAt TEXT NOT NULL,
+    details TEXT,
+    fileKey TEXT,
+    fileName TEXT,
+    fileSize INTEGER,
+    feedback TEXT,
+    UNIQUE(submissionId, revision)
+  );
+  CREATE TABLE IF NOT EXISTS local_submission_archive (
+    fileKey TEXT PRIMARY KEY,
+    submissionId TEXT NOT NULL REFERENCES submissions(id) ON DELETE CASCADE,
+    content BLOB NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS local_attachments (
     id TEXT PRIMARY KEY REFERENCES coursework(id) ON DELETE CASCADE,
     content BLOB NOT NULL
@@ -86,6 +105,24 @@ export function readCoursework(db, user) {
 }
 
 export async function downloadFile(db, user, id, files) {
+  if (id.startsWith('HST-')) {
+    const past = db
+      .prepare('SELECT submissionId,fileKey,fileName,fileSize FROM submission_history WHERE id=?')
+      .get(id.slice(4))
+    if (!past?.fileKey || !visibleSubmissions(db, user, past.submissionId).length)
+      throw new RequestError('Attachment unavailable.', 404)
+    // A text-only edit can keep the same attachment across several versions.
+    const bytes = files
+      ? await files.read(past.fileKey)
+      : db
+          .prepare(
+            `SELECT content FROM local_submission_archive WHERE fileKey=?
+          UNION ALL SELECT f.content FROM local_submission_files f JOIN submissions s ON s.id=f.id
+            WHERE s.id=? AND s.fileKey=?`,
+          )
+          .get(past.fileKey, past.submissionId, past.fileKey)?.content
+    return download(past, bytes)
+  }
   const answer = id.startsWith('ANS-')
   const [entry] = answer ? visibleSubmissions(db, user, id) : visible(db, user, id)
   const table = answer ? 'local_submission_files' : 'local_attachments'
@@ -93,6 +130,10 @@ export async function downloadFile(db, user, id, files) {
   const bytes = files
     ? await files.read(entry.fileKey)
     : db.prepare('SELECT content FROM ' + table + ' WHERE id=?').get(id)?.content
+  return download(entry, bytes)
+}
+
+function download(entry, bytes) {
   if (!bytes || bytes.length !== entry.fileSize) throw new RequestError('Attachment unavailable.', 404)
   return { name: entry.fileName, data: Buffer.from(bytes).toString('base64') }
 }
@@ -239,20 +280,45 @@ function visibleSubmissions(db, user, id = null) {
     .all(user.id, id, id)
 }
 
+function feedbackOf({ score, comment, reviewedAt, assessment }) {
+  return { score, comment, reviewedAt, ...(assessment ? { rubric: JSON.parse(assessment) } : {}) }
+}
+
+// Archive each superseded answer or review within the transaction that
+// replaces it. The current row remains authoritative for grades and reports.
+function archive(db, entry, action, changedAt) {
+  const answer = action === 'revised'
+  db.prepare(
+    `INSERT INTO submission_history
+    (submissionId,revision,action,changedAt,submittedAt,details,fileKey,fileName,fileSize,feedback)
+    VALUES (?,?,?,?,?,?,?,?,?,?)`,
+  ).run(
+    entry.id,
+    entry.revision,
+    action,
+    changedAt,
+    entry.submittedAt,
+    answer ? entry.details : null,
+    answer ? entry.fileKey : null,
+    answer ? entry.fileName : null,
+    answer ? entry.fileSize : null,
+    answer ? null : JSON.stringify(feedbackOf(entry)),
+  )
+}
+
 export function readSubmissions(db, user) {
+  const history =
+    db.prepare(`SELECT 'HST-'||id AS id,action,changedAt,submittedAt,details,fileName,fileSize,feedback
+    FROM submission_history WHERE submissionId=? ORDER BY revision DESC`)
   return visibleSubmissions(db, user).map(
     ({ fileKey, fileName, fileSize, dueDate, score, comment, reviewedAt, assessment, ...row }) => ({
       ...row,
-      ...(reviewedAt
-        ? {
-            feedback: {
-              score,
-              comment,
-              reviewedAt,
-              ...(assessment ? { rubric: JSON.parse(assessment) } : {}),
-            },
-          }
-        : {}),
+      ...(reviewedAt ? { feedback: feedbackOf({ score, comment, reviewedAt, assessment }) } : {}),
+      history: history.all(row.id).map(({ fileName, fileSize, feedback, ...event }) => ({
+        ...event,
+        file: fileName ? { name: fileName, size: fileSize } : null,
+        ...(feedback ? { feedback: JSON.parse(feedback) } : {}),
+      })),
       late: row.submittedAt.slice(0, 10) > dueDate,
       file: fileKey ? { name: fileName, size: fileSize } : null,
     }),
@@ -295,14 +361,21 @@ export function editSubmission(db, user, method, id, input, files) {
     const upload = replacing && input.file !== null ? attachment(input.file) : null
     const file = replacing ? upload : current
     if (!details && !file?.fileKey) throw new RequestError('Enter an answer or attach a file.')
+    const submittedAt = new Date().toISOString()
     const values = [
       details,
-      new Date().toISOString(),
+      submittedAt,
       file?.fileKey ?? null,
       file?.fileName ?? null,
       file?.fileSize ?? null,
     ]
     if (id) {
+      archive(db, current, 'revised', submittedAt)
+      if (replacing && current.fileKey && !files)
+        db.prepare(
+          `INSERT INTO local_submission_archive (fileKey,submissionId,content)
+          SELECT ?,id,content FROM local_submission_files WHERE id=?`,
+        ).run(current.fileKey, id)
       db.prepare(
         'UPDATE submissions SET details=?,submittedAt=?,fileKey=?,fileName=?,fileSize=?,revision=revision+1 WHERE id=?',
       ).run(...values, id)
@@ -312,7 +385,8 @@ export function editSubmission(db, user, method, id, input, files) {
         'INSERT INTO submissions(details,submittedAt,fileKey,fileName,fileSize,id,courseworkId,studentId) VALUES(?,?,?,?,?,?,?,?)',
       ).run(...values, id, courseworkId, user.id)
     }
-    if (replacing) saveFile(db, files, 'local_submission_files', id, current?.fileKey, upload)
+    // Historical versions still reference the previous private blob.
+    if (replacing) saveFile(db, files, 'local_submission_files', id, null, upload)
   })
 }
 
@@ -324,8 +398,10 @@ export function editFeedback(db, user, method, id, input) {
     if (!entry) throw new RequestError('Submission unavailable.', 404)
     if (entry.revision !== input.revision)
       throw new RequestError('This submission changed. Reload it before grading.', 409)
+    const changedAt = new Date().toISOString()
     if (method === 'DELETE') {
       if (!entry.reviewedAt) throw new RequestError('The work has no grade to remove.', 409)
+      archive(db, entry, 'reopened', changedAt)
       db.prepare('DELETE FROM submission_feedback WHERE submissionId=?').run(id)
     } else {
       if (!Number.isInteger(input.score) || input.score < 0 || input.score > 100)
@@ -337,11 +413,12 @@ export function editFeedback(db, user, method, id, input) {
         throw new RequestError('The score must match the rubric total.')
       const comment = plainText(input.comment ?? '')
       if (comment.length > 1000) throw new RequestError('Use up to 1,000 characters for feedback.')
+      if (entry.reviewedAt) archive(db, entry, 'regraded', changedAt)
       db.prepare('INSERT OR REPLACE INTO submission_feedback VALUES(?,?,?,?)').run(
         id,
         input.score,
         comment,
-        new Date().toISOString(),
+        changedAt,
       )
       if (rubric) db.prepare('INSERT INTO graded_rubrics VALUES (?,?)').run(id, JSON.stringify(rubric))
     }

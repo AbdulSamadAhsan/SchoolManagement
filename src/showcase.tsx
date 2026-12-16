@@ -23,7 +23,7 @@ export function ShareButton({ projects }: { projects: { name: string; id: string
     warn('')
     copy(false)
   }
-  const url = location.origin + '/#showcase/' + info?.token
+  const url = location.origin + '/' + location.search + '#showcase/' + info?.token
   return (
     <>
       <button

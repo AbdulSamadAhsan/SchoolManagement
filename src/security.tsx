@@ -27,6 +27,7 @@ export function Security({ school }: Actions) {
       .catch((e) => warn(e.message))
   }, [])
   function close() {
+    if (school.enrollFactor && info?.enabled) window.location.reload()
     choose(undefined)
     if (info) set({ enabled: info.enabled, codes: info.codes })
   }

@@ -116,14 +116,10 @@ function editBook(db, method, id, input) {
   const usage =
     id &&
     db
-      .prepare(
-        'SELECT count(*) AS total,count(*)-count(returnedDate) AS borrowed FROM loans WHERE bookId=?',
-      )
+      .prepare('SELECT count(*) AS total,count(*)-count(returnedDate) AS borrowed FROM loans WHERE bookId=?')
       .get(id)
   if (previous) {
-    const reserved = db
-      .prepare("SELECT 1 FROM book_reservations WHERE bookId=? AND status='Waiting'")
-      .get(id)
+    const reserved = db.prepare("SELECT 1 FROM book_reservations WHERE bookId=? AND status='Waiting'").get(id)
     const removed = retire(
       db,
       'books',
@@ -143,8 +139,7 @@ function editBook(db, method, id, input) {
   if (isbn && !/^(?:\d{9}[\dX]|\d{13})$/.test(isbn))
     throw new RequestError('Enter a 10- or 13-character ISBN or leave the field blank.')
   const copies = count(data.copies, 'Copies', 1)
-  if (usage && copies < usage.borrowed)
-    conflict('The copy count cannot be lower than the number on loan.')
+  if (usage && copies < usage.borrowed) conflict('The copy count cannot be lower than the number on loan.')
   const duplicate = isbn
     ? db.prepare('SELECT id FROM books WHERE isbn=?').get(isbn)
     : db.prepare("SELECT id FROM books WHERE name=? AND author=? AND isbn=''").get(name, author)
@@ -248,8 +243,9 @@ function moveStock(db, method, id, input) {
   if (direction === 'out' && quantity > item.quantity)
     conflict('There is not enough stock for this withdrawal.')
   const balance = count(item.quantity + (direction === 'in' ? quantity : -quantity), 'Stock balance')
+  const stockId = nextId(db, 'stock')
   db.prepare('INSERT INTO stock (id,itemId,direction,quantity,date,note) VALUES (?,?,?,?,?,?)').run(
-    nextId(db, 'stock'),
+    stockId,
     item.id,
     direction,
     quantity,
@@ -276,6 +272,7 @@ function moveStock(db, method, id, input) {
     conflict('This withdrawal would make a past stock balance negative. Check the date and quantity.')
   db.prepare('UPDATE inventory SET quantity=? WHERE id=?').run(balance, item.id)
   return {
+    stockId,
     name: item.name,
     action: 'stock ' + (direction === 'in' ? 'increased' : 'decreased') + ' by ' + quantity,
   }
@@ -284,6 +281,8 @@ function moveStock(db, method, id, input) {
 function editItem(db, method, id, input) {
   const previous = id && getRecord(db, 'inventory', id, 'Item')
   if (previous) {
+    if (method === 'DELETE' && db.prepare('SELECT 1 FROM purchase_lines WHERE itemId=?').get(id))
+      conflict('This item has purchase history. Archive it to keep that history.')
     const history = db.prepare('SELECT 1 FROM stock WHERE itemId=?').get(id)
     const removed = retire(
       db,
@@ -302,9 +301,7 @@ function editItem(db, method, id, input) {
   const name = field(data.name, 'Item name', true)
   const location = field(data.location, 'Location')
   const minimum = count(data.minimum === undefined ? 0 : data.minimum, 'Low stock level')
-  const duplicate = db
-    .prepare('SELECT id FROM inventory WHERE name=? AND location=?')
-    .get(name, location)
+  const duplicate = db.prepare('SELECT id FROM inventory WHERE name=? AND location=?').get(name, location)
   if (duplicate && duplicate.id !== id)
     conflict('This item already exists at this location. Update or restore that record.')
   if (previous) {

@@ -1,0 +1,33 @@
+.hr-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 15px;
+}
+.hr-history {
+  flex-basis: 100%;
+  min-width: 0;
+}
+.hr-history summary {
+  color: var(--green);
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 650;
+}
+.hr-history > div {
+  margin-top: 12px;
+  padding: 16px;
+  background: var(--faint);
+  border-radius: 12px;
+  display: grid;
+  gap: 12px;
+  font-size: 14px;
+}
+.hr-records .treasury-metrics button {
+  white-space: normal;
+  text-align: left;
+}
+@media (max-width: 500px) {
+  .hr-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

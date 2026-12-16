@@ -11,6 +11,7 @@ import { edit as editAttendance } from './attendance.mjs'
 import { edit as editStaff } from './staff.mjs'
 import { edit as editPeriod } from './timetable.mjs'
 import { RequestError, field } from './validation.mjs'
+import { sessionToken } from './school-scope.mjs'
 
 export const schema = `
   CREATE TABLE IF NOT EXISTS attendance_window (
@@ -215,7 +216,7 @@ function originFor(req) {
     'Use this school’s secure website for passkeys.',
     403,
   )
-  const token = req.headers.cookie?.match(/(?:^|;\s*)classwell_auth=([0-9a-f]{64})(?:;|$)/)?.[1]
+  const token = sessionToken(req)
   assert(token, 'Sign in again.', 401)
   return { origin: url.origin, rpID: url.hostname, authHash: digest(token) }
 }

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { authorize } from './control.mjs'
 import { nextId, transaction } from './database.mjs'
 import { field, RequestError } from './validation.mjs'
 
@@ -111,8 +112,8 @@ export function track(db, input, req, files) {
 }
 
 export async function manage(db, user, method, id, input, files) {
-  if (user?.role !== 'admin' || user.id.startsWith('OFC-'))
-    throw new RequestError('Administrator access required.', 403)
+  if (user?.role !== 'admin') throw new RequestError('Administrator access required.', 403)
+  authorize(db, user, 'intakefile', method, input || {}, id)
   const row =
     id &&
     db

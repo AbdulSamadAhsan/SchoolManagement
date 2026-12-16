@@ -471,8 +471,8 @@ function Information({ school, open, navigate, about }: { about: boolean } & Act
                 <div>
                   <h3>How do I give someone access?</h3>
                   <p>
-                    Set a unique email address and a six-character password when adding or editing a person.
-                    For a parent, link the students they should see.
+                    Set a unique email address and a password that meets school policy when adding or editing
+                    a person. For a parent, link the students they should see.
                   </p>
                 </div>
               </>
@@ -543,9 +543,7 @@ function Information({ school, open, navigate, about }: { about: boolean } & Act
                 )}
                 <div>
                   <h3>How do I change my password?</h3>
-                  <p>
-                    Open Settings. Enter your current password and a new six-character password, then save.
-                  </p>
+                  <p>Open Settings. Enter your current password and a new password, then save.</p>
                 </div>
               </>
             )}

@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["ClasswellTransportModule"] },
+  "android": { "modules": ["expo.modules.classwelltransport.ClasswellTransportModule"] }
+}

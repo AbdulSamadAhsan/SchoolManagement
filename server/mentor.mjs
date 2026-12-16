@@ -2,6 +2,7 @@ import { nextId, transaction } from './database.mjs'
 import { field, RequestError } from './validation.mjs'
 import { schoolDate } from './academics.mjs'
 import { localCoach } from './mentor-local.mjs'
+import { primarySchool } from './school-scope.mjs'
 
 export const schema = `
   CREATE TABLE IF NOT EXISTS mentor_goals(
@@ -38,6 +39,7 @@ const active = `EXISTS (SELECT 1 FROM (${eligible}) p WHERE p.studentId=m.studen
 function enabled(db, env) {
   return (
     db.prepare('SELECT mode FROM school').get()?.mode === 'live' &&
+    primarySchool(db) &&
     env.CLASSWELL_AI === 'openai' &&
     Boolean(env.OPENAI_API_KEY?.trim())
   )

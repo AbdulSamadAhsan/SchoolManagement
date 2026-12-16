@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Smartphone, Globe, Download } from 'lucide-react'
-import type { Actions } from './model'
+import { accessible, type Actions } from './model'
 type InstallPrompt = Event & { prompt: () => Promise<void> }
 let offer: InstallPrompt | undefined
 export function registerApp() {
@@ -88,8 +88,8 @@ export function Mobile({ school, navigate }: Actions) {
           Sign-in and school records need an internet connection.{' '}
           {school.user.role === 'student' &&
             'Save study materials in your offline library to read them without a connection.'}
-          Manage alerts in Notification center. Push alerts require a supported device and an enabled school
-          provider.
+          {accessible(school.user, 'dispatch') &&
+            'Manage alerts in Notification center. Push alerts require a supported device and an enabled school provider.'}
         </p>
         <div className="device-row">
           {school.user.role === 'student' && (
@@ -97,7 +97,7 @@ export function Mobile({ school, navigate }: Actions) {
               Offline library
             </button>
           )}
-          {(!school.user.pages || school.user.pages.includes('dispatch')) && (
+          {accessible(school.user, 'dispatch') && (
             <button className="secondary" onClick={() => navigate('dispatch')}>
               Notification center
             </button>

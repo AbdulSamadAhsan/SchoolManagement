@@ -1,4 +1,4 @@
-import { edit as editAttendance } from './attendance.mjs'
+import { edit as editAttendance, readApprovedLeave } from './attendance.mjs'
 import { transaction } from './database.mjs'
 import { edit as editExam } from './exams.mjs'
 import { field, RequestError } from './validation.mjs'
@@ -96,6 +96,7 @@ export function readTeaching(db, teacherId) {
     subjects: [...subjects.values()],
     students,
     attendance,
+    approvedLeave: students.length ? readApprovedLeave(db, teacherId) : [],
     lockedDates,
     exams,
     periods,

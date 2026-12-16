@@ -1,0 +1,199 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import test from 'node:test'
+import { openDatabase } from './database.mjs'
+import { editRecord } from './records.mjs'
+import * as dispatch from './dispatch.mjs'
+import * as connect from './connect.mjs'
+import { edit, read } from './fleet.mjs'
+
+const admin = { role: 'admin', id: 'ADM-001' }
+const driver = { role: 'transporter', id: 'DRV-001' }
+const parent = { role: 'parent', id: 'PAR-001' }
+const student = { role: 'student', id: 'STU-001' }
+const day = (n = 0) => new Date(Date.now() + 86400000 * n).toISOString().slice(0, 10)
+const vehicleId = 'VEH-001',
+  routeId = 'RTE-001',
+  stopId = 'STP-001',
+  studentId = 'STU-001'
+const ride = { vehicleId, routeId, stopId, studentId, day: day(), leg: 'pickup' }
+const other = { ...ride, stopId: 'STP-002', studentId: 'STU-031' }
+
+function setup(t) {
+  const hash = '0'.repeat(32) + ':' + '0'.repeat(128)
+  const db = openDatabase({
+    dbPath: ':memory:',
+    demo: true,
+    bootstrap: { admin: hash, teacher: hash, student: hash, parent: hash, transporter: hash },
+  })
+  t.after(() => db.close())
+  const add = (k, data) => editRecord(db, 'POST', k, null, data)
+  add('vehicles', { name: 'Shuttle', plate: '123', driver: 'Alex', capacity: 45 })
+  add('vehicles', { name: 'Out of scope', plate: '456', capacity: 25 })
+  add('routes', {
+    name: 'North',
+    vehicleId,
+    stops: [
+      { name: 'Park', pickup: '07:00', dropoff: '15:30' },
+      { name: 'Lake', pickup: '07:20', dropoff: '15:15' },
+      { name: 'Church', pickup: '07:30', dropoff: '15:00' },
+    ],
+  })
+  add('routes', { name: 'South', vehicleId: 'VEH-002', stops: [{ name: 'Mall' }] })
+  add('riders', { routeId, stopId, studentId })
+  add('riders', { routeId, stopId: other.stopId, studentId: other.studentId })
+  db.prepare('INSERT INTO transporter_routes VALUES (?,?)').run(driver.id, routeId)
+  const post = (user, action, args = {}) => edit(db, user, 'POST', 'fleet', null, { ...args, action })
+  const view = (user) => read(db, user).fleet
+  const send = (action, input) => dispatch.edit(db, driver, 'POST', 'dispatch', null, { ...input, action })
+  const start = () => {
+    connect.edit(db, driver, 'PATCH', 'tracking', routeId, {
+      action: 'start',
+      vehicleId,
+      leg: 'pickup',
+      lease: randomUUID(),
+      latitude: 0,
+      longitude: 0,
+      accuracy: 2,
+      capturedAt: Date.now(),
+    })
+    return connect.readDetail(db, driver, 'tracking', routeId).position.id
+  }
+  return { db, post, view, start, send }
+}
+test('linked rides can be cancelled and restored for one day and leg only', (t) => {
+  const { db, post, view } = setup(t)
+  assert.equal(view(student), undefined)
+  assert.equal(view(parent).routes.length, 1)
+  assert.equal(view(parent).vehicles, undefined)
+  assert.equal(view(parent).sos, undefined)
+  assert.equal(view(parent).routes[0].plans.pickup.visits.length, 1)
+  assert.doesNotMatch(JSON.stringify(view(parent)), /Lake|Church|STU-031/)
+  assert.throws(() => post(parent, 'cancel', other), { status: 403 })
+  assert.throws(() => post(parent, 'confirm', ride), { status: 403 })
+  assert.throws(() => post(driver, 'cancel', ride), { status: 403 })
+  assert.throws(() => post(parent, 'cancel', { ...ride, day: day(-1) }), { status: 400 })
+  post(parent, 'cancel', { ...ride, day: day(1) })
+  post(parent, 'cancel', ride)
+  assert.equal(view(driver).routes[0].marks.length, 2)
+  assert.equal(view(driver).alerts.length, 1)
+  assert.throws(() => post(driver, 'confirm', ride), { status: 409 })
+  assert.throws(() => post(driver, 'restore', ride), { status: 409 })
+  post(driver, 'confirm', { ...ride, leg: 'dropoff' })
+  post(parent, 'restore', ride)
+  post(driver, 'confirm', ride)
+  assert.throws(() => post(parent, 'cancel', ride), { status: 409 })
+  assert.throws(() => post(driver, 'close', ride), { status: 409 })
+  post(driver, 'no-show', other)
+  post(driver, 'restore', other)
+  post(driver, 'no-show', other)
+  post(driver, 'close', ride)
+  const run = view(driver).routes[0].runs[0]
+  assert.equal(run.confirmed, 1)
+  assert.equal(run.missing, 1)
+  assert.equal(view(parent).routes[0].runs[0].missing, undefined)
+  assert.throws(() => post(driver, 'restore', other), { status: 409 })
+  db.prepare('DELETE FROM parent_students WHERE parentId=?').run(parent.id)
+  assert.deepEqual(view(parent).routes, [])
+  assert.throws(() => post(parent, 'restore', { ...ride, day: day(1) }), { status: 403 })
+})
+test('route order, arrival prediction, cancelled GPS checks, dispatch reconciliation and coordinate-free history', (t) => {
+  const { db, post, view, start, send } = setup(t)
+  const plan = (user) => view(user).routes[0].plans.pickup
+  assert.equal(plan(driver).visits[0].time, '07:00')
+  assert.equal(plan(parent).visits[0].eta, null)
+  for (const [stopId, lon] of [
+    ['STP-001', 0],
+    ['STP-002', 0.04],
+    ['STP-003', 0.01],
+  ])
+    dispatch.edit(db, admin, 'POST', 'dispatch', null, {
+      action: 'pin',
+      routeId,
+      stopId,
+      lat: 0,
+      lon,
+      radius: 100,
+    })
+  assert.deepEqual(
+    plan(driver).visits.map((s) => s.name),
+    ['Park', 'Church', 'Lake'],
+  )
+  assert.ok(plan(driver).saved > 0)
+  const tripId = start()
+  assert.equal(plan(parent).visits[0].eta, 0)
+  assert.equal(view(parent).routes[0].plans.dropoff.visits[0].eta, null)
+  post(parent, 'cancel', ride)
+  dispatch.arrivals(db, routeId)
+  assert.equal(dispatch.read(db, parent).dispatch.items.length, 0)
+  assert.throws(() => send('trip', { ...ride, event: 'pickup', tripId }), { status: 409 })
+  post(parent, 'restore', ride)
+  send('trip', { ...ride, event: 'pickup', tripId })
+  assert.throws(() => post(driver, 'no-show', ride), { status: 409 })
+  assert.equal(view(driver).routes[0].marks[0].status, 'confirmed')
+  db.prepare('UPDATE bus_positions SET updatedAt=?').run(Date.now() - 76000)
+  assert.equal(view(driver).routes[0].signal, 'Location expired')
+  assert.equal(plan(driver).visits[0].eta, null)
+  connect.edit(db, driver, 'PATCH', 'tracking', routeId, { action: 'stop', tripId })
+  const session = view(driver).routes[0].sessions[0]
+  assert.equal(session.pickups, 1)
+  assert.equal(session.arrivals, 1)
+  assert.doesNotMatch(JSON.stringify(view(driver)), /latitude|longitude|lease/)
+  assert.equal(view(parent).routes[0].sessions, undefined)
+})
+test('ordered mileage, upkeep reminders, document revisions and expiry by vehicle and current driver', (t) => {
+  const { db, post, view } = setup(t)
+  const fuel = { vehicleId, kind: 'Fuel', day: day(), km: 10000, litres: 45.5, costMinor: 9000 }
+  assert.throws(() => post(driver, 'log', { ...fuel, vehicleId: 'VEH-002' }), { status: 403 })
+  assert.throws(() => post(driver, 'log', { ...fuel, costMinor: 0 }), { status: 400 })
+  assert.throws(() => post(parent, 'log', fuel), { status: 403 })
+  post(driver, 'log', fuel)
+  assert.throws(() => post(driver, 'log', { ...fuel, km: 9900 }), { status: 409 })
+  assert.throws(() => post(driver, 'log', { ...fuel, day: day(-1), km: 10100 }), { status: 409 })
+  post(driver, 'log', { ...fuel, kind: 'Service', note: 'Oil changed', nextKm: 10400, nextDay: day(180) })
+  post(admin, 'log', { ...fuel, kind: 'Inspection', note: 'Passed', nextDay: day(3) })
+  const docs = { vehicleId, driver: 'Alex', revision: 0, licence: day(-1), insurance: day(30) }
+  post(driver, 'documents', docs)
+  assert.throws(() => post(driver, 'documents', docs), { status: 409 })
+  const [vehicle] = view(driver).vehicles
+  assert.equal(vehicle.logs.length, 3)
+  assert.equal(vehicle.reminders.length, 4)
+  db.prepare('UPDATE vehicles SET driver=? WHERE id=?').run('Casey', vehicleId)
+  assert.equal(view(driver).vehicles[0].licence, '')
+})
+test('SOS is in-app only and restricted to the assigned driver and office', (t) => {
+  const { db, post, view } = setup(t)
+  assert.throws(() => post(driver, 'contact', { phone: '12345678' }), { status: 403 })
+  post(admin, 'contact', { phone: '+1 (202) 555-0140' })
+  assert.equal(view(driver).phone, '+12025550140')
+  assert.equal(view(parent).phone, undefined)
+  assert.throws(() => post(driver, 'sos', { routeId: 'RTE-002' }), { status: 403 })
+  post(driver, 'sos', { routeId, note: 'Vehicle stopped' })
+  assert.throws(() => post(driver, 'sos', { routeId }), { status: 409 })
+  assert.equal(view(admin).alerts[0].detail, 'Vehicle stopped')
+  assert.equal(dispatch.claim(db).length, 0)
+  assert.throws(() => post(driver, 'acknowledge', { alertId: 1 }), { status: 403 })
+  post(admin, 'acknowledge', { alertId: 1 })
+  assert.ok(view(driver).sos[0].acknowledged)
+  assert.equal(view(admin).alerts.length, 0)
+  db.exec('DELETE FROM transporter_routes')
+  assert.deepEqual(view(driver).vehicles, [])
+  assert.deepEqual(view(driver).routes, [])
+  assert.deepEqual(view(driver).sos, [])
+  assert.throws(() => post(driver, 'sos', { routeId }), { status: 403 })
+})
+
+test('a fleet office grant is rechecked on every read and write', (t) => {
+  const { db, view, post } = setup(t)
+  const staff = { role: 'admin', id: 'OFC-101' }
+  db.exec(`
+ INSERT INTO users(id,name,role) VALUES('OFC-101','Coordinator','admin');
+ INSERT INTO access_roles(id,name,grants) VALUES('OFF-1','Coordinators','["fleet"]');
+ INSERT INTO office_members(userId,roleId,enabled) VALUES('OFC-101','OFF-1',1);
+ `)
+  assert.equal(view(staff).routes.length, 2)
+  post(staff, 'confirm', ride)
+  db.exec(`UPDATE access_roles SET grants='["library"]' WHERE id='OFF-1'`)
+  assert.equal(view(staff), undefined)
+  assert.throws(() => post(staff, 'confirm', other), { status: 403 })
+})

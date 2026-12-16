@@ -109,3 +109,36 @@
 .meeting-join:hover {
   text-decoration: underline;
 }
+
+.meeting-slots {
+  margin-bottom: 18px;
+}
+.meeting-slots .meeting-tools {
+  justify-content: space-between;
+}
+.meeting-slots .secondary {
+  flex-shrink: 0;
+}
+.meeting-slot-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(265px, 100%), 1fr));
+  padding: 0 var(--meeting-pad) var(--meeting-pad);
+  gap: 12px;
+}
+.meeting-slot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  background: var(--faint);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.meeting-slot > div {
+  display: grid;
+  gap: 4px;
+}
+.meeting-slot button {
+  flex-shrink: 0;
+}

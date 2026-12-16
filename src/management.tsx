@@ -11,6 +11,7 @@ import {
 } from './model'
 import { Modal, Popup } from './ui'
 import { SubmitForm } from './forms'
+import { displayAmount } from './billing'
 import { Transport } from './transport'
 import { Attendance } from './attendance'
 import { StudentFees } from './student-fees'
@@ -48,7 +49,7 @@ function dateLabel(date: string) {
 type SessionDialog =
   { mode: 'edit'; session?: AcademicSession } | { mode: 'remove'; session: AcademicSession }
 
-function AcademicSessions({ school, write }: Actions) {
+function AcademicSessions({ school, write, navigate }: Actions) {
   const sessions = [...(school.academicSessions || [])].sort(
     (a, b) => Number(b.active) - Number(a.active) || b.startDate.localeCompare(a.startDate),
   )
@@ -92,6 +93,11 @@ function AcademicSessions({ school, write }: Actions) {
               The active year opens by default. Choose Manage fees to open a year's charges and payments
               without changing the active session.
             </p>
+            {school.carry && (
+              <button className="text-btn" onClick={() => navigate('carry')}>
+                Automatic fee carry-forward · {school.carry.enabled ? 'On' : 'Off'} <ArrowRight />
+              </button>
+            )}
           </div>
         </div>
         {!!error && (
@@ -355,6 +361,12 @@ export function Management({
       </div>
     )
   const View = financial ? null : modules[page]
+  const carried =
+    page === 'fees' &&
+    session.active &&
+    actions.school.carry?.links
+      .filter((l) => l.sessionId === session.id)
+      .reduce((sum, l) => sum + l.balanceMinor, 0)
   return (
     <>
       <div className="page-head management-heading">
@@ -389,6 +401,13 @@ export function Management({
           </select>
         </label>
       </div>
+      {!!carried && (
+        <div className="school-alerts">
+          <button onClick={() => actions.navigate('carry')}>
+            Earlier sessions · {displayAmount(carried)} outstanding in carried fees <ArrowRight />
+          </button>
+        </div>
+      )}
       {View ? (
         <View key={session.id} session={session} onPendingChange={onPendingChange} {...actions} />
       ) : (

@@ -105,9 +105,9 @@ function AccountEditor({
               name="password"
               required={!account}
               autoComplete="new-password"
-              pattern="[^\s]{6}"
-              title="Use exactly six characters without spaces."
-              placeholder={account ? 'Leave blank to keep current' : 'Six characters without spaces'}
+              pattern="[^\s]{6,128}"
+              title="Follow the school password policy. The default is six characters."
+              placeholder={account ? 'Leave blank to keep current' : 'Follow school policy'}
             />
           </label>
           <label>
@@ -189,8 +189,8 @@ function AccountEditor({
         )}
         {account && enabled && (
           <small>
-            Changing the email or password signs this transporter out. Use six characters without spaces for a
-            new password.
+            Changing the email or password signs this transporter out. The default password length is six
+            characters.
           </small>
         )}
       </SubmitForm>

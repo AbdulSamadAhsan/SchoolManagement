@@ -1,5 +1,6 @@
 import { nextId, transaction } from './database.mjs'
 import { field, RequestError } from './validation.mjs'
+import { primarySchool } from './school-scope.mjs'
 export { lectures } from './studio-video.mjs'
 
 export const schema = `
@@ -34,7 +35,11 @@ export const schema = `
  );
 `
 function provider(db) {
-  return db.prepare('SELECT mode FROM school').get()?.mode === 'live' && !!process.env.BRAVE_SEARCH_API_KEY
+  return (
+    db.prepare('SELECT mode FROM school').get()?.mode === 'live' &&
+    primarySchool(db) &&
+    !!process.env.BRAVE_SEARCH_API_KEY
+  )
 }
 export function read(db, user) {
   if (user.role !== 'teacher') return {}

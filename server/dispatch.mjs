@@ -1,7 +1,9 @@
 import { field, RequestError } from './validation.mjs'
 import { transaction } from './sqlite.mjs'
+import { schedulerEnabled } from './school-scope.mjs'
 import { channels, validateSubscription, preview } from './dispatch-delivery.mjs'
 import { transporterRouteIds } from './connect.mjs'
+import { confirmDispatch } from './fleet.mjs'
 import { balances } from './online.mjs'
 import { read as settings } from './settings.mjs'
 export { deliver } from './dispatch-delivery.mjs'
@@ -313,9 +315,13 @@ function track(db, trip, stop, event, studentId = '', manual = false) {
     .prepare(
       `SELECT child.id,child.name,p.parentId FROM riders r
  JOIN users child ON child.id=r.studentId JOIN parent_students p ON p.studentId=child.id
- WHERE r.stopId=? AND (?='' OR r.studentId=?)`,
+ WHERE r.stopId=? AND (?='' OR r.studentId=?)
+ AND NOT EXISTS (
+   SELECT 1 FROM fleet_sessions f JOIN fleet_rides m ON f.routeId=m.routeId
+   AND f.leg=m.leg AND m.day=? WHERE f.tripId=? AND ?='arrival' AND m.stopId=r.stopId
+   AND m.studentId=r.studentId AND m.status IN ('cancelled','no-show'))`,
     )
-    .all(stop.id, studentId, studentId)
+    .all(stop.id, studentId, studentId, date(now), tripId, event)
   for (const rider of riders) {
     const parent = { role: 'parent', id: rider.parentId }
     const detail =
@@ -400,6 +406,7 @@ function transport(db, user, input) {
       'Student is not assigned to this stop.',
       409,
     )
+  if (studentId) confirmDispatch(db, user, stop.routeId, event, studentId, stop.id)
   track(db, trip, stop, event, studentId, true)
 }
 
@@ -578,7 +585,7 @@ export function read(db, user) {
         'SELECT t.* FROM dispatch_trips t JOIN bus_positions b ON b.id=t.tripId WHERE b.updatedAt>? AND b.startedAt>?',
       )
       .all(now - 75000, now - 7200000)
-    dispatch.automatized = !!process.env.CRON_SECRET
+    dispatch.automatized = schedulerEnabled(db)
   }
   return { dispatch }
 }

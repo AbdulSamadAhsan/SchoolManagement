@@ -84,14 +84,14 @@ export function RecoveryDialog({ email, demo, close }: { email: string; demo: bo
               required
               name="password"
               type="password"
-              maxLength={6}
+              maxLength={128}
               autoComplete="new-password"
-              placeholder="6 characters"
+              placeholder="Follow school policy"
             />
           </label>
           <label>
             Confirm password
-            <input required name="confirm" type="password" maxLength={6} autoComplete="new-password" />
+            <input required name="confirm" type="password" maxLength={128} autoComplete="new-password" />
           </label>
         </SubmitForm>
       )}

@@ -154,7 +154,7 @@ function admission(db, method, id, input, now) {
     throw new RequestError('Verify or remove the uploaded documents before enrollment.', 409)
   const selected = input.classId === undefined ? current.classId : input.classId
   const target = field(selected, 'Class') ? classroom(db, selected) : null
-  const { email, password } = accountFields({ name, email: current.email, password: input.password })
+  const { email, password } = accountFields({ name, email: current.email, password: input.password }, {}, db)
   if (email && db.prepare('SELECT 1 FROM users WHERE email=?').get(email)) {
     throw new RequestError('That student email is already in the directory. Edit the application first.', 409)
   }

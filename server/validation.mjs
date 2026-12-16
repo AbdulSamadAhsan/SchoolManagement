@@ -78,7 +78,7 @@ export function checkCredentials(db, user, password, { failures, email, role } =
   return false
 }
 
-export function accountFields(input, current = {}) {
+export function accountFields(input, current = {}, db) {
   const name = field(input.name === undefined ? current.name : input.name, 'Name', true)
   const email =
     field(input.email === undefined ? current.email : input.email, 'Email', false, 254).toLowerCase() || null
@@ -87,7 +87,19 @@ export function accountFields(input, current = {}) {
   }
   let password = current.password || null
   if (input.password != null && input.password !== '') {
-    if (typeof input.password !== 'string' || !/^[^\s\p{Cc}\p{Cs}]{6}$/u.test(input.password)) {
+    const rule = db?.prepare('SELECT minimum,complex FROM auth_policy WHERE id=1').get()
+    if (rule?.minimum > 6) {
+      if (
+        typeof input.password !== 'string' ||
+        !new RegExp('^[^\\s\\p{Cc}\\p{Cs}]{' + rule.minimum + ',128}$', 'u').test(input.password)
+      )
+        throw new RequestError('Use ' + rule.minimum + ' to 128 characters without spaces for the password.')
+      if (
+        rule.complex &&
+        !(/[a-z]/.test(input.password) && /[A-Z]/.test(input.password) && /[0-9]/.test(input.password))
+      )
+        throw new RequestError('Include uppercase, lowercase and a number in the password.')
+    } else if (typeof input.password !== 'string' || !/^[^\s\p{Cc}\p{Cs}]{6}$/u.test(input.password)) {
       throw new RequestError('Use exactly six characters without spaces for the password.')
     }
     const salt = randomBytes(16).toString('hex')

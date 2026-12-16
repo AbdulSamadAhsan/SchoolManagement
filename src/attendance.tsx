@@ -100,6 +100,11 @@ function Register({ school, session, write, open, onPendingChange }: ManagementP
     () => new Set(school.teaching?.lockedDates.filter((r) => r.date === date).map((r) => r.studentId)),
     [school.teaching?.lockedDates, date],
   )
+  const approved = new Set(
+    (school.teaching?.approvedLeave ?? school.approvedLeave ?? [])
+      .filter((leave) => leave.startDate <= date && leave.endDate >= date)
+      .map((leave) => leave.studentId),
+  )
 
   const pending = dirty || saving
   useEffect(() => {
@@ -126,11 +131,13 @@ function Register({ school, session, write, open, onPendingChange }: ManagementP
       const mark = saved.get(student.id)
       const elsewhere = locked.has(student.id) || (mark && mark.classId !== classId)
       const status = changes.has(student.id) ? changes.get(student.id)! : (mark?.status ?? null)
-      return { student, status, elsewhere }
+      const unmarked = !elsewhere && !mark && !changes.has(student.id)
+      return { student, status, elsewhere, unmarked, onLeave: approved.has(student.id) }
     })
   const marks = roster.filter((row) => !row.elsewhere).map((row) => row.status)
   const visible = roster.filter(({ student }) => matches(student, query))
-  const editable = visible.filter((row) => !row.elsewhere)
+  const suggestions = visible.filter((row) => row.unmarked && row.onLeave)
+  const available = visible.filter((row) => row.unmarked && !row.onLeave)
 
   function reset() {
     setChanges(new Map())
@@ -283,10 +290,11 @@ function Register({ school, session, write, open, onPendingChange }: ManagementP
               </label>
               <button
                 className="secondary"
-                disabled={saving || editable.every((row) => row.status === 'present')}
+                disabled={saving || !available.length}
+                title="Fill unmarked students without approved leave"
                 onClick={() =>
                   mark(
-                    editable.map((row) => row.student.id),
+                    available.map((row) => row.student.id),
                     'present',
                   )
                 }
@@ -299,6 +307,26 @@ function Register({ school, session, write, open, onPendingChange }: ManagementP
                 {saving ? 'Saving…' : 'Save attendance'}
               </button>
             </div>
+            {!!suggestions.length && (
+              <div className="att-suggestions">
+                <span>
+                  {suggestions.length} {suggestions.length === 1 ? 'student has' : 'students have'} approved
+                  leave. Mark all present skips them.
+                </span>
+                <button
+                  className="text-btn"
+                  disabled={saving}
+                  onClick={() =>
+                    mark(
+                      suggestions.map((row) => row.student.id),
+                      'excused',
+                    )
+                  }
+                >
+                  Mark excused ({suggestions.length})
+                </button>
+              </div>
+            )}
             {dirty && (
               <div className="att-changes">
                 <span>
@@ -316,7 +344,7 @@ function Register({ school, session, write, open, onPendingChange }: ManagementP
             )}
           </div>
           {visible.length ? (
-            visible.map(({ student, status, elsewhere }) => {
+            visible.map(({ student, status, elsewhere, unmarked, onLeave }) => {
               const otherClass = elsewhere && classes.find((c) => c.id === saved.get(student.id)?.classId)
               return (
                 <div key={student.id} className="att-row">
@@ -328,6 +356,11 @@ function Register({ school, session, write, open, onPendingChange }: ManagementP
                         {student.id}
                         {student.classId !== classId && ' · Former student'}
                       </small>
+                      {onLeave && !elsewhere && (
+                        <small className="att-leave">
+                          Approved leave{unmarked && ' · Excused suggested'}
+                        </small>
+                      )}
                     </div>
                   </div>
                   {otherClass ? (

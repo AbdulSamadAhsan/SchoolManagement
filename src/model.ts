@@ -1,3 +1,11 @@
+import { schoolHeaders, schoolCode } from './school-code'
+import type { OperationsState } from './operations'
+import type { FleetState } from './fleet'
+import type { AssessmentState } from './assessment'
+import type { WellbeingState } from './wellbeing'
+import type { PersonnelState } from './personnel'
+import type { PurchasingState } from './purchasing'
+import type { CarryState } from './carry'
 import type { StudioState } from './studio'
 import type { TreasuryState } from './treasury'
 import type { MentorState } from './mentor'
@@ -151,6 +159,66 @@ export const portalPages = {
 export type PortalPage = keyof typeof portalPages
 export const isPortalPage = (page: string): page is PortalPage => Object.hasOwn(portalPages, page)
 export const officePages = {
+  fleet: {
+    title: 'Fleet & trips',
+    icon: BusFront,
+    roles: ['admin', 'transporter', 'parent'],
+    keywords: 'sos route bus transportation cancellation ETA fuel log',
+  },
+  assessment: {
+    title: 'Exam review',
+    icon: FileCheck2,
+    roles: ['admin', 'teacher', 'student', 'parent'],
+    keywords: 'exams appeal publish recheck accommodation extra time',
+  },
+  wellbeing: {
+    title: 'Health & wellbeing',
+    icon: HeartHandshake,
+    roles: ['admin', 'student', 'parent'],
+    keywords: 'nurse clinic medical records health medication counseling discipline hostel',
+  },
+  personnel: {
+    title: 'Employee records',
+    icon: ContactRound,
+    roles: ['admin'],
+    keywords: 'hr human resources contracts employee performance',
+  },
+  purchasing: {
+    title: 'Purchasing',
+    icon: ReceiptText,
+    roles: ['admin'],
+    keywords: 'suppliers purchase orders stock deliveries',
+  },
+  carry: {
+    title: 'Fee carry-forward',
+    icon: ArrowRightLeft,
+    roles: ['admin'],
+    keywords: 'balances sessions due unpaid',
+  },
+  graduates: {
+    title: 'Alumni portal',
+    icon: GraduationCap,
+    roles: ['admin'],
+    keywords: 'graduate transcript alumni requests',
+  },
+  network: {
+    title: 'School network',
+    icon: Building2,
+    roles: ['admin'],
+    keywords: 'super admin multi school',
+  },
+  policy: {
+    title: 'Security policy',
+    icon: ShieldCheck,
+    roles: ['admin'],
+    keywords: 'biometric attendance terminals password policy MFA',
+  },
+  oversight: {
+    title: 'School overview',
+    icon: ChartPie,
+    roles: ['admin'],
+    keywords: 'principal oversight branch overview',
+  },
   assistant: {
     title: 'Classwell AI',
     icon: BotMessageSquare,
@@ -512,6 +580,7 @@ export const adminGroups: { title: string; pages: Exclude<Page, 'activity'>[] }[
       'calendar',
       'academics',
       'generate',
+      'assessment',
       'checkin',
     ],
   },
@@ -525,12 +594,29 @@ export const adminGroups: { title: string; pages: Exclude<Page, 'activity'>[] }[
       'promotions',
       'transfers',
       'alumni',
+      'graduates',
       'idcards',
       'certificates',
     ],
   },
-  { title: 'Staff', pages: ['staffattendance', 'payroll', 'payouts', 'leave', 'recruitment', 'substitutes'] },
-  { title: 'Finance', pages: ['fees', 'online', 'reminders', 'finance', 'approvals', 'budgets', 'wallet'] },
+  {
+    title: 'Staff',
+    pages: ['staffattendance', 'personnel', 'payroll', 'payouts', 'leave', 'recruitment', 'substitutes'],
+  },
+  {
+    title: 'Finance',
+    pages: [
+      'fees',
+      'carry',
+      'purchasing',
+      'online',
+      'reminders',
+      'finance',
+      'approvals',
+      'budgets',
+      'wallet',
+    ],
+  },
   {
     title: 'Campus',
     pages: [
@@ -539,6 +625,7 @@ export const adminGroups: { title: string; pages: Exclude<Page, 'activity'>[] }[
       'transporters',
       'tracking',
       'transportReports',
+      'fleet',
       'library',
       'inventory',
       'hostel',
@@ -546,12 +633,15 @@ export const adminGroups: { title: string; pages: Exclude<Page, 'activity'>[] }[
       'studentlife',
     ],
   },
-  { title: 'Family support', pages: ['concerns', 'consents', 'alerts', 'safety'] },
+  { title: 'Family support', pages: ['wellbeing', 'concerns', 'consents', 'alerts', 'safety'] },
   {
     title: 'Administration',
     pages: [
       'notices',
+      'oversight',
       'analytics',
+      'network',
+      'policy',
       'excel',
       'branding',
       'site',
@@ -674,6 +764,13 @@ export interface State
     MentorState,
     DispatchState,
     TransportReportsState,
+    OperationsState,
+    FleetState,
+    AssessmentState,
+    WellbeingState,
+    PersonnelState,
+    PurchasingState,
+    CarryState,
     GovernanceState {
   transporters?: {
     id: string
@@ -699,6 +796,7 @@ export interface State
   academicSessions?: AcademicSession[]
   activeSessionName?: string
   teaching?: {
+    approvedLeave?: { studentId: string; startDate: string; endDate: string }[]
     session: AcademicSession
     students: Omit<Student, 'email'>[]
     subjects: Subject[]
@@ -723,6 +821,7 @@ export interface State
     transport: StudentTransport | null
   }
   attendance?: AttendanceRecord[]
+  approvedLeave?: { studentId: string; startDate: string; endDate: string }[]
   teacherAttendance?: TeacherAttendanceRecord[]
   payroll?: PayrollRecord[]
   events?: SchoolEvent[]
@@ -790,6 +889,7 @@ export function schoolYear(school: School) {
   return school.academicSessions?.find((s) => s.active)?.name || school.activeSessionName || academicYear
 }
 export function accessible(user: User, kind: Page) {
+  if (kind === 'network' && schoolCode) return false
   if (user.role === 'transporter')
     return kind === 'dashboard' || (isOfficePage(kind) && officePages[kind].roles.includes(user.role))
   if (user.pages) return ['security', 'mobile', 'dashboard'].includes(kind) || user.pages.includes(kind)
@@ -848,7 +948,7 @@ export async function request<T = State>(url: string, data?: object, method = 'G
   try {
     result = await fetch('/api/' + url, {
       method,
-      headers: data ? { 'Content-Type': 'application/json' } : {},
+      headers: data ? { ...schoolHeaders, 'Content-Type': 'application/json' } : schoolHeaders,
       body: data ? JSON.stringify(data) : undefined,
     })
   } catch {
@@ -859,7 +959,9 @@ export async function request<T = State>(url: string, data?: object, method = 'G
   const body = await result.json().catch(() => null)
   if (!result.ok || !body) {
     if (result.status === 401 && url !== 'login') window.location.reload()
-    throw new Error(body?.error || 'Something went wrong. Please try again.')
+    throw Object.assign(new Error(body?.error || 'Something went wrong. Please try again.'), {
+      status: result.status,
+    })
   }
   return body
 }

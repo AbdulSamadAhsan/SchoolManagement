@@ -1,6 +1,7 @@
 import { randomBytes, createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { accountFields, checkCredentials, RequestError, field } from './validation.mjs'
 import { transaction } from './sqlite.mjs'
+import { primarySchool } from './school-scope.mjs'
 
 export const schema = `
  CREATE TABLE IF NOT EXISTS auth_factors(
@@ -210,7 +211,7 @@ export async function recover(db, input, demo, files) {
     )
     .get(email)
   if (input.action === 'send') {
-    if (demo || !process.env.RESEND_API_KEY || !process.env.EMAIL_FROM)
+    if (demo || !primarySchool(db) || !process.env.RESEND_API_KEY || !process.env.EMAIL_FROM)
       throw new RequestError(
         'Email recovery is unavailable here. Use a saved recovery code or contact your school.',
         409,
@@ -239,12 +240,13 @@ export async function recover(db, input, demo, files) {
   const saved = db.prepare('SELECT 1 FROM auth_rescue WHERE userId=? AND digest=?').get(user.id, hash(code))
   const emailed =
     !demo &&
+    primarySchool(db) &&
     db
       .prepare('SELECT 1 FROM auth_email WHERE userId=? AND digest=? AND expires>?')
       .get(user.id, hash(code), now())
   if (!saved && !emailed) fail(db, user.id, 'recovery')
   if (!input.password) throw new RequestError('Enter a new password.')
-  const { password } = accountFields({ password: input.password }, user)
+  const { password } = accountFields({ password: input.password }, user, db)
   return transaction(db, () => {
     if (saved && !consumeRescue(db, user.id, code))
       throw new RequestError('This code is no longer valid.', 409)

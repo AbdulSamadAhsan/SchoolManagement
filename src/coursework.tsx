@@ -1,3 +1,4 @@
+import { schoolHeaders } from './school-code'
 import { Rubrics, RubricManager, RubricResult, RubricScore, rubricInput, type Assessment } from './studio'
 import { SimilarityCheck } from './faculty-similarity'
 import { createContext, useContext, useRef, useState } from 'react'
@@ -40,8 +41,24 @@ export interface Coursework {
 }
 
 const ChildContext = createContext('')
+interface ReviewNote {
+  rubric?: Assessment
+  score: number
+  comment: string
+  reviewedAt: string
+}
+interface Version {
+  id: string
+  action: 'revised' | 'reopened' | 'regraded'
+  changedAt: string
+  submittedAt: string
+  details: string | null
+  file: Coursework['file']
+  feedback?: ReviewNote
+}
 export interface Submission {
-  feedback?: { rubric?: Assessment; score: number; comment: string; reviewedAt: string }
+  feedback?: ReviewNote
+  history: Version[]
   id: string
   courseworkId: string
   studentId: string
@@ -77,7 +94,7 @@ function encode(file: File) {
   })
 }
 
-function Attachment({ entry }: { entry: Coursework | Submission }) {
+function Attachment({ entry }: { entry: Pick<Coursework, 'id' | 'file'> }) {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const child = useContext(ChildContext)
@@ -88,6 +105,7 @@ function Attachment({ entry }: { entry: Coursework | Submission }) {
     try {
       const response = await fetch((child ? '/api/childfiles/' + child + '/' : '/api/files/') + entry.id, {
         cache: 'no-store',
+        headers: schoolHeaders,
       })
       if (response.status === 401) {
         window.location.reload()
@@ -365,18 +383,22 @@ function Due({ date }: { date: string }) {
   )
 }
 
-function SubmissionTime({ response }: { response: Submission }) {
-  const when = new Date(response.submittedAt).toLocaleString('en-GB', {
+function Timestamp({ value }: { value: string }) {
+  const when = new Date(value).toLocaleString('en-GB', {
     dateStyle: 'medium',
     timeStyle: 'short',
     timeZone: 'UTC',
   })
+  return <time dateTime={value}>{when} UTC</time>
+}
+
+function SubmissionTime({ response }: { response: Submission }) {
   return (
     <small className="cw-time">
       <span className={'tone ' + (response.late ? 'peach' : 'mint')}>
         {response.late ? 'Submitted late' : 'Submitted'}
       </span>
-      <time dateTime={response.submittedAt}>{when} UTC</time>
+      <Timestamp value={response.submittedAt} />
     </small>
   )
 }
@@ -398,7 +420,7 @@ function Feedback({ entry, write }: { entry: Submission; write: Write }) {
               onClick={async () => {
                 if (
                   !window.confirm(
-                    'Remove the grade and feedback so this student can edit their submission again?',
+                    'Reopen this work for corrections? The current grade and feedback will move to version history.',
                   )
                 )
                   return
@@ -449,6 +471,42 @@ function Feedback({ entry, write }: { entry: Submission; write: Write }) {
     </SubmitForm>
   )
 }
+function ReviewDetails({ feedback, archived = false }: { feedback: ReviewNote; archived?: boolean }) {
+  return (
+    <div className="feedback-box">
+      <b>
+        {archived ? 'Previous grade' : 'Grade'} · {feedback.score}/100
+      </b>
+      <small>
+        Reviewed <Timestamp value={feedback.reviewedAt} />
+      </small>
+      {feedback.rubric && <RubricResult assessment={feedback.rubric} />}
+      {feedback.comment && <p>{feedback.comment}</p>}
+    </div>
+  )
+}
+
+function VersionHistory({ history }: { history: Version[] }) {
+  if (!history.length) return null
+  const actions = { revised: 'Answer replaced', regraded: 'Feedback updated', reopened: 'Work reopened' }
+  return (
+    <details className="cw-versions">
+      <summary>Version history ({history.length})</summary>
+      {history.map((version) => (
+        <div key={version.id}>
+          <b>{actions[version.action]}</b> · <Timestamp value={version.changedAt} />
+          <small>
+            Submitted <Timestamp value={version.submittedAt} />
+          </small>
+          {version.details && <p>{version.details}</p>}
+          <Attachment entry={version} />
+          {version.feedback && <ReviewDetails feedback={version.feedback} archived />}
+        </div>
+      ))}
+    </details>
+  )
+}
+
 function ResponseCard({
   response,
   teacher = false,
@@ -471,13 +529,8 @@ function ResponseCard({
       <SubmissionTime response={response} />
       {response.details && <p>{response.details}</p>}
       <Attachment entry={response} />
-      {response.feedback && (
-        <div className="feedback-box">
-          <b>Grade · {response.feedback.score}/100</b>
-          {response.feedback.rubric && <RubricResult assessment={response.feedback.rubric} />}
-          <p>{response.feedback.comment}</p>
-        </div>
-      )}
+      {response.feedback && <ReviewDetails feedback={response.feedback} />}
+      <VersionHistory history={response.history} />
       {teacher && write && <Feedback entry={response} write={write} />}
     </article>
   )
@@ -592,6 +645,7 @@ function SubmitWork({
             The due date has passed. {response ? 'Updating' : 'Submitting'} now will mark this work as late.
           </p>
         )}
+        {response && <small>Earlier answers and files remain available in version history.</small>}
         <label>
           Your answer
           <textarea
