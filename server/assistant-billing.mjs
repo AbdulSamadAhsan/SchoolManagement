@@ -1,6 +1,7 @@
 import { schoolDate } from './academics.mjs'
 import { dates, match, select, today } from './assistant-fields.mjs'
 import { balances, checkFeeChange, settings } from './online.mjs'
+import { checkManualReference, checkTransferReference } from './transfer-references.mjs'
 import { amount, field, RequestError } from './validation.mjs'
 
 const amounts = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -220,15 +221,8 @@ export function plan({ db, user, kind, question = '', values = {}, studentId = '
     if (amountMinor > balanceMinor)
       return { fields, hint: 'The amount exceeds the outstanding balance of ' + money(balanceMinor) + '.' }
     const reference = field(ref, label, transfer, maxLength)
-    if (
-      transfer &&
-      db
-        .prepare(
-          "SELECT 1 FROM online_requests WHERE method='transfer' AND reference=? AND status IN ('Pending','Approved')",
-        )
-        .get(reference)
-    )
-      return { fields, hint: 'This transaction reference has already been submitted.' }
+    if (transfer) checkTransferReference(db, feeId, reference, amountMinor)
+    else checkManualReference(db, feeId, reference, amountMinor)
     const data = transfer
       ? { action: 'submit', method: 'transfer', revision, feeId, amountMinor, reference }
       : { sessionId, feeId, amountMinor, date: schoolDate(date, 'Payment date'), reference }

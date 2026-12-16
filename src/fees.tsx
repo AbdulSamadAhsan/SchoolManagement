@@ -173,6 +173,38 @@ function receiptChanges(fee: FeeRow, target: number) {
   return { voids, additional: target - retained }
 }
 
+function ReceiptFields({ fee }: { fee: FeeRow }) {
+  const [transfer, setTransfer] = useState(false)
+  return (
+    <>
+      {fee.pendingTransfer && (
+        <p className="hint">
+          A transfer for this fee awaits review in Online payments. Only record a separate payment here.
+        </p>
+      )}
+      <div className="fee-pair">
+        <label>
+          Payment method
+          <select name="method" onChange={(e) => setTransfer(e.target.value === 'transfer')}>
+            <option value="other">Cash or other</option>
+            <option value="transfer">Bank or mobile transfer</option>
+          </select>
+        </label>
+        <label>
+          Reference {!transfer && <span className="muted">(optional)</span>}
+          <input
+            name="reference"
+            maxLength={120}
+            required={transfer}
+            placeholder={transfer ? 'Transaction ID' : 'Receipt number or payment method'}
+          />
+        </label>
+      </div>
+      {transfer && <small>Use the verified transaction ID. This receipt stays out of Cash handover.</small>}
+    </>
+  )
+}
+
 function EditStatus({
   fee,
   sessionLabel,
@@ -207,6 +239,7 @@ function EditStatus({
               voidPaymentIds: voids.map((payment) => payment.id),
               date: data.get('date') || today(),
               reference: data.get('reference') || '',
+              ...(data.get('method') === 'transfer' && { manualTransfer: true }),
             },
             'PATCH',
             'Fee status updated',
@@ -303,16 +336,11 @@ function EditStatus({
               {correcting ? 'This creates a replacement receipt for ' : 'This records a payment of '}
               <strong>{displayAmount(additional)}</strong>. No money will be transferred.
             </p>
-            <div className="fee-pair" key={voids.at(-1)?.id || 'new'}>
-              <label>
-                Payment date
-                <input type="date" name="date" required defaultValue={voids.at(-1)?.date || today()} />
-              </label>
-              <label>
-                Reference <span className="muted">(optional)</span>
-                <input name="reference" maxLength={120} placeholder="Receipt number" />
-              </label>
-            </div>
+            <label key={voids.at(-1)?.id || 'new'}>
+              Payment date
+              <input type="date" name="date" required defaultValue={voids.at(-1)?.date || today()} />
+            </label>
+            <ReceiptFields key={'reference-' + (voids.at(-1)?.id || 'new')} fee={fee} />
           </>
         )}
       </SubmitForm>
@@ -505,6 +533,7 @@ function FeeModal({ school, session, dialog, close, show, write }: DialogProps) 
                 amountMinor: parseAmount(data.get('amount')),
                 date: data.get('date'),
                 reference: data.get('reference'),
+                ...(data.get('method') === 'transfer' && { manualTransfer: true }),
               },
               'POST',
               'Payment recorded',
@@ -538,10 +567,7 @@ function FeeModal({ school, session, dialog, close, show, write }: DialogProps) 
               <input type="date" name="date" required defaultValue={today()} />
             </label>
           </div>
-          <label>
-            Reference <span className="muted">(optional)</span>
-            <input name="reference" maxLength={120} placeholder="Receipt number or payment method" />
-          </label>
+          <ReceiptFields fee={fee} />
           <small>Record money already received. Classwell does not transfer funds.</small>
         </SubmitForm>
       </Modal>
@@ -623,6 +649,7 @@ function FeeModal({ school, session, dialog, close, show, write }: DialogProps) 
                 <strong>{displayAmount(p.amountMinor)}</strong> · {displayDate(p.date)}
                 <small>
                   {p.id}
+                  {p.manualTransfer && ' · Bank or mobile transfer'}
                   {p.reference && ' · ' + p.reference}
                 </small>
               </div>

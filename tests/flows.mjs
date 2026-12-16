@@ -1,4 +1,5 @@
 // Run after npm run build. Uses a disposable demo database.
+import { expandModules } from './module-menu.mjs'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
@@ -136,6 +137,7 @@ try {
   await checkWriteDenied(401)
   await rejectLogin({ ...accounts.admin, password: accounts.teacher.password })
   await signIn('admin')
+  await expandModules(page)
   await button('Classes').click()
   assert.equal(await page.getByRole('columnheader', { name: /teacher/i }).count(), 0)
   await add('class', 'Grade 7A', 'Art', 'Music')

@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { openDatabase } from './database.mjs'
 import { edit } from './extensions.mjs'
@@ -191,6 +194,156 @@ test('lab approval rechecks equipment and schedule, then publishes to the schedu
   assert.equal(view(student).practicals[0].teacher, 'Tara')
   await post('practical', { id: request.id, status: 'Completed', report: 'Worksheet due Friday' })
   assert.equal(view(student).practicals[0].report, 'Worksheet due Friday')
+})
+
+test('legacy lab rooms migrate once, retaining case-insensitive assignments and closed practicals', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'classwell-labs-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dbPath = join(dir, 'legacy.db')
+  const hash = '0'.repeat(32) + ':' + '0'.repeat(128)
+  const bootstrap = { admin: hash, teacher: hash, student: hash, parent: hash }
+  const old = openDatabase({ dbPath, demo: true, bootstrap })
+  try {
+    old.exec(`
+      DROP TABLE campus_practical_history;
+      ALTER TABLE campus_equipment DROP COLUMN labId;
+      ALTER TABLE campus_equipment DROP COLUMN revision;
+      ALTER TABLE campus_experiments DROP COLUMN revision;
+      ALTER TABLE campus_practicals DROP COLUMN revision;
+      DROP TABLE campus_labs;
+      INSERT INTO campus_equipment VALUES('XEQ-101','East','Meter',3,'Maintenance'),
+        ('XEQ-102','EAST','Wire',4,'Available'),('XEQ-103','West','Meter',5,'Available');
+      INSERT INTO campus_experiments VALUES('XEX-101','Circuits','Connect wires','XEQ-102',2);
+      INSERT INTO campus_practicals VALUES('XLB-101','XEX-101','CLS-001','TCH-001',
+        '2021-05-15','10:00','11:00','Completed','Finish worksheet');
+    `)
+  } finally {
+    old.close()
+  }
+  let upgrades = 0
+  for (let i = 0; i < 2; i++) {
+    const db = openDatabase({ dbPath, demo: true, onMigrate: () => upgrades++ })
+    try {
+      const { labs, equipment, practicals } = readState(db, true, admin.id).extras.labs
+      assert.deepEqual(
+        labs.map((r) => r.name),
+        ['East', 'West'],
+      )
+      assert.deepEqual(
+        equipment.map((r) => r.labId),
+        [labs[0].id, labs[0].id, labs[1].id],
+      )
+      assert.equal(equipment[0].status, 'Maintenance')
+      assert.equal(practicals[0].room, 'EAST')
+      assert.equal(practicals[0].report, 'Finish worksheet')
+      assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), [])
+      assert.equal(upgrades, 1)
+    } finally {
+      db.close()
+    }
+  }
+})
+
+test('only managers edit laboratory records and closed sessions retain their original materials', async (t) => {
+  const { view, post } = fixture(t, 'labs')
+  await post('lab', { name: 'East' }, admin)
+  const [lab] = view().labs
+  assert.deepEqual(view().equipment, [])
+  assert.deepEqual(view(student).labs, [])
+  assert.deepEqual(view(teacher).labs, [lab])
+  await assert.rejects(post('lab', { name: 'east' }), conflict)
+  await assert.rejects(post('lab', { name: '   ' }), { status: 400 })
+  await post('equipment', { labId: lab.id, name: 'Meter', quantity: 3 })
+  await assert.rejects(post('equipment', { room: 'EAST', name: 'meter', quantity: 3 }), conflict)
+  const [item] = view().equipment
+  await post('experiment', { equipmentId: item.id, name: 'Circuits', details: 'Check voltage', quantity: 2 })
+  const [exp] = view().experiments
+  const session = { experimentId: exp.id, classId: 'CLS-001', date, start: '10:00', end: '11:00' }
+  await post('schedule', session, teacher)
+  const [request] = view().practicals
+  for (const [action, row] of [
+    ['lab', lab],
+    ['equipment', item],
+    ['experiment', exp],
+    ['schedule', request],
+  ]) {
+    for (const user of [teacher, student]) await assert.rejects(post(action, row, user), forbidden)
+  }
+  await post('schedule', { ...request, start: '10:30' })
+  const [revised] = view().practicals
+  assert.equal(revised.status, 'Requested')
+  assert.equal(revised.start, '10:30')
+  await assert.rejects(post('schedule', request), conflict)
+  await assert.rejects(post('practical', { ...request, status: 'Scheduled' }), conflict)
+  await post('practical', { ...revised, status: 'Scheduled' })
+  await post('practical', { id: request.id, status: 'Completed', report: 'All done' })
+  await post('schedule', { ...session, teacherId: teacher.id })
+  const open = () => view().practicals.find((p) => p.status === 'Scheduled')
+  await post('practical', { id: open().id, status: 'Cancelled', report: 'Class trip' })
+  const history = view(student).practicals
+  assert.equal(history.length, 2)
+  for (const row of history) await assert.rejects(post('schedule', row), conflict)
+  await post('schedule', { ...session, teacherId: teacher.id, start: '12:00', end: '13:00' })
+  await post('lab', { ...lab, name: 'Physics' })
+  await assert.rejects(post('lab', lab), conflict)
+  await assert.rejects(post('equipment', item), conflict)
+  await assert.rejects(post('equipment', { ...view().equipment[0], quantity: 1 }), conflict)
+  await post('equipment', { ...view().equipment[0], name: 'Voltmeter', quantity: 5 })
+  await post('experiment', { ...exp, name: 'Voltage', details: 'Use probes', quantity: 4 })
+  await assert.rejects(post('experiment', exp), conflict)
+  assert.equal(view().labs[0].id, lab.id)
+  assert.equal(open().room, 'Physics')
+  assert.equal(open().equipment, 'Voltmeter')
+  assert.equal(open().experiment, 'Voltage')
+  assert.equal(open().quantity, 4)
+  assert.deepEqual(
+    view(student).practicals.filter((p) => p.status !== 'Scheduled'),
+    history,
+  )
+})
+
+test('changing an experiment, equipment or a practical rechecks the whole booking before committing', async (t) => {
+  const { db, view, post } = fixture(t, 'labs')
+  db.exec("INSERT INTO users(id,role,name) VALUES('TCH-002','teacher','Amal')")
+  await post('equipment', { room: 'East', name: 'Lamp', quantity: 2 })
+  await post('equipment', { room: 'West', name: 'Mirror', quantity: 2 })
+  const [lamp, mirror] = view().equipment
+  for (const item of [lamp, mirror])
+    await post('experiment', { name: item.name, equipmentId: item.id, details: 'Observe', quantity: 2 })
+  const [a, b] = view().experiments
+  await post('schedule', {
+    experimentId: a.id,
+    classId: 'CLS-001',
+    teacherId: teacher.id,
+    date,
+    start: '10:00',
+    end: '11:00',
+  })
+  await post('schedule', {
+    experimentId: b.id,
+    classId: 'CLS-002',
+    teacherId: 'TCH-002',
+    date,
+    start: '10:30',
+    end: '11:30',
+  })
+  const before = view()
+  const [first, second] = before.practicals
+  const booked = { status: 409, message: /already booked/ }
+  await assert.rejects(post('equipment', { ...lamp, labId: mirror.labId }), booked)
+  await assert.rejects(post('experiment', { ...a, equipmentId: mirror.id }), booked)
+  await assert.rejects(post('schedule', { ...first, experimentId: b.id }), booked)
+  await assert.rejects(post('schedule', { ...first, classId: second.classId }), booked)
+  await assert.rejects(post('schedule', { ...first, teacherId: second.teacherId }), booked)
+  assert.deepEqual(view(), before)
+  await post('schedule', { ...first, end: second.start })
+  await post('equipment', { ...lamp, labId: mirror.labId })
+  assert.equal(view().practicals[0].room, 'West')
+  await post('experiment', { ...a, equipmentId: mirror.id })
+  assert.equal(view().practicals[0].equipment, 'Mirror')
+  await post('condition', { id: lamp.id, status: 'Maintenance' })
+  await assert.rejects(post('experiment', { ...view().experiments[0], equipmentId: lamp.id }), conflict)
+  assert.equal(view().practicals[0].equipment, 'Mirror')
 })
 
 test('lost property moderation keeps ownership clues and claims private until staff confirm a return', async (t) => {

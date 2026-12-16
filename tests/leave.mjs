@@ -1,4 +1,5 @@
 // Run after npm run build. All records and credentials are disposable.
+import { expandModules } from './module-menu.mjs'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
@@ -53,6 +54,7 @@ try {
     await button('Account menu', page).waitFor()
     if (role !== 'parent') {
       if (await button('Open menu', page).isVisible()) await button('Open menu', page).click()
+      await expandModules(page)
       await button('Leave requests', nav).click()
       await title.waitFor()
     }

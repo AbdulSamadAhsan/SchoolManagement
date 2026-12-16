@@ -123,7 +123,9 @@ Administrators manage the school directory, academic sessions, subject links and
 
 ## Finding tools
 
-Use **Search school** or press **Ctrl K** (**⌘ K** on Mac) to find an authorized page. The sidebar scrolls. Administrators can also use **School tools** on the dashboard.
+Use **Search school** or press **Ctrl K** (**⌘ K** on Mac) to find an authorized page. Administrators can also use **School tools** on the dashboard.
+
+Expand a section in the sidebar or use **Find a module** to narrow longer menus. Choose the star beside a module to pin it to **Favorites**. Stars and expanded sections are saved in this browser separately for each school, account and active staff role. They never grant access. In the mobile menu, Escape clears a filter first, then closes the menu and returns focus to the opener.
 
 Teachers, students and parents can open **Notice board** and review the notification bell. **School services** includes the calendar, book availability, personal loan history, printable ID cards and issued certificates. Students and parents can also see current hostel assignments. School information is limited to the authorized person or linked child.
 
@@ -213,7 +215,7 @@ Start with **Academic sessions**. The first session runs from August 1 to July 3
 
 Student and teacher attendance, payroll, fees, income and expenses, timetables, exams, report cards, grading scales and calendar entries each belong to an academic session. Use the session selector to work on another year without changing the school default. The directory, current class enrollments, subject links, transport, library and inventory are shared across years. Use **Promotions** to advance a group or change an individual enrollment from **Students**.
 
-Scroll the sidebar to see all pages, or press **Ctrl K** (**⌘ K** on Mac) and type a page name.
+Choose **Expand all** in the sidebar to see every available module, or press **Ctrl K** (**⌘ K** on Mac) and type a page name.
 
 | Page | What to do |
 | --- | --- |
@@ -247,6 +249,21 @@ For exams and timetables, link the subject to the class first. Classes and teach
 
 Use **Report cards → Grading scale** to change grade labels and minimum percentages for the selected session. The defaults are A at 90%, B at 80%, C at 70%, D at 60% and F below 60%. Reports divide marks earned by the total available marks for graded exams. Zero counts as a grade. Pending marks are excluded.
 
+### Laboratory management
+
+Open **Academics → Laboratories** as an administrator or open **Laboratories** as a laboratory manager.
+
+1. On **Laboratories**, choose **Add laboratory**. Existing equipment rooms already appear here. **Edit laboratory** renames a room and keeps the equipment linked.
+2. In **Equipment**, add the equipment for a lab, including the available units. You can edit details or mark equipment for maintenance.
+3. In **Experiments**, choose **Add experiment** and enter the equipment, units and instructions. Use **Edit experiment** to make corrections.
+4. In **Practicals**, choose **Schedule practical** and select the experiment, teacher, class, date and times. Use **Edit practical** on a request or scheduled session. Teacher requests still require approval. Scheduled sessions cannot overlap for the same room, teacher or class.
+
+Students see their class schedule. Completed and cancelled practicals retain their recorded details and stay closed.
+
+### Reviewing concurrent changes
+
+When staff change a directory record while you have its form open, review the saved values alongside your draft before saving or deleting it. Passwords must be re-entered. When a mark changes during entry, compare the current and proposed scores before saving again. Exam review flags transferred students before publication so staff can resolve affected marks and resubmit.
+
 ### Fees by academic session
 
 Open **Academic sessions** and choose **Manage fees** beside a school year. You can bookmark that year's page or select another year from the dropdown. Opening **Fees** from the sidebar starts in the active year.
@@ -260,6 +277,8 @@ To correct a fee, select its status or choose **Edit status** from its row menu.
 Choose **Adjust fee** from the fee menu. Enter a fixed amount, reason and date. A discount or scholarship reduces the charge and a fine increases it. The total cannot fall below the amount already paid. A fee reduced to zero shows **Covered** and adds nothing to collections. Open **View details** to review or void adjustments.
 
 To print a receipt, open **View details** and choose **Print receipt** beside a payment. Use the browser print dialog to select a printer or save a PDF. Voided payments remain visible in the history and cannot be printed as valid receipts.
+
+For an incoming transfer, review pending submissions in **Online payments** first. If the transaction is separate and already received, choose **Bank or mobile transfer** when recording payment and enter its transaction ID. These receipts stay out of cash handover. Once configured, the currency is locked after a payment, including a manual receipt.
 
 ### Online payments and automatic reminders
 

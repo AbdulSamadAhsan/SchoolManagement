@@ -122,18 +122,24 @@ try {
   await modal(admin).getByLabel('Latitude').fill('30.12345')
   await modal(admin).getByLabel('Longitude').fill('60.67891')
   await save(admin, 'Save zone')
-  await button(admin, 'Start trip').click()
-  await save(admin, 'Share location')
-  await admin.getByText('Arrival recorded').waitFor()
-  for (const event of ['Confirm pickup', 'Confirm drop-off']) {
+  for (const [leg, event, opposite] of [
+    ['pickup', 'Confirm pickup', 'Confirm drop-off'],
+    ['dropoff', 'Confirm drop-off', 'Confirm pickup'],
+  ]) {
+    await button(admin, 'Start trip').click()
+    await modal(admin).getByLabel('Trip direction').selectOption(leg)
+    await save(admin, 'Share location')
+    await admin.getByText('Arrival recorded').waitFor()
+    assert.equal(await button(admin, opposite).count(), 0)
     await button(admin, event).click()
     await modal(admin).getByRole('checkbox').check()
     await save(admin, 'Record update')
+    await width(admin)
+    await button(admin, 'Stop sharing').click()
+    await button(admin, 'Start trip').waitFor()
   }
-  await width(admin)
-  await button(admin, 'Stop sharing').click()
   await parent.reload()
-  await entry(parent, 'Bus near North stop').waitFor()
+  await entry(parent, 'Bus near North stop').first().waitFor()
   await entry(parent, 'Student pickup confirmed').waitFor()
   await entry(parent, 'Student drop-off confirmed').waitFor()
   await button(parent, 'Notifications').click()

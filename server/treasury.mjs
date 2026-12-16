@@ -1,6 +1,6 @@
 import { nextId, transaction } from './database.mjs'
 import { schoolSession } from './academics.mjs'
-import { edit as editFee } from './fees.mjs'
+import { postLinkedPayment } from './fees.mjs'
 import { schema as walletCards, reservedCredit } from './stripe-wallet.mjs'
 import { balances } from './online.mjs'
 import { amount, maxAmount, field, RequestError } from './validation.mjs'
@@ -148,7 +148,7 @@ function wallet(db, user, input) {
     const [due] = balances(db, user, feeId)
     if (!due || due.pending || due.sessionId !== input.sessionId || due.balanceMinor !== input.balanceMinor)
       conflict('The fee balance changed or another payment is in progress. Check your fees first.')
-    const receipt = editFee(db, 'POST', 'payments', null, {
+    const receipt = postLinkedPayment(db, {
       sessionId: due.sessionId,
       feeId,
       date: now.slice(0, 10),

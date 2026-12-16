@@ -14,6 +14,7 @@ export interface Bus {
 }
 interface Fix {
   id: string
+  leg?: 'pickup' | 'dropoff' | null
   updatedAt: number
   expiresAt: number
   latitude: number
@@ -210,6 +211,7 @@ function LiveBus({
   }, [url])
   const pos = snapshot?.position
   const fix = pos && now < pos.expiresAt ? pos : null
+  const shift = actions.school.fleet?.routes.find((r) => r.id === bus.id)?.shiftLeg
   const route = snapshot?.route || bus
   const coordinates = fix ? fix.latitude.toFixed(5) + ', ' + fix.longitude.toFixed(5) : ''
   const map = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(coordinates)
@@ -270,7 +272,10 @@ function LiveBus({
               <button
                 className="primary"
                 disabled={!snapshot || route.vehicleId !== bus.vehicleId}
-                onClick={() => prompt(true)}
+                onClick={() => {
+                  if (shift) setLeg(shift)
+                  prompt(true)
+                }}
               >
                 <Radio size={17} /> Start trip
               </button>
@@ -314,19 +319,30 @@ function LiveBus({
         </small>
       </div>
       {canShare && actions.school.dispatch && snapshot && route.vehicleId === bus.vehicleId && (
-        <StopAlerts {...actions} routeId={bus.id} fix={fix} latest={events} />
+        <StopAlerts {...actions} routeId={bus.id} fix={fix} latest={events} fleet={fleet} />
       )}
-      {snapshot && <OnBoard actions={actions} routeId={bus.id} tripId={fix?.id || null} latest={fleet} />}
+      {snapshot && (
+        <OnBoard
+          actions={actions}
+          routeId={bus.id}
+          tripId={fix?.id || null}
+          tripLeg={fix?.leg}
+          latest={fleet}
+        />
+      )}
       {confirmed && (
         <Modal title="Share bus location" close={() => prompt(false)}>
           <div className="form-body">
             <label>
-              Trip direction for arrival estimates
-              <select value={leg} onChange={(e) => setLeg(e.target.value)}>
+              Trip direction
+              <select disabled={!!shift} value={leg} onChange={(e) => setLeg(e.target.value)}>
                 <option value="pickup">Pickup</option>
                 <option value="dropoff">Drop-off</option>
               </select>
             </label>
+            <small>
+              Arrival estimates and rider confirmations use this direction. End the trip to change it.
+            </small>
             <p>
               This will share the current device’s precise location on {route.name} with administrators, the
               assigned transporter and parents of students on this route.

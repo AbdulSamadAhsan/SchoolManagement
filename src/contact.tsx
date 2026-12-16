@@ -108,6 +108,7 @@ function Slot({ row }: { row?: Meeting }) {
 }
 function slotFields(data: FormData) {
   return {
+    timeZone: zone,
     startsAt: new Date(String(data.get('startsAt'))).toISOString(),
     minutes: Number(data.get('minutes')),
     location: data.get('location'),
@@ -197,6 +198,7 @@ function Appointment({
             {
               action,
               revision: row.revision,
+              timeZone: zone,
               response: data.get('response'),
               ...(['propose', 'reschedule'].includes(action) ? slotFields(data) : {}),
             },
@@ -341,6 +343,7 @@ function SlotPicker({ school, write }: Pick<Actions, 'school' | 'write'>) {
                   ? { action: 'withdraw' }
                   : {
                       action: 'book',
+                      timeZone: zone,
                       contactId: selection.teacherId,
                       studentId: data.get('studentId'),
                       topic: data.get('topic'),

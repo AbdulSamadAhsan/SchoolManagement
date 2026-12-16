@@ -206,3 +206,56 @@ test('delegated examination grants are checked on each read and write', (t) => {
   assert.throws(() => change('publish', 3, officer), { status: 403 })
   assert.deepEqual(read(studentId).results, [])
 })
+
+for (const phase of ['approve', 'publish']) {
+  test('transfer before ' + phase + ' preserves the entire draft until controller review', (t) => {
+    const { read, draft, change, patch } = setup(t)
+    const second = 'STU-002'
+    draft([studentMark, { studentId: second, marks: 43, previous: null }])
+    change('submit', 1, teacher)
+    if (phase === 'publish') change('approve', 2)
+    const revision = phase === 'approve' ? 2 : 3
+    patch('students', second, { classId: 'CLS-002' })
+    const release = () => read(admin).releases[0]
+    const before = release()
+    assert.deepEqual(before.transferIds, [second])
+    assert.equal(read(teacher).releases[0].transferIds, undefined)
+    assert.equal(read(teacher).releases[0].results.length, 1)
+    assert.throws(() => change(phase, revision), { status: 409, message: /Tara.*STU-002/ })
+    assert.deepEqual(release(), before)
+    assert.deepEqual(read(studentId).results, [])
+    assert.deepEqual(read(second).results, [])
+    const remove = (studentIds = [second], who = admin) =>
+      change('excludeTransfers', revision, who, { studentIds })
+    assert.throws(() => remove([second], teacher), { status: 403 })
+    assert.throws(() => remove([studentId]), { status: 409 })
+    patch('students', second, { classId: 'CLS-001' })
+    assert.throws(() => remove(), { status: 409 })
+    assert.equal(release().results.length, 2)
+    patch('students', second, { classId: '' })
+    remove()
+    assert.equal(release().status, 'draft')
+    assert.deepEqual(
+      release().results.map((r) => ({ ...r })),
+      [{ studentId, marks: 0 }],
+    )
+    assert.throws(() => change('publish', revision + 1), { status: 409 })
+    change('submit', revision + 1)
+    change('approve', revision + 2)
+    change('publish', revision + 3)
+    assert.equal(read(studentId).results[0].marks, 0)
+    assert.deepEqual(read(second).results, [])
+  })
+}
+
+test('a controller may still publish a correction to an existing result after transfer', (t) => {
+  const { direct, read, draft, change, patch } = setup(t)
+  direct([{ studentId, marks: 0 }])
+  draft([{ studentId, marks: 42, previous: 0 }])
+  change('submit', 1, teacher)
+  patch('students', studentId, { classId: 'CLS-002' })
+  assert.equal(read(admin).releases[0].transferIds, undefined)
+  change('approve', 2)
+  change('publish', 3)
+  assert.equal(read(studentId).results[0].marks, 42)
+})

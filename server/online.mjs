@@ -5,7 +5,8 @@ import { siteId, schedulerEnabled } from './school-scope.mjs'
 import { settlementSchema, reservation } from './settlement-schema.mjs'
 import { randomUUID } from 'node:crypto'
 import { nextId, transaction } from './database.mjs'
-import { edit as editFee } from './fees.mjs'
+import { postLinkedPayment } from './fees.mjs'
+import { checkTransferReference } from './transfer-references.mjs'
 import { amount, field, RequestError } from './validation.mjs'
 
 export { stripeConfig }
@@ -266,6 +267,7 @@ function log(db, name, action) {
 
 function currencyLocked(db) {
   return (
+    db.prepare('SELECT 1 FROM payments LIMIT 1').get() ||
     db.prepare("SELECT 1 FROM online_requests WHERE status IN ('Pending','Approved')").get() ||
     db.prepare("SELECT 1 FROM installment_plans WHERE status IN ('Setup','Active','Paused')").get() ||
     db.prepare("SELECT 1 FROM wallet_checkouts WHERE status='Pending'").get() ||
@@ -392,15 +394,7 @@ function validateIntent(db, user, input) {
   let reference = ''
   if (input.method === 'transfer') {
     reference = field(input.reference, 'Transaction reference', true, 70)
-    if (
-      db
-        .prepare(
-          "SELECT 1 FROM online_requests WHERE method='transfer' AND reference=? AND status IN ('Pending','Approved')",
-        )
-        .get(reference)
-    ) {
-      throw new RequestError('This reference has already been submitted.', 409)
-    }
+    checkTransferReference(db, feeId, reference, amountMinor)
   }
   return {
     feeId,
@@ -455,7 +449,7 @@ async function initiate(db, user, input) {
       const id = nextId(db, 'online')
       head ||= id
       if (intent.simulate) {
-        const receipt = editFee(db, 'POST', 'payments', null, {
+        const receipt = postLinkedPayment(db, {
           feeId: intent.feeId,
           sessionId: intent.sessionId,
           date: now.slice(0, 10),
@@ -579,12 +573,14 @@ export async function reconcile(db, user, id, input) {
     for (const line of lines) {
       const row = find(db, user, line.id)
       if (row.status !== 'Pending') throw new RequestError('This checkout has already changed.', 409)
+      if (!card && status === 'Approved')
+        checkTransferReference(db, row.feeId, row.reference, row.amountMinor, row.id)
       db.prepare(
         'UPDATE online_requests SET status=?,resolvedAt=?,reference=?,note=?,checkoutUrl=NULL WHERE id=?',
       ).run(status, now, reference, note, row.id)
       let action = 'was ' + status.toLowerCase()
       if (status === 'Approved') {
-        const receipt = editFee(db, 'POST', 'payments', null, {
+        const receipt = postLinkedPayment(db, {
           sessionId: row.sessionId,
           feeId: row.feeId,
           date: now.slice(0, 10),

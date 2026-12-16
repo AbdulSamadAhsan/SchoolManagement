@@ -333,6 +333,7 @@ export function Management({
   ...actions
 }: {
   page: ManagementPage
+  refresh?: () => Promise<void>
   feeSessionId?: string
   onFeesLoaded: (next: State) => void
   canLeave: () => boolean

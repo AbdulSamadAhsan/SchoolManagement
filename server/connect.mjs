@@ -1,4 +1,5 @@
 import { requireDeparture } from './shift-safety.mjs'
+import { bookingError, lessonConflict, meetingConflict } from './booking.mjs'
 import { changeVideo, videoForLesson } from './studio-video.mjs'
 import { randomUUID } from 'node:crypto'
 import { nextId, transaction } from './database.mjs'
@@ -19,6 +20,7 @@ export const schema = `
     recording TEXT NOT NULL,
     revision INTEGER NOT NULL DEFAULT 1
   );
+  CREATE INDEX IF NOT EXISTS lessons_by_teacher ON live_lessons(teacherId,startsAt);
   CREATE INDEX IF NOT EXISTS lessons_by_group ON live_lessons(sessionId,classId,subjectId);
   CREATE TABLE IF NOT EXISTS discussions (
     id TEXT PRIMARY KEY,
@@ -201,7 +203,11 @@ function requireRoute(db, user, id) {
 const stale = 75000
 const tripLimit = 2 * 60 * 60 * 1000
 function position(db, id) {
-  const row = db.prepare('SELECT * FROM current_bus_positions WHERE routeId=?').get(id)
+  const row = db
+    .prepare(
+      'SELECT b.*, f.leg FROM current_bus_positions b LEFT JOIN fleet_sessions f ON f.tripId=b.id WHERE b.routeId=?',
+    )
+    .get(id)
   const now = Date.now()
   if (row && now - row.updatedAt < stale && now - row.startedAt < tripLimit) return row
   return null
@@ -353,14 +359,11 @@ function lesson(db, user, method, id, input, files) {
     if (Date.parse(endsAt) <= Date.now() && (existing?.startsAt !== startsAt || existing?.endsAt !== endsAt))
       throw new RequestError('The class must still be in progress or upcoming.')
     room = input.room ? secureLink(input.room) : 'https://meet.jit.si/Classwell-' + randomUUID()
-    if (
-      db
-        .prepare(
-          `SELECT 1 FROM live_lessons WHERE sessionId=? AND teacherId=? AND id<>? AND startsAt<? AND endsAt>?`,
-        )
-        .get(sessionId, user.id, id || '', endsAt, startsAt)
-    )
-      throw new RequestError('You already have a class at this time.', 409)
+    const slot = { teacherId: user.id, startsAt, endsAt }
+    const other = lessonConflict(db, slot, sessionId, id || '')
+    if (other) throw bookingError('You already have a class', other, input.timeZone)
+    const meeting = meetingConflict(db, slot)
+    if (meeting) throw bookingError('You have a scheduled parent meeting', meeting, input.timeZone)
   } else if (input.kind !== 'recording' || (!recording && !videoId))
     throw new RequestError('Add a recording or a link.')
   if (existing) {

@@ -139,8 +139,9 @@ interface EditorProps extends Actions {
   assign?: boolean
   target?: 'teachers'
   classId?: string
+  draft?: Record<string, string | string[]>
 }
-export function Editor({ school, open, kind, item, write, assign, classId, target }: EditorProps) {
+export function Editor({ school, open, kind, item, write, assign, classId, target, draft }: EditorProps) {
   const { label, icon: Icon, color } = types[kind]
   const assigningTeachers = kind === 'subjects' && target === 'teachers'
   const assignmentLabel = assigningTeachers ? 'Assign teachers' : assignmentLabels[kind]
@@ -155,6 +156,9 @@ export function Editor({ school, open, kind, item, write, assign, classId, targe
         : 'classes'
   const [selected, setSelected] = useState<string[]>(() => {
     if (!item) return classId ? [classId] : []
+    const restored = draft?.[types[selectionKind].label + 'Ids']
+    if (Array.isArray(restored)) return restored
+    if (typeof draft?.classId === 'string') return [draft.classId]
     if (assigningTeachers) return subjectTeachers(school, item.id).map((t) => t.id)
     if ('subjectIds' in item) return item.subjectIds
     if ('studentIds' in item) return item.studentIds
@@ -188,14 +192,14 @@ export function Editor({ school, open, kind, item, write, assign, classId, targe
             </div>
           </div>
         ) : person ? (
-          <ProfileFields person={item as Person | undefined} />
+          <ProfileFields person={item ? ({ ...item, ...draft } as Person) : undefined} />
         ) : (
           <>
             <label>
               {firstLetter(label)} name
               <input
                 name="name"
-                defaultValue={item?.name}
+                defaultValue={draft?.name ?? item?.name}
                 placeholder={kind === 'classes' ? 'e.g. Grade 7A' : 'e.g. Biology'}
                 required
                 data-focus
@@ -207,7 +211,7 @@ export function Editor({ school, open, kind, item, write, assign, classId, targe
                 Room <span className="muted">(optional)</span>
                 <input
                   name="room"
-                  defaultValue={item && 'room' in item ? item.room : ''}
+                  defaultValue={draft?.room ?? (item && 'room' in item ? item.room : '')}
                   placeholder="e.g. 101"
                   maxLength={120}
                 />
@@ -217,7 +221,7 @@ export function Editor({ school, open, kind, item, write, assign, classId, targe
                 Subject code <span className="muted">(optional)</span>
                 <input
                   name="code"
-                  defaultValue={item && 'code' in item ? item.code : ''}
+                  defaultValue={draft?.code ?? (item && 'code' in item ? item.code : '')}
                   placeholder="e.g. BIO"
                   maxLength={120}
                 />

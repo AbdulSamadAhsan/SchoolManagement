@@ -15,9 +15,15 @@ export function read(db, user) {
   const catalog = db
     .prepare(
       `
-    SELECT b.id,b.name,b.author,b.isbn,b.copies-count(l.id) AS available
-    FROM books b LEFT JOIN loans l ON l.bookId=b.id AND l.returnedDate IS NULL
-    WHERE b.archived=0 GROUP BY b.id ORDER BY b.name,b.author,b.id
+    WITH shelf AS (
+      SELECT b.id,b.name,b.author,b.isbn,b.copies-count(l.id) AS onShelf
+      FROM books b LEFT JOIN loans l ON l.bookId=b.id AND l.returnedDate IS NULL
+      WHERE b.archived=0 GROUP BY b.id
+    )
+    SELECT shelf.*, max(0, onShelf-(
+      SELECT count(*) FROM book_reservations WHERE bookId=shelf.id AND status='Waiting'
+    )) AS available
+    FROM shelf ORDER BY name,author,id
   `,
     )
     .all()

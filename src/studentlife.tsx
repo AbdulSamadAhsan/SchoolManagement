@@ -23,7 +23,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { displayAmount, displayDate, parseAmount, today } from './billing'
-import { compare, serverTime, type Actions, type Entry, type Write } from './model'
+import { compare, request, serverTime, type Actions, type Entry, type State, type Write } from './model'
 import { Modal, Empty } from './ui'
 import { SubmitForm } from './forms'
 import './studentlife.css'
@@ -43,12 +43,22 @@ type Project = Entry & {
   url: string
   submissionId: string | null
 }
+type FeeTerms = {
+  name: string
+  sessionId: string
+  sessionName: string
+  dueDate: string
+  amountMinor: number
+}
 type Application = {
   id: string
   studentId: string
   feeId: string | null
   feeName: string
   sessionName: string
+  originalFee: FeeTerms | null
+  currentFee: FeeTerms | null
+  requiresReview: boolean
   basis: string
   statement: string
   requestedMinor: number
@@ -486,56 +496,112 @@ function Portfolio({ school, write }: Props) {
   )
 }
 
+function feeDescription(fee: FeeTerms) {
+  return [fee.name, fee.sessionName, displayAmount(fee.amountMinor), 'due ' + displayDate(fee.dueDate)].join(' · ')
+}
+
+function FeeComparison({ application }: { application: Application }) {
+  const { originalFee, currentFee, feeName, sessionName } = application
+  if (!currentFee) return null
+  return (
+    <div className="sl-fee-review">
+      <b>{originalFee ? 'Fee changed since application' : 'Original fee details incomplete'}</b>
+      <p>
+        <b>At application</b>{' '}
+        {originalFee
+          ? feeDescription(originalFee)
+          : feeName + ' · ' + sessionName + ' · Amount and due date were not recorded.'}
+      </p>
+      <p><b>Current fee</b> {feeDescription(currentFee)}</p>
+    </div>
+  )
+}
+
+function eligibleFees(school: State) {
+  const pending = new Set(
+    school.studentlife?.scholarships?.filter((entry) => entry.status === 'Pending').map((entry) => entry.feeId),
+  )
+  return (school.online?.balances || []).filter((fee) => !pending.has(fee.feeId))
+}
+
+function ScholarshipApplication({ school, write, close }: Props & { close: () => void }) {
+  const [choices, setChoices] = useState(() => eligibleFees(school))
+  const [version, setVersion] = useState(0)
+
+  async function submit(form: FormData) {
+    const selected = choices.find((fee) => fee.feeId === form.get('feeId'))
+    if (!selected) throw new Error('Select an outstanding fee.')
+    const { feeId, name, sessionId, sessionName, dueDate, balanceMinor } = selected
+    try {
+      await write(
+        'scholarships',
+        {
+          ...Object.fromEntries(form),
+          requestedMinor: parseAmount(form.get('requestedMinor')),
+          expectedFee: { feeId, name, sessionId, sessionName, dueDate, balanceMinor },
+        },
+        'POST',
+        'Application sent',
+      )
+      close()
+    } catch (error) {
+      const { status, message } = error as Error & { status?: number }
+      if (status !== 404 && !(status === 409 && message.startsWith('The selected fee changed.'))) throw error
+      const latest = await request('state')
+      if (latest.user?.id !== school.user.id) throw error
+      const updated = eligibleFees(latest)
+      setChoices(updated)
+      // Reset only the selector. Preserve the statement, category and amount.
+      setVersion((previous) => previous + 1)
+      throw new Error(
+        updated.length
+          ? 'The fee changed. Review the updated list and select a fee again. Your application was not sent.'
+          : 'No eligible fees remain. Your application was not sent.',
+      )
+    }
+  }
+
+  return (
+    <Modal title="Apply for scholarship" close={close}>
+      <SubmitForm submit="Submit application" onSave={submit} close={close} disabled={!choices.length}>
+        <label>
+          Outstanding fee
+          <select key={version} name="feeId" data-focus required defaultValue="">
+            <option value="">Select a fee</option>
+            {choices.map((b) => (
+              <option key={b.feeId} value={b.feeId}>
+                {b.name} · {b.sessionName} · {displayDate(b.dueDate)} · {displayAmount(b.balanceMinor)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Scholarship category
+          <select name="basis">
+            {['Financial need', 'Academic merit', 'Sports', 'Other'].map((b) => (
+              <option key={b}>{b}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Requested amount
+          <input name="requestedMinor" inputMode="decimal" required placeholder="0.00" />
+        </label>
+        <TextArea label="Application statement" name="statement" />
+      </SubmitForm>
+    </Modal>
+  )
+}
+
 function Scholarships({ school, write }: Props) {
   const admin = school.user.role === 'admin'
   const applications = school.studentlife?.scholarships || []
   const balances = school.online?.balances || []
-  const eligible = balances.filter(
-    (b) => !applications.some((a) => a.feeId === b.feeId && a.status === 'Pending'),
-  )
+  const eligible = eligibleFees(school)
   const { open, dialog } = useEntry(write)
+  const [applying, setApplying] = useState(false)
   const [filter, setFilter] = useState('')
   const shown = applications.filter((a) => !filter || a.status === filter)
-  function apply() {
-    open({
-      title: 'Apply for scholarship',
-      path: 'scholarships',
-      message: 'Application sent',
-      submit: 'Submit application',
-      data: (form) => ({
-        ...Object.fromEntries(form),
-        requestedMinor: parseAmount(form.get('requestedMinor')),
-      }),
-      fields: (
-        <>
-          <label>
-            Outstanding fee
-            <select name="feeId" data-focus required defaultValue="">
-              <option value="">Select a fee</option>
-              {eligible.map((b) => (
-                <option key={b.feeId} value={b.feeId}>
-                  {b.name} · {b.sessionName} · {displayDate(b.dueDate)} · {displayAmount(b.balanceMinor)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Scholarship category
-            <select name="basis">
-              {['Financial need', 'Academic merit', 'Sports', 'Other'].map((b) => (
-                <option key={b}>{b}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Requested amount
-            <input name="requestedMinor" inputMode="decimal" required placeholder="0.00" />
-          </label>
-          <TextArea label="Application statement" name="statement" />
-        </>
-      ),
-    })
-  }
   function review(entry: Application, approve: boolean, limit: number) {
     open({
       title: approve ? 'Award scholarship' : 'Decline application',
@@ -546,18 +612,27 @@ function Scholarships({ school, write }: Props) {
         status: approve ? 'Approved' : 'Declined',
         response: form.get('response'),
         ...(approve && { amountMinor: parseAmount(form.get('amountMinor')) }),
+        ...(approve && form.has('confirmFee') && { reviewedFee: entry.currentFee }),
       }),
       fields: (
         <>
           <p>
-            <b>{student(entry.studentId)}</b> · {entry.feeName} · {entry.sessionName}
+            <b>{student(entry.studentId)}</b> · {entry.feeId}
+            {!entry.requiresReview && entry.currentFee && ' · ' + feeDescription(entry.currentFee)}
           </p>
+          {entry.requiresReview && <FeeComparison application={entry} />}
+          {approve && entry.requiresReview && (
+            <label className="sl-confirm-fee">
+              <input type="checkbox" name="confirmFee" required data-focus />
+              I reviewed the fee details and confirm this award applies to the current fee.
+            </label>
+          )}
           {approve && (
             <label>
               Award amount
               <input
                 name="amountMinor"
-                data-focus
+                data-focus={entry.requiresReview ? undefined : true}
                 inputMode="decimal"
                 required
                 defaultValue={(limit / 100).toFixed(2)}
@@ -594,7 +669,7 @@ function Scholarships({ school, write }: Props) {
           </select>
         )}
         {!admin && (
-          <button className="primary" disabled={!eligible.length} onClick={apply}>
+          <button className="primary" disabled={!eligible.length} onClick={() => setApplying(true)}>
             Apply for scholarship
           </button>
         )}
@@ -621,6 +696,7 @@ function Scholarships({ school, write }: Props) {
               <small>
                 {a.sessionName} · {a.basis} · {a.id} · {stamp(a.applied)}
               </small>
+              {a.requiresReview && <FeeComparison application={a} />}
               <p>
                 Requested {displayAmount(a.requestedMinor)}
                 {a.status === 'Pending' && ' · Outstanding ' + displayAmount(fee?.balanceMinor || 0)}
@@ -632,6 +708,7 @@ function Scholarships({ school, write }: Props) {
                     {a.status === 'Voided' ? 'Voided' : 'Awarded'} {displayAmount(a.awardedMinor)}
                   </b>{' '}
                   · {a.adjustmentId}
+                  {a.currentFee && <small>Fee at approval · {feeDescription(a.currentFee)}</small>}
                 </p>
               )}
               {a.response && (
@@ -649,7 +726,7 @@ function Scholarships({ school, write }: Props) {
                   <>
                     <button
                       className="primary"
-                      disabled={!limit || fee?.pending}
+                      disabled={!a.currentFee || !limit || fee?.pending}
                       onClick={() => review(a, true, limit)}
                     >
                       Award scholarship
@@ -684,6 +761,7 @@ function Scholarships({ school, write }: Props) {
           </article>
         )
       })}
+      {applying && <ScholarshipApplication school={school} write={write} close={() => setApplying(false)} />}
       {dialog}
     </section>
   )
@@ -1033,11 +1111,11 @@ export function ReservationDesk({ school, write }: Props) {
   const admin = school.user.role === 'admin'
   const entries = school.studentlife?.reservations || []
   const borrowed = school.studentlife?.borrowed || []
-  const available = new Map((school.services?.catalog || []).map((book) => [book.id, book.available]))
+  const onShelf = new Map((school.services?.catalog || []).map((book) => [book.id, book.onShelf]))
   if (admin) {
-    for (const book of school.books || []) available.set(book.id, book.copies)
+    for (const book of school.books || []) onShelf.set(book.id, book.copies)
     for (const loan of school.loans || [])
-      if (!loan.returnedDate) available.set(loan.bookId, (available.get(loan.bookId) || 0) - 1)
+      if (!loan.returnedDate) onShelf.set(loan.bookId, (onShelf.get(loan.bookId) || 0) - 1)
   }
   const [filter, setFilter] = useState('')
   const [query, search] = useState('')
@@ -1068,7 +1146,7 @@ export function ReservationDesk({ school, write }: Props) {
               <option value="">Select a book</option>
               {books.map((b) => (
                 <option key={b.id} value={b.id}>
-                  {b.name} · {b.author || b.id} · {b.available} on shelf
+                  {b.name} · {b.author || b.id} · {b.available} available now · {b.onShelf} on shelf
                 </option>
               ))}
             </select>
@@ -1152,7 +1230,7 @@ export function ReservationDesk({ school, write }: Props) {
       )}
       {!shown.length && <Empty title="No reservations found" />}
       {shown.map((e) => {
-        const ready = e.position && e.position <= (available.get(e.bookId || '') || 0)
+        const ready = e.position && e.position <= (onShelf.get(e.bookId || '') || 0)
         return (
           <article key={e.id} className="sl-row">
             <div>

@@ -58,6 +58,139 @@ function setup(t) {
   return { db, admin, student, parent, teacher, other, add, fee, config, transfer, post, patch, view }
 }
 
+test('a transfer is credited once across Fees, status edits, Online payments and Cash handover', async (t) => {
+  const { db, admin, student, parent, fee, config, transfer, post, patch, view, add } = setup(t)
+  editRecord(db, 'PATCH', 'fees', fee.feeId, { sessionId: fee.sessionId, amountMinor: 10000 })
+  await post(admin, { ...config, currency: 'USD' })
+  const item = { ...transfer, reference: 'BNK990', amountMinor: 4000 }
+  await post(student, item)
+  const ledger = () => readState(db, false, admin.id)
+  const record = () => ledger().fees.find((row) => row.id === fee.feeId)
+  assert.equal(record().pendingTransfer, true)
+  const manual = { ...fee, reference: ' Bank transfer: bnk-990 ', amountMinor: 4000 }
+  assert.throws(() => add('payments', manual), /awaiting review/)
+  assert.throws(() => add('payments', { ...manual, manualTransfer: true }), { status: 409 })
+  assert.throws(() => add('payments', { ...manual, amountMinor: 5000 }), /different amount/)
+  assert.throws(
+    () =>
+      editRecord(db, 'PATCH', 'fees', fee.feeId, {
+        sessionId: fee.sessionId,
+        status: 'Partial',
+        expectedAmountMinor: 10000,
+        expectedPaidMinor: 0,
+        paidMinor: 4000,
+        voidPaymentIds: [],
+        reference: 'BNK 990',
+        date: fee.date,
+      }),
+    { status: 409 },
+  )
+  assert.equal(record().payments.length, 0)
+  await patch(admin, 'approve')
+  await assert.rejects(patch(admin, 'approve'), { status: 409 })
+  assert.throws(() => add('payments', { ...manual, reference: 'Transfer BNK990' }), /already has a receipt/)
+  await assert.rejects(post(parent, { ...item, reference: 'bnk-990' }), { status: 409 })
+  assert.equal(record().payments.length, 1)
+  assert.equal(view(student).balances[0].balanceMinor, 6000)
+  assert.equal(ledger().treasury.actuals.find((a) => a.category === 'Student fees').actualMinor, 4000)
+  assert.deepEqual(ledger().extras.tills.receipts, [])
+  await post(parent, { ...item, reference: 'BNK991' })
+  await patch(admin, 'approve', 'OPN-002')
+  assert.equal(view(student).balances[0].balanceMinor, 2000)
+  assert.deepEqual(ledger().extras.tills.receipts, [])
+})
+
+test('manual transfers stay out of cash and block duplicate online submissions until voided', async (t) => {
+  const { db, admin, parent, fee, config, transfer, post, patch, view, add } = setup(t)
+  await post(admin, config)
+  const receipt = { ...fee, amountMinor: 3000, reference: 'AB-012', manualTransfer: true }
+  const request = { ...transfer, amountMinor: 3000, reference: 'ab012' }
+  assert.throws(() => add('payments', { ...receipt, reference: '' }), { status: 400 })
+  add('payments', receipt)
+  await assert.rejects(post(parent, request), /already records/)
+  assert.throws(() => add('payments', receipt), { status: 409 })
+  assert.equal(view(parent).requests.length, 0)
+  const state = readState(db, false, admin.id)
+  assert.deepEqual(state.extras.tills.receipts, [])
+  assert.ok(state.extras.bankmatch.ledger.some((p) => p.id === 'PAY-001'))
+  editRecord(db, 'PATCH', 'payments', 'PAY-001', { sessionId: fee.sessionId, voided: true })
+  await post(parent, request)
+  await patch(admin, 'decline', 'OPN-001', 'Please correct the reference.')
+  add('payments', { ...fee, amountMinor: 3000, reference: 'AB-012' })
+  await assert.rejects(post(parent, request), { status: 409 })
+  for (let i = 0; i < 2; i++) add('payments', { ...fee, amountMinor: 500, reference: 'Cash' })
+  assert.equal(view(parent).balances[0].balanceMinor, 8500)
+})
+
+test('bank IDs are unique across fees without exposing another student’s payment details', async (t) => {
+  const { admin, student, other, fee, config, transfer, post, patch, view, add } = setup(t)
+  await post(admin, config)
+  const conflict = { status: 409, message: 'This transaction reference has already been submitted.' }
+  const second = { ...fee, feeId: 'FEE-002', amountMinor: 1000 }
+  const manual = { ...second, manualTransfer: true, reference: 'Bank transfer: bnk-990' }
+  const online = { ...transfer, feeId: second.feeId, reference: ' bNk 990 ' }
+  add('payments', { ...fee, amountMinor: 3000, reference: 'BNK990', manualTransfer: true })
+  assert.throws(() => add('payments', manual), conflict)
+  assert.throws(() => add('payments', { ...second, reference: 'BNK990' }), conflict)
+  await assert.rejects(post(other, online), conflict)
+  await post(student, { ...transfer, reference: 'Bank transfer: XYZ-007' })
+  const duplicate = { ...manual, reference: 'xyz 007' }
+  assert.throws(() => add('payments', duplicate), conflict)
+  await assert.rejects(post(other, { ...online, reference: 'XYZ007' }), conflict)
+  await patch(admin, 'approve')
+  assert.throws(() => add('payments', duplicate), conflict)
+  await assert.rejects(post(other, { ...online, reference: 'XYZ007' }), conflict)
+  assert.equal(view(other).requests.length, 0)
+  assert.equal(view(other).balances[0].balanceMinor, 12500)
+  for (const fields of [fee, second]) add('payments', { ...fields, amountMinor: 500, reference: 'Cash' })
+  await post(other, { ...online, reference: 'BNK991' })
+  await patch(admin, 'approve', 'OPN-002')
+  assert.equal(view(other).balances[0].balanceMinor, 4500)
+})
+
+test('approval rechecks pre-existing manual receipts and leaves conflicting requests available for review', async (t) => {
+  const { db, admin, student, fee, config, transfer, post, patch, view } = setup(t)
+  await post(admin, config)
+  await post(student, { ...transfer, amountMinor: 2000, reference: 'AB120' })
+  // An older database could already have a manual receipt beside a pending transfer.
+  db.prepare(
+    "INSERT INTO payments(id,feeId,date,amountMinor,reference) VALUES ('OLD',?,?,2000,'ab-120')",
+  ).run(fee.feeId, fee.date)
+  await assert.rejects(patch(admin, 'approve'), { status: 409 })
+  assert.equal(view(student).requests[0].status, 'Pending')
+  assert.equal(view(student).balances[0].balanceMinor, 10500)
+  await patch(admin, 'decline', 'OPN-001', 'Already recorded by the school.')
+  assert.equal(view(student).requests[0].status, 'Declined')
+})
+
+test('manual receipts lock the configured currency, including after voids, without blocking first setup', async (t) => {
+  const { db, admin, student, fee, config, post, view, add } = setup(t)
+  const change = (currency) => post(admin, { ...config, currency, revision: view(admin).revision })
+  add('payments', { ...fee, amountMinor: 2500 })
+  assert.equal(view(admin).currencyLocked, false)
+  await change('USD')
+  assert.equal(view(admin).currencyLocked, true)
+  await assert.rejects(change('PKR'), { status: 409 })
+  assert.equal(view(student).currency, 'USD')
+  assert.equal(view(student).balances[0].balanceMinor, 10000)
+  editRecord(db, 'PATCH', 'payments', 'PAY-001', { sessionId: fee.sessionId, voided: true })
+  await assert.rejects(change('PKR'), { status: 409 })
+  await change('USD')
+})
+
+test('first manual payment locks an existing fee currency even in a stale settings form', async (t) => {
+  const { admin, fee, config, post, view, add, student, transfer } = setup(t)
+  await post(admin, { ...config, currency: 'USD' })
+  assert.equal(view(admin).currencyLocked, false)
+  const stale = { ...config, revision: 1 }
+  add('payments', { ...fee, amountMinor: 4000 })
+  assert.equal(view(admin).currencyLocked, true)
+  await assert.rejects(post(admin, stale), { status: 409 })
+  await post(student, transfer)
+  await assert.rejects(post(admin, stale), { status: 409 })
+  assert.equal(view(student).currency, 'USD')
+})
+
 test('only admins configure transfers and record receipts, payer and child permissions remain scoped', async (t) => {
   const { db, admin, student, parent, teacher, other, add, fee, config, transfer, post, patch, view } =
     setup(t)

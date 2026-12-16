@@ -133,7 +133,11 @@ function Settings({ write, close, payments, demo }: DialogProps) {
               <option key={c}>{c}</option>
             ))}
           </select>
-          <small>Use the currency of your existing fees. It locks once payments begin.</small>
+          <small>
+            {locked
+              ? 'The currency is locked to preserve existing payment records and balances.'
+              : 'Choose the currency of your existing fees. Manual receipts also lock this setting.'}
+          </small>
         </label>
         <label className="online-switch">
           <input type="checkbox" checked={transfer} onChange={(e) => setTransfer(e.target.checked)} />
@@ -305,8 +309,8 @@ function Pay({
               />
             </label>
             <small>
-              Submit after sending the transfer. The school will verify it before updating the balance. Never
-              enter a PIN, password or card number.
+              Submit each transfer once. Check your receipts first if the school office already recorded it.
+              Never enter a PIN, password or card number.
             </small>
           </>
         )}

@@ -30,7 +30,11 @@ try {
   const dialog = (page) => page.getByRole('dialog')
   const state = async (page) => (await page.request.get('/api/state')).json()
   async function open(role, width) {
-    const page = await browser.newPage({ baseURL, viewport: { width, height: 800 } })
+    const page = await browser.newPage({
+      baseURL,
+      viewport: { width, height: 800 },
+      timezoneId: 'Asia/Karachi',
+    })
     page.setDefaultTimeout(12000)
     page.on('pageerror', (e) => errors.push(e.message))
     await page.route('**/*', (route) =>
@@ -117,6 +121,35 @@ try {
   await call.waitFor()
   assert.match(await call.getAttribute('href'), /^https:\/\/meet\.jit\.si\/Classwell-/)
   await layout(parent)
+
+  await visit(teacher, 'classroom', 'Online classes')
+  await btn(teacher, 'Schedule class').click()
+  await dialog(teacher).getByLabel('Class and subject').selectOption('CLS-001/SUB-001')
+  await dialog(teacher).getByLabel('Lesson title').fill('Afternoon class')
+  const start = dialog(teacher).getByLabel('Start time')
+  await start.fill(day + 'T12:15')
+  await btn(dialog(teacher), 'Schedule class').click()
+  const conflict = dialog(teacher).getByRole('alert')
+  await conflict.waitFor()
+  assert.match(await conflict.innerText(), /parent meeting.*12:00.*12:30 Asia\/Karachi/)
+  assert.equal(await dialog(teacher).getByLabel('Lesson title').inputValue(), 'Afternoon class')
+  await start.fill(day + 'T12:30')
+  await submit(teacher, 'Schedule class')
+  await teacher.getByText('Afternoon class').waitFor()
+
+  await btn(parent, 'Request a meeting').click()
+  await dialog(parent).getByLabel('Teacher and student').selectOption({ index: 1 })
+  await dialog(parent).getByLabel('Topic').fill('Follow-up')
+  await dialog(parent)
+    .getByLabel('Meeting time')
+    .fill(day + 'T13:00')
+  await dialog(parent).getByLabel('Video meeting').check()
+  await btn(dialog(parent), 'Send request').click()
+  const unavailable = dialog(parent).getByRole('alert')
+  await unavailable.waitFor()
+  assert.match(await unavailable.innerText(), /unavailable.*12:30.*13:15 Asia\/Karachi/)
+  await layout(parent)
+  await btn(dialog(parent), 'Cancel').click()
 
   const admin = await open('admin', 390)
   const add = async (collection, data) =>

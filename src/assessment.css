@@ -45,6 +45,19 @@
 .as-info p {
   font-size: 14px;
 }
+.as-transfer-notice {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #fff8ea;
+  color: #663f0a;
+  font-size: 14px;
+}
+.as-transfer-notice strong {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
 .as-info small,
 .as-changes small {
   display: block;

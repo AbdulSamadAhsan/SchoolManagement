@@ -1,4 +1,5 @@
 // Run after npm run build. All records and credentials are disposable.
+import { expandModules } from './module-menu.mjs'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -83,6 +84,7 @@ try {
   }
   assert.ok((await page.request.post('/api/fees', { data: charge })).ok())
   await page.reload()
+  await expandModules(page)
   await page.getByRole('navigation').getByRole('button', { name: 'Fees', exact: true }).click()
   await button('Unpaid').waitFor()
   await apply('discount', '15.00', 'Family discount')

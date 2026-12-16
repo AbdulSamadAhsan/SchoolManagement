@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual, randomUUID } from 'node:crypto'
 import { nextId, transaction } from './database.mjs'
-import { edit as editFee } from './fees.mjs'
+import { edit as editFee, postLinkedPayment } from './fees.mjs'
 import { schoolDate } from './academics.mjs'
 import * as wallet from './stripe-wallet.mjs'
 import * as reports from './stripe-reports.mjs'
@@ -374,7 +374,7 @@ function postReceipt(db, plan, amountMinor, reference, day) {
     db.prepare(
       'UPDATE installment_retries SET failures=0,failedCharge=NULL,nextAttempt=NULL WHERE planId=?',
     ).run(plan.id)
-    const receipt = editFee(db, 'POST', 'payments', null, {
+    const receipt = postLinkedPayment(db, {
       feeId: plan.feeId,
       sessionId: fee.sessionId,
       amountMinor,
@@ -568,7 +568,7 @@ function completeRefund(db, row, remoteId) {
   }
   // Preserve the original receipt and its payment date. The replacement is
   // the only live receipt for this checkout in fees, carry-forward and income.
-  const replacement = editFee(db, 'POST', 'payments', null, {
+  const replacement = postLinkedPayment(db, {
     feeId: row.feeId,
     sessionId: row.sessionId,
     date: row.receiptDate,

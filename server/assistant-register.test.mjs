@@ -156,6 +156,7 @@ test('exam previews distinguish zero from ungraded and use the role-specific res
     { user: admin },
   ).change
   assert.equal(corrected.data.results[0].previous, 0)
+  assert.throws(() => editRecord(db, zero.method, 'exams', 'EXM-002', zero.data), { status: 409 })
 })
 
 test('marks require a valid score, active exam and current subject, class and student links', (t) => {

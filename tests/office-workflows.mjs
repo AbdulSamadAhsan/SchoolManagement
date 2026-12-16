@@ -1,4 +1,5 @@
 // Run after npm run build. All records and credentials are disposable.
+import { expandModules } from './module-menu.mjs'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
@@ -110,6 +111,7 @@ try {
     dueDate: date,
   })
   await page.reload()
+  await expandModules(page)
   await button('Teacher attendance').click()
   await button('Support staff', main).click()
   await button('Present for Sam Baker').click()

@@ -104,6 +104,44 @@
 .exam-student input:invalid {
   border-color: #c34646;
 }
+.exam-conflicts {
+  background: #fff8ea;
+  border: 1px solid #efd4a4;
+  border-radius: 12px;
+  color: #663f0a;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  padding: 14px;
+}
+.exam-conflicts > strong {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.exam-conflicts p {
+  margin: 5px 0 0;
+}
+.exam-conflicts section {
+  border-top: 1px solid #efd4a4;
+  margin-top: 12px;
+  padding-top: 10px;
+}
+.exam-conflicts section > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(148px, 100%), 1fr));
+  gap: 10px;
+  margin-top: 8px;
+}
+.exam-conflicts section strong {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 18px;
+}
+.exam-conflicts button {
+  width: 100%;
+  font-size: 13px;
+}
 @media (max-width: 1050px) {
   .exam-table th:first-child {
     width: 32%;

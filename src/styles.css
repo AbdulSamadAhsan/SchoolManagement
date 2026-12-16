@@ -52,10 +52,10 @@ button:disabled {
   cursor: default;
 }
 input::placeholder {
-  color: #899197;
+  color: #68757c;
 }
 :focus-visible {
-  outline: 3px solid #1b9d8370;
+  outline: 3px solid #087762;
   outline-offset: 2px;
 }
 svg,
@@ -159,23 +159,23 @@ hr + p {
 }
 .lilac {
   --tint: #ece6ff;
-  --ink: #7157bc;
+  --ink: #6847ac;
 }
 .peach {
   --tint: #ffe8d9;
-  --ink: #b65529;
+  --ink: #9e451e;
 }
 .yellow {
   --tint: #fff2cc;
-  --ink: #a06a18;
+  --ink: #895711;
 }
 .blue {
   --tint: #e0eeff;
-  --ink: #356fad;
+  --ink: #295e98;
 }
 .pink {
   --tint: #ffe5eb;
-  --ink: #af5165;
+  --ink: #993b53;
 }
 .tone {
   color: var(--ink);
@@ -374,7 +374,7 @@ nav h3,
 .results h3 {
   text-transform: uppercase;
   letter-spacing: 1.25px;
-  color: #879096;
+  color: #5d6d76;
   font-size: 11px;
   font-weight: 720;
   margin: 29px 0 11px 16px;
@@ -409,7 +409,7 @@ nav h3,
 }
 .search-trigger {
   background: #f6f8f8;
-  color: #758087;
+  color: #53636c;
   border-radius: 11px;
   height: 42px;
   max-width: 405px;
@@ -773,7 +773,7 @@ button.tag {
   display: block;
   margin-top: 5px;
   font-size: 12.5px;
-  color: #7b868c;
+  color: #5e6d75;
 }
 .log .activity-list {
   padding: 26px;

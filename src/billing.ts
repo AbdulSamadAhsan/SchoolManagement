@@ -5,6 +5,7 @@ export interface Payment {
   amountMinor: number
   date: string
   reference: string
+  manualTransfer?: boolean
   voided: boolean
 }
 export interface Adjustment {
@@ -23,6 +24,7 @@ export interface FeeRecord {
   dueDate: string
   amountMinor: number
   payments: Payment[]
+  pendingTransfer?: boolean
   baseMinor?: number
   adjustments?: Adjustment[]
 }

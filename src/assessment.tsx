@@ -1,6 +1,6 @@
 import { FileLink, useUpload, type WorkFile } from './work-files'
 import { useState } from 'react'
-import { ClipboardCheck, Clock3, MessageSquareText, Plus, Search } from 'lucide-react'
+import { CircleAlert, ClipboardCheck, Clock3, MessageSquareText, Plus, Search } from 'lucide-react'
 import { displayDate } from './billing'
 import { MarksForm, type Exam } from './exams'
 import { SubmitForm } from './forms'
@@ -16,6 +16,7 @@ type Release = {
   updatedBy: string
   updatedAt: string
   publishedAt: string | null
+  transferIds?: string[]
   results: { studentId: string; marks: number | null }[]
 }
 type Detail = {
@@ -81,6 +82,11 @@ const steps = {
     'Discard draft',
     'Remove all pending changes for this exam. Published scores will stay as they are.',
     'Draft discarded',
+  ],
+  excludeTransfers: [
+    'Review transfers',
+    'These students left the class before their first marks were published. Remove only the proposed marks below, or cancel to keep them while you check enrollment. All other proposals stay in the draft for resubmission. Published marks stay unchanged.',
+    'Transferred students removed from the draft. Review and resubmit the remaining marks.',
   ],
 }
 type ReleaseAction = keyof typeof steps
@@ -154,7 +160,9 @@ function AssessmentDialog({
   dialog,
   close,
   openRequests,
+  refresh,
 }: Pick<Actions, 'school' | 'write'> & {
+  refresh?: () => Promise<void>
   dialog: Dialog
   close: () => void
   openRequests: () => void
@@ -162,6 +170,7 @@ function AssessmentDialog({
   const evidence = useUpload(undefined, false, 'Evidence')
   const [selected, setSelected] = useState('')
   const [decision, decide] = useState('confirmed')
+  const [stale, setStale] = useState(false)
   async function save(data: object, message: string) {
     await write('assessment', data, 'POST', message)
     close()
@@ -171,23 +180,45 @@ function AssessmentDialog({
   if (dialog.type === 'release') {
     const { exam, release, action } = dialog
     const [title, hint, notice] = steps[action]
+    const exclude = action === 'excludeTransfers'
+    const rows =
+      release && exclude
+        ? {
+            ...release,
+            results: release.results.filter((row) => release.transferIds?.includes(row.studentId)),
+          }
+        : release
     return (
       <Modal title={title} close={close}>
         <SubmitForm
           close={close}
-          submit={title}
-          danger={action === 'discard'}
-          onSave={(data) =>
-            save(
-              {
-                examId: exam.id,
-                action,
-                revision: release?.revision ?? 0,
-                ...(action === 'return' && { note: data.get('note') }),
-              },
-              notice,
-            )
-          }
+          submit={exclude ? 'Remove from draft' : title}
+          danger={action === 'discard' || exclude}
+          disabled={stale}
+          onSave={async (data) => {
+            try {
+              await save(
+                {
+                  examId: exam.id,
+                  action,
+                  revision: release?.revision ?? 0,
+                  ...(exclude && { studentIds: release?.transferIds }),
+                  ...(action === 'return' && { note: data.get('note') }),
+                },
+                notice,
+              )
+            } catch (error) {
+              if (
+                (error as { status?: number }).status === 409 &&
+                refresh &&
+                (exclude || action === 'approve' || action === 'publish')
+              ) {
+                await refresh()
+                setStale(true)
+              }
+              throw error
+            }
+          }}
         >
           <div>
             <b>
@@ -199,7 +230,8 @@ function AssessmentDialog({
           {action === 'discard' && !release?.publishedAt && (
             <p>This also turns off the approval requirement.</p>
           )}
-          {!!release?.results.length && <Changes school={school} exam={exam} release={release} />}
+          {!!rows?.results.length && <Changes school={school} exam={exam} release={rows} />}
+          {stale && <small>Close this window to review the latest class records.</small>}
           {action === 'return' && (
             <label>
               Reason for return
@@ -442,7 +474,7 @@ function AssessmentDialog({
   )
 }
 
-export function Assessment({ school, write }: Actions) {
+export function Assessment({ school, write, refresh }: Actions & { refresh?: () => Promise<void> }) {
   const [tab, setTab] = useState<'marks' | 'requests' | 'support'>('marks')
   const [query, search] = useState('')
   const [dialog, show] = useState<Dialog>()
@@ -456,6 +488,7 @@ export function Assessment({ school, write }: Actions) {
   const matchRow = (row: Detail) =>
     matched(row.studentName, row.studentId, row.examName, row.subjectName, row.sessionName)
   const releases = new Map(data.releases?.map((row) => [row.examId, row]))
+  const names = new Map(roster(school).map((student) => [student.id, student.name]))
   const exams = examsFor(school).filter(
     (e) =>
       matched(e.name, examLabel(school, e)) &&
@@ -545,6 +578,7 @@ export function Assessment({ school, write }: Actions) {
                 const status = release?.status
                 const locked = status === 'approved' || status === 'submitted'
                 const count = release?.results.length ?? 0
+                const moved = release?.transferIds ?? []
                 const action = (action: ReleaseAction, primary = false) => (
                   <button
                     className={primary ? 'primary' : 'secondary'}
@@ -577,6 +611,17 @@ export function Assessment({ school, write }: Actions) {
                         {release && ' · Updated by ' + release.updatedBy + ' · ' + stamp(release.updatedAt)}
                       </small>
                       {release?.note && <p>Returned for changes · {release.note}</p>}
+                      {moved.length > 0 && (
+                        <div className="as-transfer-notice">
+                          <strong>
+                            <CircleAlert size={16} /> Enrollment changed
+                          </strong>
+                          <p>
+                            {moved.map((id) => (names.get(id) || 'Student') + ' (' + id + ')').join(', ')}{' '}
+                            left this class. Review these proposed marks before approving or publishing.
+                          </p>
+                        </div>
+                      )}
                       {release && count > 0 && (
                         <details>
                           <summary>
@@ -587,6 +632,7 @@ export function Assessment({ school, write }: Actions) {
                       )}
                     </div>
                     <div className="as-actions">
+                      {controller && moved.length > 0 && action('excludeTransfers', true)}
                       {!release && controller && action('enable')}
                       {!locked && (
                         <button className="secondary" onClick={() => show({ type: 'marks', exam })}>
@@ -594,10 +640,10 @@ export function Assessment({ school, write }: Actions) {
                         </button>
                       )}
                       {status === 'draft' && controller && action('discard')}
-                      {status === 'draft' && count > 0 && action('submit', true)}
+                      {status === 'draft' && count > 0 && !moved.length && action('submit', true)}
                       {locked && controller && action('return')}
-                      {status === 'submitted' && controller && action('approve', true)}
-                      {status === 'approved' && controller && action('publish', true)}
+                      {status === 'submitted' && controller && !moved.length && action('approve', true)}
+                      {status === 'approved' && controller && !moved.length && action('publish', true)}
                     </div>
                   </article>
                 )
@@ -748,6 +794,7 @@ export function Assessment({ school, write }: Actions) {
           close={() => show(undefined)}
           school={school}
           write={write}
+          refresh={refresh}
           openRequests={() => switchTab('requests')}
         />
       )}

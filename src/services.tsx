@@ -13,7 +13,7 @@ type Title = Pick<LibraryBook, 'name' | 'author' | 'isbn'>
 interface ServicesData {
   sessions: AcademicSession[]
   events: SchoolEvent[]
-  catalog: (Title & { id: string; available: number })[]
+  catalog: (Title & { id: string; onShelf: number; available: number })[]
   loans: (Title & Omit<BookLoan, 'bookId'>)[]
   hostel: { studentId: string; bed: number; arrival: string; name: string; building: string }[]
 }
@@ -45,9 +45,16 @@ function Reading({
   const loans = services.loans.filter((loan) => loan.borrowerId === personId)
   const matches = (book: Title) =>
     [book.name, book.author, book.isbn].join(' ').toLowerCase().includes(query.trim().toLowerCase())
-  const available = services.catalog.filter(
-    (b) => matches(b) && (view !== 'Available' || b.available > 0),
+  const positions = new Map(
+    school.studentlife?.reservations?.filter((r) => r.status === 'Waiting').map((r) => [r.bookId, r.position]),
   )
+  const available = services.catalog
+    .map((book) => ({
+      ...book,
+      ready: (positions.get(book.id) ?? Infinity) <= book.onShelf,
+      borrowed: school.studentlife?.borrowed?.includes(book.id),
+    }))
+    .filter((b) => matches(b) && (view !== 'Available' || b.ready || (!b.borrowed && b.available > 0)))
   const results = view === 'Loans' ? loans.filter(matches) : available
   return (
     <section className={view === 'Reservations' ? 'panel' : 'panel service-library'}>
@@ -91,7 +98,9 @@ function Reading({
                   ? 'Try another title or author.'
                   : view === 'Loans'
                     ? 'Choose Library catalog to browse school books.'
-                    : 'Check back later for new titles.'
+                    : view === 'Available' && school.user.role === 'student'
+                      ? 'Choose Reservations to join the queue for a book.'
+                      : 'Check back later for new titles.'
               }
             />
           )}
@@ -107,13 +116,14 @@ function Reading({
                   <b>{record.name}</b>
                   <small>{[record.author, record.isbn].filter(Boolean).join(' · ')}</small>
                   {loan && <small>Borrowed {displayDate(record.issuedDate)}</small>}
+                  {!loan && <small>{record.onShelf} on shelf · {record.available} unreserved</small>}
                 </div>
                 <span
                   className={
                     'tone service-badge ' +
                     (overdue
                       ? 'pink'
-                      : (loan ? record.returnedDate : !record.available)
+                      : (loan ? record.returnedDate : record.borrowed || (!record.ready && !record.available))
                         ? 'lilac'
                         : 'mint')
                   }
@@ -122,9 +132,11 @@ function Reading({
                     ? record.returnedDate
                       ? 'Returned ' + displayDate(record.returnedDate)
                       : (overdue ? 'Overdue · ' : 'Due ') + displayDate(record.dueDate)
-                    : record.available
-                      ? record.available + ' available'
-                      : 'On loan'}
+                    : record.ready
+                      ? 'Ready for pickup'
+                      : record.borrowed || !record.onShelf
+                        ? 'On loan'
+                        : record.available + ' available now'}
                 </span>
               </article>
             )

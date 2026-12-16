@@ -209,7 +209,7 @@ export function FeeReceipt({
           </div>
           {payment.reference && (
             <div className="receipt-reference">
-              <dt>Reference</dt>
+              <dt>{payment.manualTransfer ? 'Transfer reference' : 'Reference'}</dt>
               <dd>{payment.reference}</dd>
             </div>
           )}

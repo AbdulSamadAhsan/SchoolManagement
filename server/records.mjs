@@ -1,4 +1,5 @@
 import { checkSeats } from './enrollment-rules.mjs'
+import { checkRevision } from './directory-revisions.mjs'
 import { nextId, transaction } from './database.mjs'
 import { RequestError, accountFields, checkCredentials, field } from './validation.mjs'
 import { editTransport } from './transport.mjs'
@@ -339,6 +340,7 @@ export function editRecordInTransaction(db, method, collection, id, input = {}, 
   }
   const edit = editors[kind]
   const previous = id && !edit ? findRecord(db, kind, id) : undefined
+  if (previous && input.revision !== undefined) checkRevision(db, id, input.revision)
   let name, action
   if (edit) {
     const change = edit(db, method, collection, id, input)

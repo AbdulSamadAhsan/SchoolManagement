@@ -213,6 +213,7 @@ function LessonForm({
                 videoId,
                 recording: String(data.get('recording') || '').trim(),
                 ...(live && {
+                  timeZone: zone,
                   startsAt: new Date(String(data.get('start'))).toISOString(),
                   minutes: Number(data.get('minutes')),
                   room: String(data.get('room') || '').trim(),

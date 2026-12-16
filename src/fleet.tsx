@@ -25,7 +25,10 @@ type Mark = {
   day: string
   leg: Leg
   studentId: string
-  stopId: string
+  stopId: string | null
+  place: string
+  moved: boolean
+  locked: boolean
   status: 'cancelled' | 'no-show' | 'confirmed'
   created: string
 }
@@ -44,6 +47,8 @@ type TripRoute = {
   expires: number
   signal: string
   liveLeg?: Leg
+  tripExpires: number
+  shiftLeg?: Leg
   runs: {
     day: string
     leg: Leg
@@ -432,13 +437,17 @@ type TripProps = {
   parent: boolean
   write: Write
   tracking?: string | null
+  tripLeg?: Leg | null
 }
-function Trips({ fleet, route, parent, write, tracking }: TripProps) {
+function Trips({ fleet, route, parent, write, tracking, tripLeg }: TripProps) {
   const [chosen, choose] = useState<Leg>()
-  const leg = chosen || route.liveLeg || 'pickup'
   const [selected, select] = useState('')
-  const [decision, open] = useState<Decision>()
+  const [decision, setDecision] = useState<Decision & { leg: Leg }>()
   const [now, setNow] = useState(serverTime)
+  const currentLeg = tracking === undefined ? (now < route.tripExpires ? route.liveLeg : undefined) : tripLeg
+  const fixedLeg = parent ? undefined : currentLeg || route.shiftLeg
+  const leg = decision?.leg || fixedLeg || chosen || currentLeg || 'pickup'
+  const open = (value?: Decision) => setDecision(value && { ...value, leg })
   useEffect(() => {
     const timer = setInterval(() => setNow(serverTime()), 5000)
     return () => clearInterval(timer)
@@ -446,7 +455,7 @@ function Trips({ fleet, route, parent, write, tracking }: TripProps) {
   const day = selected || fleet.today
   const today = day === fleet.today
   const plan = route.plans[leg]
-  const closed = route.runs.some((r) => r.leg === leg && r.day === day)
+  const closed = route.runs.find((r) => r.leg === leg && r.day === day)
   const marks = new Map(
     route.marks.filter((m) => m.leg === leg && m.day === day).map((m) => [m.studentId, m]),
   )
@@ -464,7 +473,9 @@ function Trips({ fleet, route, parent, write, tracking }: TripProps) {
   const close = () => open(undefined)
   const current = { routeId: route.id, vehicleId: route.vehicleId, leg, day }
   const useDispatch = !!tracking && decision?.action === 'confirm'
-  const count = (status: Mark['status']) => [...marks.values()].filter((m) => m.status === status).length
+  const count = (status: Mark['status']) =>
+    closed?.[status === 'no-show' ? 'missing' : status] ??
+    [...marks.values()].filter((m) => m.status === status && !m.locked).length
   const summary =
     count('confirmed') +
     ' confirmed · ' +
@@ -496,11 +507,13 @@ function Trips({ fleet, route, parent, write, tracking }: TripProps) {
             <small>{displayDate(day)} · UTC</small>
           )}
           <div className="fleet-switch">
-            {(['pickup', 'dropoff'] as const).map((l) => (
-              <button key={l} aria-pressed={leg === l} onClick={() => choose(l)}>
-                {titles[l]}
-              </button>
-            ))}
+            {(['pickup', 'dropoff'] as const)
+              .filter((l) => !fixedLeg || l === fixedLeg)
+              .map((l) => (
+                <button key={l} aria-pressed={leg === l} onClick={() => choose(l)}>
+                  {titles[l]}
+                </button>
+              ))}
           </div>
         </div>
       </div>
@@ -557,12 +570,14 @@ function Trips({ fleet, route, parent, write, tracking }: TripProps) {
             {!riders.length && <small>No assigned riders at this stop</small>}
             {riders.map((rider) => {
               const mark = marks.get(rider.studentId)
-              const undo = mark?.status === (parent ? 'cancelled' : 'no-show')
+              const undo = !mark?.locked && mark?.status === (parent ? 'cancelled' : 'no-show')
               return (
                 <div className="fleet-rider fleet-row" key={rider.studentId}>
                   <div className="fleet-grow">
                     <b>{rider.name}</b>
                     <small>{rider.studentId}</small>
+                    {mark?.moved && <small>Recorded at {mark.place}</small>}
+                    {mark?.locked && !closed && <small>Locked in trip history</small>}
                   </div>
                   {mark ? (
                     <span
@@ -695,11 +710,13 @@ export function OnBoard({
   actions,
   routeId,
   tripId,
+  tripLeg,
   latest,
 }: {
   actions: Actions
   routeId: string
   tripId: string | null
+  tripLeg?: Leg | null
   latest?: Snapshot
 }) {
   const { school, write } = actions
@@ -718,6 +735,7 @@ export function OnBoard({
         parent={school.user.role === 'parent'}
         write={write}
         tracking={tripId}
+        tripLeg={tripLeg}
       />
     </div>
   )
@@ -1025,7 +1043,7 @@ function TripHistory({ route, fleet, parent }: { route: TripRoute; fleet: Snapsh
                   {route.riders.find((r) => r.studentId === m.studentId)?.name} · {titles[m.leg]}
                 </b>
                 <small>
-                  {displayDate(m.day)} · Recorded {timestamp(m.created)}
+                  {displayDate(m.day)} · {m.place} · Recorded {timestamp(m.created)}
                 </small>
               </div>
               <span className="fleet-status tone mint">{m.status}</span>

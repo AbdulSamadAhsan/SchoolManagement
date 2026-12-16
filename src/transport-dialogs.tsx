@@ -291,6 +291,9 @@ function AssignmentForm({ school, open, write, overlay, row }: EditorProps) {
   })
   const hasSpace = lines.some((line) => line.eligible)
   const stop = route?.stops.find((s) => s.id === stopId)
+  const affected = school.fleet?.routes
+    .flatMap((r) => r.marks)
+    .filter((m) => m.studentId === studentId && m.day >= school.fleet!.today)
   const title = row ? 'Edit assignment' : 'Assign student'
   return (
     <Modal title={title} close={close}>
@@ -418,6 +421,20 @@ function AssignmentForm({ school, open, write, overlay, row }: EditorProps) {
             </small>
           )}
         </label>
+        {row && stop && row.stop?.id !== stop.id && (
+          <div className="hint" role="status">
+            Existing ride updates stay with the student. The original stop stays in trip history.
+            {!!affected?.length && (
+              <ul>
+                {affected.map((m) => (
+                  <li key={m.day + m.leg}>
+                    {m.day} · {m.leg === 'pickup' ? 'Pickup' : 'Drop-off'} · {m.status}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
       </SubmitForm>
     </Modal>
   )

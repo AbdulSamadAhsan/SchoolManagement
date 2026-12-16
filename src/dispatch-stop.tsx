@@ -7,11 +7,12 @@ import './dispatch.css'
 
 type Action = 'arrival' | 'pickup' | 'dropoff'
 type Dialog = 'pin' | 'clear' | Action
-type Fix = { id: string; latitude: number; longitude: number }
+type Fix = { id: string; latitude: number; longitude: number; leg?: 'pickup' | 'dropoff' | null }
 type Props = Pick<Actions, 'school' | 'write'> & {
   routeId: string
   fix: Fix | null
   latest?: NonNullable<School['dispatch']>['events']
+  fleet?: School['fleet']
 }
 const labels: Record<Action, string> = {
   arrival: 'Confirm arrival',
@@ -19,7 +20,7 @@ const labels: Record<Action, string> = {
   dropoff: 'Confirm drop-off',
 }
 
-export function StopAlerts({ school, write, routeId, fix, latest }: Props) {
+export function StopAlerts({ school, write, routeId, fix, latest, fleet = school.fleet }: Props) {
   const [selected, select] = useState('')
   const [rider, choose] = useState('')
   const [dialog, open] = useState<Dialog>()
@@ -39,10 +40,12 @@ export function StopAlerts({ school, write, routeId, fix, latest }: Props) {
   const close = () => open(undefined)
   const info = { routeId, stopId: stop.id }
   function button(type: Action) {
-    const current = school.fleet?.routes.find((r) => r.id === routeId)
+    if (type !== 'arrival' && fix?.leg && fix.leg !== type) return null
+    const current = fleet?.routes.find((r) => r.id === routeId)
     const mark = current?.marks.find(
-      (m) => m.day === school.fleet?.today && m.studentId === studentId && m.leg === type,
+      (m) => m.day === fleet?.today && m.studentId === studentId && m.leg === type,
     )
+    if (current?.runs.some((r) => r.day === fleet?.today && r.leg === type)) return <span>Trip closed</span>
     if (mark && mark.status !== 'confirmed')
       return (
         <span>
@@ -133,6 +136,7 @@ export function StopAlerts({ school, write, routeId, fix, latest }: Props) {
       ) : (
         <>
           <p>
+            {fix.leg && <strong>{fix.leg === 'pickup' ? 'Pickup' : 'Drop-off'} trip. </strong>}
             Arrival alerts go to families at this stop. Pickup and drop-off updates go only to the selected
             student’s linked parents.
           </p>

@@ -35,10 +35,25 @@ export const schema = `
    routeId TEXT NOT NULL,day TEXT NOT NULL,leg TEXT NOT NULL,studentId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
    stopId TEXT NOT NULL,status TEXT NOT NULL,created TEXT NOT NULL,actor TEXT NOT NULL,
    PRIMARY KEY(routeId,day,leg,studentId));
+ -- Existing schools may have multiple historical marks after rerouting. Preserve those records.
+ CREATE INDEX IF NOT EXISTS fleet_student_day ON fleet_rides(studentId,day,leg);
+ CREATE TABLE IF NOT EXISTS fleet_ride_places(
+   routeId TEXT NOT NULL,day TEXT NOT NULL,leg TEXT NOT NULL,studentId TEXT NOT NULL,
+   routeName TEXT NOT NULL,stopName TEXT NOT NULL, PRIMARY KEY(routeId,day,leg,studentId),
+   FOREIGN KEY(routeId,day,leg,studentId) REFERENCES fleet_rides(routeId,day,leg,studentId) ON DELETE CASCADE);
+ CREATE TRIGGER IF NOT EXISTS fleet_record_place AFTER INSERT ON fleet_rides BEGIN
+   INSERT INTO fleet_ride_places SELECT NEW.routeId,NEW.day,NEW.leg,NEW.studentId,r.name,s.name
+   FROM routes r JOIN stops s ON s.routeId=r.id WHERE r.id=NEW.routeId AND s.id=NEW.stopId;
+ END;
  CREATE TABLE IF NOT EXISTS fleet_runs(
    routeId TEXT NOT NULL,day TEXT NOT NULL,leg TEXT NOT NULL,vehicle TEXT NOT NULL,closed TEXT NOT NULL,
    confirmed INTEGER NOT NULL,cancelled INTEGER NOT NULL,missing INTEGER NOT NULL,actor TEXT NOT NULL,
    PRIMARY KEY(routeId,day,leg));
+ -- A transferred mark can be reconciled on a different route from its original stop.
+ CREATE TABLE IF NOT EXISTS fleet_reconciled(
+   studentId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+   day TEXT NOT NULL,leg TEXT NOT NULL,routeId TEXT NOT NULL,PRIMARY KEY(studentId,day,leg),
+   FOREIGN KEY(routeId,day,leg) REFERENCES fleet_runs(routeId,day,leg) ON DELETE CASCADE);
  -- Keep a summary even if GPS was switched off, a lease expired or short-lived dispatch rows were purged.
  -- Never copy coordinates or device leases into history.
  CREATE TABLE IF NOT EXISTS fleet_sessions(
@@ -197,6 +212,51 @@ function plan(stops, leg, fix) {
   return { visits, pinned, saved }
 }
 
+// An assignment determines who may see a rider. A mark belongs to one student, UTC day
+// and direction, even when their bus or stop changes. Preserve its original place.
+function riderMarks(db, user, routeId, enrolled, since) {
+  const rows = db
+    .prepare(
+      `
+    SELECT m.*,coalesce(p.routeName,old.name,m.routeId) routeName,coalesce(p.stopName,s.name,m.stopId) stopName,
+      (EXISTS(SELECT 1 FROM fleet_runs x WHERE x.routeId=m.routeId AND x.day=m.day AND x.leg=m.leg)
+      OR EXISTS(SELECT 1 FROM fleet_reconciled c WHERE c.studentId=m.studentId AND c.day=m.day AND c.leg=m.leg)) locked
+    FROM riders b JOIN stops current ON current.id=b.stopId JOIN fleet_rides m ON m.studentId=b.studentId
+    LEFT JOIN fleet_ride_places p ON (p.routeId,p.day,p.leg,p.studentId)=(m.routeId,m.day,m.leg,m.studentId)
+    LEFT JOIN routes old ON old.id=m.routeId LEFT JOIN stops s ON s.id=m.stopId
+    WHERE current.routeId=? AND m.day>=?
+    ORDER BY m.day DESC, m.status='confirmed' DESC, m.status='cancelled' DESC, m.created DESC, m.rowid DESC
+  `,
+    )
+    .all(routeId, since)
+  const result = new Map()
+  for (const m of rows) {
+    const rider = enrolled.get(m.studentId)
+    if (!rider) continue
+    const other = m.routeId !== routeId
+    const restricted = other && user.role === 'transporter'
+    if (restricted && m.day < date()) continue
+    const key = JSON.stringify([m.studentId, m.day, m.leg])
+    if (result.has(key)) {
+      // Never silently reverse a legacy conflict or show two entries as two passengers.
+      result.get(key).locked = true
+      continue
+    }
+    result.set(key, {
+      day: m.day,
+      leg: m.leg,
+      studentId: m.studentId,
+      status: m.status,
+      created: m.created,
+      stopId: restricted ? null : m.stopId,
+      place: restricted ? 'Previous route' : (other ? m.routeName + ' · ' : '') + m.stopName,
+      moved: other || rider.stopId !== m.stopId,
+      locked: !!m.locked,
+    })
+  }
+  return [...result.values()]
+}
+
 function routeView(db, user, route, alerts) {
   const parent = user.role === 'parent'
   const stops = db
@@ -212,12 +272,7 @@ function routeView(db, user, route, alerts) {
     )
     .all(route.id, ...(parent ? [user.id] : []))
   const enrolled = new Map(riders.map((r) => [r.studentId, r]))
-  const marks = db
-    .prepare(
-      `SELECT day,leg,studentId,stopId,status,created FROM fleet_rides WHERE routeId=? AND day>=? ORDER BY day DESC,created DESC`,
-    )
-    .all(route.id, days(-90))
-    .filter((m) => enrolled.get(m.studentId)?.stopId === m.stopId)
+  const marks = riderMarks(db, user, route.id, enrolled, days(-90))
   const runs = db
     .prepare(
       'SELECT day,leg,vehicle,closed,confirmed,cancelled,missing FROM fleet_runs WHERE routeId=? AND day>=? ORDER BY closed DESC',
@@ -247,7 +302,7 @@ function routeView(db, user, route, alerts) {
           db
             .prepare(
               `SELECT DISTINCT b.stopId FROM riders b JOIN stops s ON s.id=b.stopId
-     WHERE s.routeId=? AND NOT EXISTS (SELECT 1 FROM fleet_rides f WHERE f.routeId=s.routeId AND f.studentId=b.studentId AND f.stopId=b.stopId AND f.leg=? AND day=?)`,
+     WHERE s.routeId=? AND NOT EXISTS (SELECT 1 FROM fleet_rides f WHERE f.studentId=b.studentId AND f.leg=? AND day=?)`,
             )
             .all(route.id, leg, date())
             .map((r) => r.stopId),
@@ -298,7 +353,12 @@ function routeView(db, user, route, alerts) {
     runs: parent ? runs.map(({ day, leg }) => ({ day, leg })) : runs,
     sessions,
     plans,
-    liveLeg: fix?.leg,
+    liveLeg: expires > Date.now() ? row.leg : undefined,
+    tripExpires: expires,
+    shiftLeg:
+      user.role === 'transporter'
+        ? db.prepare('SELECT leg FROM active_shifts WHERE routeId=?').get(route.id)?.leg
+        : undefined,
     expires: fix ? expires : 0,
     updated: fix?.updatedAt,
     signal: !row
@@ -463,22 +523,33 @@ function record(db, user, { routeId, day, leg, studentId, stopId }, status) {
     )
   check(rider, 'Choose a rider assigned to this stop.', 403)
   checkOpen(db, routeId, day, leg)
-  const args = [routeId, day, leg, studentId, stopId]
-  const current = db
-    .prepare(
-      'SELECT status FROM fleet_rides WHERE routeId=? AND day=? AND leg=? AND studentId=? AND stopId=?',
-    )
-    .get(...args)
+  // Both dispatch and the daily list hold a BEGIN IMMEDIATE transaction here.
+  const key = [studentId, day, leg]
+  const matches = db
+    .prepare('SELECT status,routeId FROM fleet_rides WHERE studentId=? AND day=? AND leg=?')
+    .all(...key)
   if (status === 'restore') {
-    check(current?.status === (parent ? 'cancelled' : 'no-show'), 'This ride cannot be restored.', 409)
-    db.prepare(
-      'DELETE FROM fleet_rides WHERE routeId=? AND day=? AND leg=? AND studentId=? AND stopId=?',
-    ).run(...args)
+    check(
+      matches.length === 1 && matches[0].status === (parent ? 'cancelled' : 'no-show'),
+      'This ride cannot be restored.',
+      409,
+    )
+    checkOpen(db, matches[0].routeId, day, leg)
+    check(
+      !db.prepare('SELECT 1 FROM fleet_reconciled WHERE studentId=? AND day=? AND leg=?').get(...key),
+      'This ride was already included in a closed trip.',
+      409,
+    )
+    db.prepare('DELETE FROM fleet_rides WHERE studentId=? AND day=? AND leg=?').run(...key)
     return
   }
-  check(!current, 'This rider has already been accounted for. Check the daily list.', 409)
-  db.prepare('INSERT OR REPLACE INTO fleet_rides VALUES(?,?,?,?,?,?,?,?)').run(
-    ...args,
+  check(!matches.length, 'This rider has already been accounted for. Check the daily list.', 409)
+  db.prepare('INSERT INTO fleet_rides VALUES(?,?,?,?,?,?,?,?)').run(
+    routeId,
+    day,
+    leg,
+    studentId,
+    stopId,
     status,
     new Date().toISOString(),
     user.id,
@@ -499,17 +570,17 @@ export function confirmDispatch(db, user, routeId, leg, studentId, stopId) {
 function closeTrip(db, user, route, day, leg) {
   checkOpen(db, route.id, day, leg)
   const riders = db
-    .prepare(
-      `SELECT f.status FROM riders b JOIN stops s ON b.stopId=s.id LEFT JOIN fleet_rides f
- ON f.routeId=s.routeId AND f.stopId=b.stopId AND f.studentId=b.studentId AND f.day=? AND f.leg=? WHERE s.routeId=?`,
-    )
-    .all(day, leg, route.id)
+    .prepare('SELECT b.studentId,b.stopId FROM riders b JOIN stops s ON b.stopId=s.id WHERE s.routeId=?')
+    .all(route.id)
+  const marks = riderMarks(db, user, route.id, new Map(riders.map((r) => [r.studentId, r])), day).filter(
+    (m) => m.day === day && m.leg === leg,
+  )
   check(
-    riders.length && riders.every((r) => r.status),
+    riders.length && marks.length === riders.length,
     'Account for every assigned rider before closing the trip.',
     409,
   )
-  const count = (status) => riders.filter((r) => r.status === status).length
+  const count = (status) => marks.filter((m) => !m.locked && m.status === status).length
   db.prepare('INSERT INTO fleet_runs VALUES (?,?,?,?,?,?,?,?,?)').run(
     route.id,
     day,
@@ -521,6 +592,8 @@ function closeTrip(db, user, route, day, leg) {
     count('no-show'),
     user.id,
   )
+  const reconcile = db.prepare('INSERT INTO fleet_reconciled(studentId,day,leg,routeId) VALUES(?,?,?,?)')
+  for (const m of marks) if (!m.locked) reconcile.run(m.studentId, day, leg, route.id)
 }
 
 export function edit(db, user, method, collection, id, input) {
@@ -641,6 +714,16 @@ export function edit(db, user, method, collection, id, input) {
     if (user.role === 'transporter') {
       const shift = db.prepare('SELECT leg FROM active_shifts WHERE routeId=?').get(route.id)
       check(!shift || shift.leg === leg, 'This trip is outside your shift.', 403)
+    }
+    if (!parent) {
+      const now = Date.now()
+      const trip = db
+        .prepare(
+          `SELECT f.leg FROM current_bus_positions b JOIN fleet_sessions f ON f.tripId=b.id
+        WHERE b.routeId=? AND b.updatedAt>? AND b.startedAt>?`,
+        )
+        .get(route.id, now - 75000, now - 7200000)
+      check(!trip?.leg || trip.leg === leg, 'Use the current trip direction or end GPS sharing first.', 409)
     }
     if (action === 'confirm') requireDeparture(db, route.id, route.vehicleId, leg)
     if (action === 'close') return closeTrip(db, user, route, day, leg)

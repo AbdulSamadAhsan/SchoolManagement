@@ -55,6 +55,7 @@ import * as publications from './publications.mjs'
 import * as campus from './campus.mjs'
 import * as online from './online.mjs'
 import * as settings from './settings.mjs'
+import * as directoryRevisions from './directory-revisions.mjs'
 const usersTable = `
   CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
@@ -324,6 +325,7 @@ export function openDatabase({ dbPath, demo, admin, onMigrate, bootstrap }) {
       if (upgrade && needsRoleUpgrade(db)) upgradeRoles(db)
       db.exec(schema)
       for (const module of [
+        directoryRevisions,
         academics,
         attendance,
         fees,
@@ -375,6 +377,7 @@ export function openDatabase({ dbPath, demo, admin, onMigrate, bootstrap }) {
         ...extensionModules.map((entry) => entry.tools),
       ])
         db.exec(module.schema)
+      for (const { tools } of extensionModules) tools.migrate?.(db)
       academics.initialize(db)
       const school = db.prepare('SELECT mode FROM school').get()
       const mode = demo ? 'demo' : 'live'

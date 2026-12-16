@@ -1,4 +1,5 @@
 // Run after npm run build. All records and credentials are disposable.
+import { expandModules } from './module-menu.mjs'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -71,6 +72,7 @@ try {
   await page.goto('/')
   const { teachers } = await login('admin')
   const [a, b] = teachers
+  await expandModules(page)
   await button('Teacher attendance').click()
   const date = await label('Attendance date', main).inputValue()
   await button('Mark all present').click()

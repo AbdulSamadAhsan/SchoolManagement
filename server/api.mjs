@@ -131,7 +131,7 @@ async function readBody(req, path) {
   }
   if (
     req.method === 'DELETE' &&
-    !/^\/api\/(goals|counseling|rubrics|intakefile|budgets|transferspay|wallets|fees|payments|adjustments|payroll|events|coursework|admissions|site|transfers|alumni|branches|studyplans|portfolios|scholarships|clubs|reservations|badges|lessons|discussions|replies|tracking|questions|papers|syllabus|recommendations|checkin|generate|substitutes|concerns|consents|safety|alerts|accessroles|officers|expenses|expensepolicy|notices|certificates|rooms|stays|visitors|applicants|vacancies|quizzes|updates|feedback)\//.test(
+    !/^\/api\/(classes|subjects|students|teachers|parents|goals|counseling|rubrics|intakefile|budgets|transferspay|wallets|fees|payments|adjustments|payroll|events|coursework|admissions|site|transfers|alumni|branches|studyplans|portfolios|scholarships|clubs|reservations|badges|lessons|discussions|replies|tracking|questions|papers|syllabus|recommendations|checkin|generate|substitutes|concerns|consents|safety|alerts|accessroles|officers|expenses|expensepolicy|notices|certificates|rooms|stays|visitors|applicants|vacancies|quizzes|updates|feedback)\//.test(
       path,
     )
   )

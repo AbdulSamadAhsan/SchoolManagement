@@ -129,6 +129,33 @@
   cursor: pointer;
   font-weight: 620;
 }
+.sl-fee-review {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #fff6dc;
+  color: #664816;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.sl-row .sl-fee-review {
+  margin-top: 10px;
+}
+.sl-fee-review p {
+  margin-top: 6px;
+}
+.form-body label.sl-confirm-fee {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.form-body .sl-confirm-fee input {
+  width: 18px;
+  height: 18px;
+  margin: 1px 0;
+  flex: none;
+  accent-color: var(--green);
+}
 .sl-link {
   color: var(--green);
   font-size: 13px;

@@ -1,4 +1,5 @@
 // Run after npm run build. Uses an isolated in-memory database.
+import { expandModules } from './module-menu.mjs'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
@@ -39,6 +40,7 @@ try {
   await page.getByLabel('Email address').fill(admin.email)
   await page.locator('input[name="password"]').fill(admin.password)
   await button('Sign in').click()
+  await expandModules(page)
   await button('School calendar', page.getByRole('navigation')).click()
   await button('Today').click()
   assert.ok(await button('Show full month').isVisible())

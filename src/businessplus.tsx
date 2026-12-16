@@ -459,8 +459,8 @@ function CloseShift({
     >
       <Total label={shift.date + ' · Opening float'} amount={shift.openingMinor} />
       <p>
-        Choose the manual fee receipts you collected in cash for this shift. Online payments and previously
-        assigned receipts are excluded.
+        Choose the receipts you collected in cash for this shift. Bank transfers, online payments and
+        previously assigned receipts are excluded.
       </p>
       {!receipts.length && <p>No unassigned manual receipts for this date.</p>}
       <div className="bp-scroll">

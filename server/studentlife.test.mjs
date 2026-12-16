@@ -114,6 +114,102 @@ test('scholarship awards validate ownership, amounts and the current balance and
   assert.equal(state(admin).fees[0].amountMinor, 12000)
 })
 
+test('an application cannot silently switch to a changed charge while the student writes it', (t) => {
+  const { db, send, add, state, life } = setup(t)
+  const session = state(admin).academicSessions[0]
+  const fee = { name: 'Exam fee', amountMinor: 10000, sessionId: session.id, dueDate: session.endDate }
+  add('fees', { ...fee, studentId: a.id })
+  const apply = (expectedFee) =>
+    send(a, 'scholarships', {
+      feeId: 'FEE-001',
+      requestedMinor: 5000,
+      basis: 'Financial need',
+      statement: 'Request for assistance',
+      expectedFee,
+    })
+  const selection = () => state(a).online.balances[0]
+  const original = selection()
+  editRecord(db, 'PATCH', 'fees', original.feeId, { ...fee, name: 'Bus fare' })
+  assert.throws(() => apply(original), { status: 409, message: /selected fee changed/ })
+  const renamed = selection()
+  editRecord(db, 'PATCH', 'fees', original.feeId, { ...fee, name: 'Bus fare', dueDate: session.startDate })
+  assert.throws(() => apply(renamed), { status: 409 })
+  const revised = selection()
+  add('payments', { feeId: original.feeId, sessionId: session.id, date: today, amountMinor: 1000 })
+  assert.throws(() => apply(revised), { status: 409 })
+  assert.deepEqual(life(admin).scholarships, [])
+  assert.equal(db.prepare('SELECT count(*) n FROM scholarship_fee_terms').get().n, 0)
+  apply(selection())
+  const [request] = life(admin).scholarships
+  assert.equal(request.id, 'SHP-001')
+  assert.equal(request.originalFee.name, 'Bus fare')
+  assert.equal(request.originalFee.amountMinor, 10000)
+  assert.equal(request.requiresReview, false)
+})
+
+test('a changed scholarship charge needs an explicit review that still matches at award time', (t) => {
+  const { db, send, add, state, life } = setup(t)
+  const session = state(admin).academicSessions[0]
+  const fee = { name: 'Exam fee', amountMinor: 10000, sessionId: session.id, dueDate: session.endDate }
+  add('fees', { ...fee, studentId: a.id })
+  send(a, 'scholarships', {
+    feeId: 'FEE-001',
+    requestedMinor: 5000,
+    basis: 'Financial need',
+    statement: 'Help with exams',
+  })
+  const application = () => life(admin).scholarships[0]
+  const approve = (reviewedFee) =>
+    send(admin, 'scholarships', { status: 'Approved', amountMinor: 5000, reviewedFee }, 'SHP-001')
+  const change = (terms) => editRecord(db, 'PATCH', 'fees', 'FEE-001', { ...fee, ...terms })
+  const original = { ...fee, sessionName: session.name }
+  assert.deepEqual(application().originalFee, original)
+  assert.equal(application().requiresReview, false)
+  change({ name: 'Bus fare' })
+  assert.equal(application().requiresReview, true)
+  assert.equal(life(a).scholarships[0].currentFee.name, 'Bus fare')
+  assert.throws(() => approve(), { status: 409 })
+  const renamed = application().currentFee
+  change({ amountMinor: 13000 })
+  assert.throws(() => approve(), { status: 409 })
+  assert.throws(() => approve(renamed), { status: 409 })
+  const raised = application().currentFee
+  change({ amountMinor: 13000, dueDate: session.startDate })
+  assert.throws(() => approve(raised), { status: 409 })
+  assert.equal(application().status, 'Pending')
+  assert.equal(db.prepare('SELECT count(*) n FROM fee_adjustments').get().n, 0)
+  const reviewed = application().currentFee
+  approve(reviewed)
+  assert.equal(state(admin).fees[0].amountMinor, 8000)
+  assert.equal(application().status, 'Approved')
+  assert.deepEqual(application().originalFee, original)
+  assert.deepEqual(application().currentFee, reviewed)
+})
+
+test('a pending scholarship from before fee snapshots cannot bypass review', (t) => {
+  const { db, send, add, state, life } = setup(t)
+  const session = state(admin).academicSessions[0]
+  add('fees', {
+    studentId: a.id,
+    name: 'Exam fee',
+    amountMinor: 10000,
+    sessionId: session.id,
+    dueDate: session.endDate,
+  })
+  db.prepare(
+    `INSERT INTO scholarship_requests(id,studentId,feeId,feeName,sessionName,requestedMinor,basis,statement,applied,status)
+     VALUES('SHP-001',?,'FEE-001','Exam fee',?,5000,'Financial need','Help with exams',?,'Pending')`,
+  ).run(a.id, session.name, today)
+  const application = life(admin).scholarships[0]
+  assert.equal(application.originalFee, null)
+  assert.equal(application.requiresReview, true)
+  const decision = { status: 'Approved', amountMinor: 5000 }
+  assert.throws(() => send(admin, 'scholarships', decision, application.id), { status: 409 })
+  send(admin, 'scholarships', { ...decision, reviewedFee: application.currentFee }, application.id)
+  assert.equal(life(a).scholarships[0].status, 'Approved')
+  assert.equal(state(admin).fees[0].amountMinor, 5000)
+})
+
 test('club rosters are private with one registration per seat and student', (t) => {
   const { send, life, db } = setup(t)
   const club = { name: 'Art club', schedule: 'Fridays', location: 'Studio', capacity: 1 }

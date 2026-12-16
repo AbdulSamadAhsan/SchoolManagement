@@ -799,43 +799,142 @@ function Programs(props: Props<ProgramData>) {
   )
 }
 
+type LabRecord = { id: string; revision: number }
+type Laboratory = LabRecord & Identity
+type LabEquipment = LabRecord & Identity & { labId: string; room: string; quantity: number; status: string }
+type Experiment = LabRecord &
+  Identity & {
+    equipmentId: string
+    equipment: string
+    room: string
+    quantity: number
+    details: string
+    status: string
+  }
+type Practical = LabRecord & {
+  experimentId: string
+  classId: string
+  teacherId: string
+  room: string
+  date: string
+  start: string
+  end: string
+  teacher: string
+  classroom: string
+  experiment: string
+  equipment: string
+  quantity: number
+  details: string
+  status: string
+  report: string
+}
 type LabData = {
   classes: Identity[]
   teachers: Identity[]
-  equipment: (Identity & { room: string; quantity: number; status: string })[]
-  experiments: (Identity & {
-    room: string
-    quantity: number
-    equipment: string
-    details: string
-    status: string
-  })[]
-  practicals: {
-    id: string
-    room: string
-    date: string
-    start: string
-    end: string
-    teacher: string
-    classroom: string
-    experiment: string
-    equipment: string
-    quantity: number
-    details: string
-    status: string
-    report: string
-  }[]
+  labs: Laboratory[]
+  equipment: LabEquipment[]
+  experiments: Experiment[]
+  practicals: Practical[]
 }
+
+const labVersion = ({ id, revision }: LabRecord) => ({ id, revision })
+
 function Labs(props: Props<LabData>) {
   const { data, school } = props
-  const { classes, teachers, experiments, equipment, practicals, manage, today } = data
+  const { classes, teachers, labs = [], experiments, equipment, practicals, manage, today } = data
   const student = school.user.role === 'student'
   const { modal, action } = useDialog(props)
+  const teacherChoices = people(teachers)
+  const equipmentChoices = equipment.map((e) => ({
+    id: e.id,
+    name: join(e.name, e.room, e.quantity + ' units', e.status),
+  }))
   const available = experiments
     .filter((e) => e.status === 'Available')
-    .map((e) => ({ ...e, name: join(e.name, e.room) }))
+    .map((e) => ({ id: e.id, name: join(e.name, e.room, e.equipment) }))
   const canBook = classes.length > 0 && available.length > 0 && (!manage || teachers.length > 0)
   const book = manage ? 'Schedule practical' : 'Request practical'
+  const changes =
+    'Changes apply to requests and scheduled practicals. Completed and cancelled records keep their original details.'
+  function labForm(lab?: Laboratory): Prompt {
+    return {
+      title: lab ? 'Edit laboratory' : 'Add laboratory',
+      action: 'lab',
+      payload: lab && labVersion(lab),
+      context: lab ? changes : 'After saving, add equipment to this laboratory to set up experiments.',
+      fields: [text('name', 'Laboratory name', { value: lab?.name })],
+      message: lab ? 'Laboratory updated' : 'Laboratory added',
+    }
+  }
+  function equipmentForm(entry?: LabEquipment, labId?: string): Prompt {
+    return {
+      title: entry ? 'Edit equipment' : 'Add equipment',
+      action: 'equipment',
+      payload: entry && labVersion(entry),
+      context: entry && changes,
+      fields: [
+        labs.length
+          ? options('labId', 'Laboratory', labs, { value: entry?.labId ?? labId })
+          : text('room', 'Laboratory', { hint: 'This name will create your first laboratory.' }),
+        text('name', 'Equipment', { value: entry?.name }),
+        number('quantity', 'Units', entry?.quantity),
+      ],
+      message: entry ? 'Equipment updated' : 'Equipment added',
+    }
+  }
+  function experimentForm(entry?: Experiment): Prompt {
+    return {
+      title: entry ? 'Edit experiment' : 'Add experiment',
+      action: 'experiment',
+      payload: entry && labVersion(entry),
+      context: entry && changes,
+      fields: [
+        text('name', 'Experiment', { value: entry?.name }),
+        options('equipmentId', 'Equipment', equipmentChoices, { value: entry?.equipmentId }),
+        number('quantity', 'Units required', entry?.quantity),
+        text('details', 'Instructions for the class', { type: 'long', value: entry?.details }),
+      ],
+      message: entry ? 'Experiment updated' : 'Experiment added',
+    }
+  }
+  function practicalForm(entry?: Practical): Prompt {
+    // Keep the original selection if equipment went into maintenance after a request.
+    const choices =
+      entry && !available.some((e) => e.id === entry.experimentId)
+        ? [{ id: entry.experimentId, name: join(entry.experiment, entry.room, 'Unavailable') }, ...available]
+        : available
+    return {
+      title: entry ? 'Edit practical' : book,
+      action: 'schedule',
+      payload: entry && labVersion(entry),
+      submit: entry ? 'Save changes' : book,
+      context:
+        entry &&
+        (entry.status === 'Requested'
+          ? 'This request will still need approval after editing.'
+          : 'The class and teacher will see the updated schedule.'),
+      fields: [
+        options('experimentId', 'Experiment', choices, { value: entry?.experimentId }),
+        options('classId', 'Class', classes, { value: entry?.classId }),
+        ...(manage ? [options('teacherId', 'Teacher', teacherChoices, { value: entry?.teacherId })] : []),
+        day('date', 'Date', entry?.date ?? today, { min: today }),
+        text('start', 'Start', { type: 'time', value: entry?.start }),
+        text('end', 'End', { type: 'time', value: entry?.end }),
+      ],
+    }
+  }
+  function setup() {
+    if (!labs.length)
+      return { hint: 'Add a laboratory, then register equipment and create an experiment.', form: labForm() }
+    if (!equipment.length)
+      return { hint: 'Add equipment to a laboratory before creating an experiment.', form: equipmentForm() }
+    if (!experiments.length)
+      return { hint: 'Add an experiment using the registered equipment.', form: experimentForm() }
+    if (!available.length)
+      return { hint: 'Return the equipment to service or choose different equipment for an experiment.' }
+    return { hint: 'Scheduling requires a class and a teacher.' }
+  }
+  const next = setup()
   const tabs: Tab[] = [
     {
       name: 'Practicals',
@@ -845,28 +944,13 @@ function Labs(props: Props<LabData>) {
         : canBook
           ? 'Choose an experiment, date and class.'
           : manage
-            ? 'Add equipment and an experiment first. Scheduling also needs a class and a teacher.'
+            ? next.hint
             : 'Ask the lab manager about available experiments and check your assigned classes.',
       create:
         !student &&
-        canBook &&
-        action(
-          book,
-          {
-            title: book,
-            action: 'schedule',
-            submit: book,
-            fields: [
-              options('experimentId', 'Experiment', available),
-              options('classId', 'Class', classes),
-              ...(manage ? [options('teacherId', 'Teacher', people(teachers))] : []),
-              day('date', 'Date', today, { min: today }),
-              text('start', 'Start', { type: 'time' }),
-              text('end', 'End', { type: 'time' }),
-            ],
-          },
-          true,
-        ),
+        (canBook
+          ? action(book, practicalForm(), true)
+          : manage && next.form && action(next.form.title, next.form, true)),
       rows: practicals.map((p) => ({
         id: p.id,
         title: join(p.experiment, p.classroom),
@@ -875,12 +959,13 @@ function Labs(props: Props<LabData>) {
         badge: p.status,
         actions: manage && ['Requested', 'Scheduled'].includes(p.status) && (
           <>
+            {action('Edit practical', practicalForm(p))}
             {p.status === 'Requested' &&
               action('Approve', {
                 title: 'Approve practical',
                 context: join(p.classroom, p.experiment, date(p.date), p.start),
                 action: 'practical',
-                payload: { id: p.id, status: 'Scheduled' },
+                payload: { ...labVersion(p), status: 'Scheduled' },
                 submit: 'Approve',
               })}
             {p.status === 'Scheduled' &&
@@ -888,13 +973,13 @@ function Labs(props: Props<LabData>) {
               action('Complete', {
                 title: 'Complete practical',
                 action: 'practical',
-                payload: { id: p.id, status: 'Completed' },
+                payload: { ...labVersion(p), status: 'Completed' },
                 fields: [long('report', 'Class note', 'Visible to this class and teacher.')],
               })}
             {action('Cancel', {
               title: 'Cancel practical',
               action: 'practical',
-              payload: { id: p.id, status: 'Cancelled' },
+              payload: { ...labVersion(p), status: 'Cancelled' },
               fields: [text('report', 'Reason for cancellation')],
               submit: 'Cancel practical',
               warning: true,
@@ -909,36 +994,15 @@ function Labs(props: Props<LabData>) {
       {
         name: 'Experiments',
         icon: FlaskConical,
-        hint: manage
-          ? 'Register equipment before adding an experiment.'
-          : 'The lab manager has not added experiments yet.',
-        create:
-          manage &&
-          !!equipment.length &&
-          action(
-            'Add experiment',
-            {
-              title: 'Add experiment',
-              action: 'experiment',
-              fields: [
-                text('name', 'Experiment'),
-                options(
-                  'equipmentId',
-                  'Equipment',
-                  equipment.map((e) => ({ ...e, name: join(e.name, e.room, e.quantity + ' units') })),
-                ),
-                number('quantity', 'Units required'),
-                long('details', 'Instructions for the class'),
-              ],
-            },
-            true,
-          ),
+        hint: manage ? next.hint : 'The lab manager has not added experiments yet.',
+        create: manage && !!equipment.length && action('Add experiment', experimentForm(), true),
         rows: experiments.map((e) => ({
           id: e.id,
           title: e.name,
           sub: join(e.room, e.quantity + ' × ' + e.equipment),
           body: e.details,
           badge: e.status,
+          actions: manage && action('Edit experiment', experimentForm(e)),
         })),
       },
       {
@@ -947,32 +1011,49 @@ function Labs(props: Props<LabData>) {
         hint: manage
           ? 'Register the equipment available in each laboratory.'
           : 'Registered lab equipment will appear here.',
-        create:
-          manage &&
-          action(
-            'Add equipment',
-            {
-              title: 'Add equipment',
-              action: 'equipment',
-              fields: [text('room', 'Laboratory'), text('name', 'Equipment'), number('quantity', 'Units')],
-            },
-            true,
-          ),
+        create: manage && action('Add equipment', equipmentForm(), true),
         rows: equipment.map((e) => ({
           id: e.id,
           title: e.name,
           sub: join(e.room, e.quantity + ' units'),
           badge: e.status,
-          actions:
-            manage &&
-            action(e.status === 'Available' ? 'Send for maintenance' : 'Return to service', {
-              title: 'Update equipment',
-              context: join(e.room, e.name),
-              action: 'condition',
-              payload: { id: e.id, status: e.status === 'Available' ? 'Maintenance' : 'Available' },
-              submit: 'Confirm',
-            }),
+          actions: manage && (
+            <>
+              {action('Edit equipment', equipmentForm(e))}
+              {action(e.status === 'Available' ? 'Send for maintenance' : 'Return to service', {
+                title: 'Update equipment',
+                context: join(e.room, e.name),
+                action: 'condition',
+                payload: { ...labVersion(e), status: e.status === 'Available' ? 'Maintenance' : 'Available' },
+                submit: 'Confirm',
+              })}
+            </>
+          ),
         })),
+      },
+      {
+        name: 'Laboratories',
+        icon: MapPin,
+        hint: manage
+          ? 'Add a laboratory to start registering its equipment.'
+          : 'Your school’s laboratories will appear here.',
+        create: manage && action('Add laboratory', labForm(), true),
+        rows: labs.map((lab) => {
+          const items = equipment.filter((e) => e.labId === lab.id)
+          return {
+            id: lab.id,
+            title: lab.name,
+            sub: items.length
+              ? items.map((e) => e.quantity + ' × ' + e.name).join(' · ')
+              : 'No equipment registered',
+            actions: manage && (
+              <>
+                {action('Edit laboratory', labForm(lab))}
+                {action('Add equipment', equipmentForm(undefined, lab.id))}
+              </>
+            ),
+          }
+        }),
       },
     )
   return (

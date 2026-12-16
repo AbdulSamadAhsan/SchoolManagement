@@ -30,6 +30,7 @@ import * as planner from './planner.mjs'
 import { read as readProgress } from './progress.mjs'
 import { readChildLeave } from './leave.mjs'
 import * as settings from './settings.mjs'
+import { readRevisions } from './directory-revisions.mjs'
 import * as online from './online.mjs'
 import * as campus from './campus.mjs'
 import * as publications from './publications.mjs'
@@ -101,6 +102,11 @@ export function readState(db, demo, userId, feeSessionId, staffRoleId) {
   }
   const admin = user.role === 'admin'
   const teacher = user.role === 'teacher'
+  const staff = control.delegation(db, user)
+  // Read revisions before the directory. A concurrent write can require a
+  // refresh, but can never give older details a newer revision.
+  const revisions =
+    admin && (!staff || (!staff.scope && staff.allowed.includes('people'))) && readRevisions(db)
   Object.assign(
     result,
     fleet.read(db, user),
@@ -224,5 +230,7 @@ export function readState(db, demo, userId, feeSessionId, staffRoleId) {
   } else {
     result.activeSessionName = db.prepare('SELECT name FROM academic_sessions WHERE active=1').get().name
   }
-  return attach(db, user, control.project(result, control.delegation(db, user)))
+  const view = control.project(result, staff)
+  if (revisions) view.directoryRevisions = revisions
+  return attach(db, user, view)
 }

@@ -127,6 +127,90 @@ test('video meeting invitations generate unique HTTPS rooms for linked participa
   assert.deepEqual(readMeetings(db, other).meetings, [])
 })
 
+function calendar(t) {
+  const { db, lesson, post, patch, remove, view } = setup(t)
+  const start = Date.parse(minute(1440).slice(0, 10) + 'T16:00:00Z')
+  const at = (offset) => new Date(start + offset * 60000).toISOString()
+  const slot = (offset) => ({ location: 'Office', startsAt: at(offset), minutes: 30 })
+  const request = (offset, extra) =>
+    appointment(db, parent, 'POST', 'meetings', null, {
+      contactId: teacher.id,
+      studentId: student.id,
+      topic: 'Progress',
+      ...slot(offset),
+      ...extra,
+    })
+  const meeting = () => readMeetings(db, parent).meetings[0]
+  const change = (user, action, extra) => {
+    const { id, revision } = meeting()
+    appointment(db, user, 'PATCH', 'meetings', id, { revision, action, ...extra })
+  }
+  const schedule = (offset, extra) => post(teacher, 'lessons', { ...lesson, startsAt: at(offset), ...extra })
+  return { db, slot, request, meeting, change, schedule, lesson, patch, remove, view }
+}
+
+test('accepted meetings block live class creation and edits, allowing adjacent classes or cancellation', (t) => {
+  const { request, change, schedule, lesson, slot, view, patch } = calendar(t)
+  request(0)
+  change(teacher, 'accept')
+  for (const offset of [-44, 0, 29]) {
+    assert.throws(() => schedule(offset), { status: 409, message: /parent meeting.*16:00.*16:30 UTC/ })
+  }
+  assert.deepEqual(view(student).lessons, [])
+  schedule(-45)
+  schedule(30)
+  const [after] = view(teacher).lessons
+  const move = () =>
+    patch(teacher, 'lessons', after.id, { ...lesson, startsAt: slot(15).startsAt, revision: after.revision })
+  assert.throws(move, { status: 409, message: /parent meeting/ })
+  assert.deepEqual(view(teacher).lessons[0], after)
+  change(parent, 'cancel')
+  move()
+  assert.equal(view(student).lessons[0].startsAt, slot(15).startsAt)
+})
+
+test('a live class blocks overlapping requests, late acceptance and moves until the class is removed', (t) => {
+  const { request, change, schedule, meeting, slot, view, remove } = calendar(t)
+  request(0)
+  schedule(0)
+  assert.throws(() => change(teacher, 'accept'), { status: 409, message: /16:00.*16:45 UTC/ })
+  assert.equal(meeting().status, 'Pending')
+  change(teacher, 'decline')
+  for (const offset of [-29, 0, 44]) {
+    assert.throws(() => request(offset), { status: 409, message: /16:00.*16:45 UTC/ })
+  }
+  request(-30)
+  change(teacher, 'accept')
+  assert.throws(() => change(parent, 'reschedule', slot(15)), { status: 409 })
+  change(parent, 'reschedule', slot(45))
+  // The proposed time is still open, and the confirmed appointment stays reserved.
+  schedule(45)
+  assert.throws(() => schedule(-45), { status: 409, message: /parent meeting/ })
+  const unchanged = meeting()
+  assert.throws(() => change(teacher, 'acceptChange'), { status: 409, message: /16:45.*17:30 UTC/ })
+  assert.deepEqual(meeting(), unchanged)
+  const [later] = view(teacher).lessons
+  remove(teacher, 'lessons', later.id, { revision: later.revision })
+  change(teacher, 'acceptChange')
+  assert.equal(meeting().startsAt, slot(45).startsAt)
+  schedule(-45)
+})
+
+test('offers are hidden during a class and immediately protect their time once booked', (t) => {
+  const { db, request, schedule, slot, view, remove } = calendar(t)
+  appointment(db, teacher, 'POST', 'meetings', null, { ...slot(0), action: 'offer' })
+  const offers = () => readMeetings(db, parent).meetingSlots
+  const book = { action: 'book', slotId: offers()[0].id, timeZone: 'Asia/Karachi' }
+  schedule(0)
+  assert.deepEqual(offers(), [])
+  assert.throws(() => request(0, book), { status: 409, message: /21:00.*21:45 Asia\/Karachi/ })
+  const [live] = view(teacher).lessons
+  remove(teacher, 'lessons', live.id, { revision: live.revision })
+  request(0, book)
+  assert.throws(() => schedule(0, { timeZone: 'invalid' }), { status: 409, message: /16:00.*16:30 UTC/ })
+  schedule(0, { kind: 'recording', recording: 'https://media.example/recording.mp4' })
+})
+
 test('bus tracking is explicit, limited to linked riders and stale, stopped or reassigned trips cannot continue', (t) => {
   const { db, patch, get, view } = setup(t)
   const add = (collection, input) => editRecord(db, 'POST', collection, null, input)

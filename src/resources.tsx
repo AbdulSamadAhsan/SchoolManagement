@@ -89,8 +89,16 @@ const upper = 999999999
 function bookLoans(school: School, book: LibraryBook) {
   return (school.loans || []).filter((l) => l.bookId === book.id)
 }
-function available(school: School, book: LibraryBook) {
+function onShelf(school: School, book: LibraryBook) {
   return book.copies - bookLoans(school, book).filter((l) => !l.returnedDate).length
+}
+function circulation(school: School, book: LibraryBook) {
+  const shelf = onShelf(school, book)
+  const queue = (school.studentlife?.reservations || []).filter(
+    (r) => r.bookId === book.id && r.status === 'Waiting',
+  )
+  const free = Math.max(0, shelf - queue.length)
+  return { shelf, queue, free, label: free + ' free · ' + shelf + '/' + book.copies + ' on shelf' }
 }
 function borrower(school: School, loan: BookLoan) {
   return (
@@ -107,7 +115,7 @@ function Badge({ label }: { label: string }) {
   const tone =
     label === 'Overdue' || label === 'Out of stock'
       ? 'pink'
-      : label === 'Low stock'
+      : label === 'Low stock' || label === 'Reserved'
         ? 'yellow'
         : ['Returned', 'Archived', 'On loan'].includes(label)
           ? 'lilac'
@@ -241,11 +249,16 @@ function Issue({ school, close, save, book }: PanelProps & { book?: LibraryBook 
   const active = (school.loans || []).filter((l) => !l.returnedDate && l.borrowerId === personId)
   const overdue = active.some((l) => l.dueDate < dateAt() || l.dueDate < issuedDate)
   const duplicate = active.some((l) => l.bookId === bookId)
+  const selected = school.books?.find((b) => b.id === bookId)
+  const stock = selected && circulation(school, selected)
+  const hold = stock?.queue.find((r) => r.studentId === personId)
   const blocked = overdue
     ? 'Return this borrower’s overdue books before issuing another.'
     : duplicate
       ? 'This borrower already has a copy on loan.'
-      : ''
+      : person && stock && !stock.free && (hold?.position ?? Infinity) > stock.shelf
+        ? 'All remaining copies are reserved for other students.'
+        : ''
   return (
     <Modal title="Issue book" close={close}>
       <SubmitForm
@@ -268,10 +281,10 @@ function Issue({ school, close, save, book }: PanelProps & { book?: LibraryBook 
             {(school.books || [])
               .filter((b) => !b.archived)
               .map((b) => {
-                const remaining = available(school, b)
+                const { shelf, label } = circulation(school, b)
                 return (
-                  <option key={b.id} value={b.id} disabled={!remaining}>
-                    {b.name} · {b.isbn || b.id} · {remaining} available
+                  <option key={b.id} value={b.id} disabled={!shelf}>
+                    {b.name} · {b.isbn || b.id} · {label}
                   </option>
                 )
               })}
@@ -374,7 +387,7 @@ function HistoryPanel({
         </div>
         <div className="hint">
           {book
-            ? available(school, record) + ' of ' + record.copies + ' copies available'
+            ? circulation(school, record).label
             : record.quantity + ' in stock · Low stock level ' + record.minimum}
         </div>
         <div>
@@ -437,7 +450,7 @@ function HistoryPanel({
             </button>
             <button
               className="primary"
-              disabled={!available(school, record)}
+              disabled={!onShelf(school, record)}
               onClick={() => show({ mode: 'issue', book: record })}
             >
               Issue book
@@ -572,7 +585,7 @@ function ResourceModal({
   const blocked = record.archived
     ? ''
     : isBook(record)
-      ? available(school, record) < record.copies
+      ? onShelf(school, record) < record.copies
         ? 'Return outstanding copies before archiving this book.'
         : ''
       : record.quantity
@@ -621,7 +634,7 @@ function RowMenu({ record, school, show }: { record: CatalogRow; school: School;
         (isBook(record) ? (
           <>
             <button
-              disabled={!available(school, record)}
+              disabled={!onShelf(school, record)}
               onClick={() => show({ mode: 'issue', book: record })}
             >
               <BookPlus />
@@ -711,7 +724,7 @@ function getRows(school: School, view: View): ResourceRow[] {
       }
     })
   return books.map((book) => {
-    const free = available(school, book)
+    const { free, shelf, label } = circulation(school, book)
     return {
       item: book,
       id: book.id,
@@ -719,16 +732,16 @@ function getRows(school: School, view: View): ResourceRow[] {
       subtitle: book.author || book.id,
       detail: book.isbn || '—',
       keyword: book.id,
-      status: book.archived ? 'Archived' : free ? 'Available' : 'All on loan',
-      amount: free + ' / ' + book.copies,
+      status: book.archived ? 'Archived' : free ? 'Available' : shelf ? 'Reserved' : 'All on loan',
+      amount: book.archived ? book.copies + ' copies' : label,
     }
   })
 }
 
 const pages = {
   books: {
-    filters: ['Available', 'All on loan', 'Archived'],
-    headings: ['Title', 'ISBN', 'Available'],
+    filters: ['Available', 'Reserved', 'All on loan', 'Archived'],
+    headings: ['Title', 'ISBN', 'Copies'],
     label: 'books',
     empty: 'No books yet',
     tip: 'Add a title and its copy count to start lending books.',
@@ -789,7 +802,7 @@ function Resources({
     else if (path === 'books' || path === 'inventory' || screen?.mode === 'retire') select(view)
     close()
   }
-  const canIssue = school.books?.some((book) => !book.archived && available(school, book) > 0)
+  const canIssue = school.books?.some((book) => !book.archived && onShelf(school, book) > 0)
   const overdue = library ? school.loans?.filter((l) => statusOf(l) === 'Overdue').length || 0 : 0
   const flagged = all.filter((r) => r.status === 'Low stock' || r.status === 'Out of stock').length
   const Icon = library ? BookOpen : Package

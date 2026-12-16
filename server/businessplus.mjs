@@ -184,6 +184,7 @@ function receipts(db, ctx) {
     FROM payments p JOIN fees f ON f.id=p.feeId JOIN users u ON u.id=f.studentId
     LEFT JOIN branch_classes b ON b.classId=u.classId
     WHERE p.voided=0
+    AND NOT EXISTS(SELECT 1 FROM manual_transfers t WHERE t.paymentId=p.id)
     AND NOT EXISTS(SELECT 1 FROM online_requests o WHERE o.paymentId=p.id)
     AND NOT EXISTS(SELECT 1 FROM partial_refunds r WHERE r.paymentId=p.id)
     AND NOT EXISTS(SELECT 1 FROM wallet_entries w WHERE w.paymentId=p.id)

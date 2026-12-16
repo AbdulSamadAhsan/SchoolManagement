@@ -55,10 +55,9 @@ export function updateResults(db, id, classId, totalMarks, results) {
   if (!Array.isArray(results)) throw new RequestError('Provide a list of student marks.')
   const seen = new Set()
   const check = db.prepare(`
-    SELECT 1 FROM users u WHERE u.id=? AND u.role='student'
-      AND (u.classId=? OR EXISTS (
-        SELECT 1 FROM exam_results r WHERE r.examId=? AND r.studentId=u.id
-      ))
+    SELECT r.marks FROM users u
+    LEFT JOIN exam_results r ON r.studentId=u.id AND r.examId=?
+    WHERE u.id=? AND u.role='student' AND (u.classId=? OR r.studentId IS NOT NULL)
   `)
   const save = db.prepare(`
     INSERT INTO exam_results (examId, studentId, marks) VALUES (?,?,?)
@@ -69,8 +68,14 @@ export function updateResults(db, id, classId, totalMarks, results) {
     const studentId = field(result?.studentId, 'Student', true)
     if (seen.has(studentId)) throw new RequestError('Each student can have only one mark.')
     seen.add(studentId)
-    if (!check.get(studentId, classId, id)) {
+    const current = check.get(id, studentId, classId)
+    if (!current) {
       throw new RequestError('Only students in this class can receive new marks.')
+    }
+    // Direct entry, offline sync and assistant previews all supply the mark
+    // that was reviewed. Legacy imports and approved releases can omit it.
+    if (result.previous !== undefined && result.previous !== current.marks) {
+      throw new RequestError('Marks changed since you opened this exam. Review the current marks.', 409)
     }
     if (result.marks === null) {
       remove.run(id, studentId)

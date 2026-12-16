@@ -1,4 +1,5 @@
 // Run after npm run build. All records and credentials are disposable.
+import { expandModules } from './module-menu.mjs'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
@@ -134,6 +135,7 @@ try {
   )
 
   await page.goto('/')
+  await expandModules(page)
   await button(title, page.getByRole('navigation')).click()
   await heading.waitFor()
   await totals('82.34', '74.75', '7.59')

@@ -1,4 +1,5 @@
 import { checkFeeChange } from './online.mjs'
+import { checkManualReference } from './transfer-references.mjs'
 import { schoolDate, schoolSession } from './academics.mjs'
 import { nextId } from './database.mjs'
 import { amount, field, maxAmount, RequestError } from './validation.mjs'
@@ -25,6 +26,9 @@ export const schema = `
     voided INTEGER NOT NULL DEFAULT 0 CHECK (voided IN (0,1))
   );
   CREATE INDEX IF NOT EXISTS payments_by_fee ON payments(feeId);
+  CREATE TABLE IF NOT EXISTS manual_transfers (
+    paymentId TEXT PRIMARY KEY REFERENCES payments(id) ON DELETE CASCADE
+  );
   CREATE TABLE IF NOT EXISTS fee_adjustments (
     id TEXT PRIMARY KEY,
     feeId TEXT NOT NULL REFERENCES fees(id) ON DELETE RESTRICT,
@@ -67,6 +71,13 @@ export function read(db, selectedSessionId, studentId = null, viewerId = student
     fee.payments = []
     ledger.set(fee.id, fee)
   }
+  if (!studentId) {
+    const pending = db.prepare(`
+      SELECT o.feeId FROM online_requests o JOIN fees f ON f.id=o.feeId
+      WHERE f.sessionId=? AND o.method='transfer' AND o.status='Pending'
+    `)
+    for (const row of pending.iterate(feeSessionId)) ledger.get(row.feeId).pendingTransfer = true
+  }
   // Receipts and adjustments belong to the charge's session regardless of date.
   const adjustments = db.prepare(`
     SELECT a.* FROM fee_adjustments a JOIN fees f ON f.id=a.feeId
@@ -76,8 +87,10 @@ export function read(db, selectedSessionId, studentId = null, viewerId = student
   const receipts = db
     .prepare(
       `
-    SELECT p.*, coalesce(o.payerId, prior.payerId) AS payerId, coalesce(o.method, prior.method) AS method
+    SELECT p.*, coalesce(o.payerId, prior.payerId) AS payerId, coalesce(o.method, prior.method) AS method,
+      t.paymentId IS NOT NULL AS manualTransfer
     FROM payments p JOIN fees f ON f.id=p.feeId
+    LEFT JOIN manual_transfers t ON t.paymentId=p.id
     LEFT JOIN online_requests o ON o.paymentId=p.id
     LEFT JOIN partial_refunds r ON r.paymentId=p.id
     LEFT JOIN online_requests prior ON prior.id=r.requestId
@@ -85,11 +98,12 @@ export function read(db, selectedSessionId, studentId = null, viewerId = student
   `,
     )
     .all(...scope)
-  for (const { feeId, voided, payerId, method, ...payment } of receipts) {
+  for (const { feeId, voided, payerId, method, manualTransfer, ...payment } of receipts) {
     // Families can see that a charge was paid. Only the payer and administrator
     // see the bank or card provider's original reference.
     if (studentId && payerId && viewerId !== payerId)
       payment.reference = method === 'card' ? 'Card payment' : 'Bank transfer'
+    if (manualTransfer) payment.manualTransfer = true
     ledger.get(feeId).payments.push({ ...payment, voided: Boolean(voided) })
   }
   return { feeSessionId, fees }
@@ -114,7 +128,9 @@ function paid(db, id) {
     .get(id).total
 }
 
-function insertReceipt(db, feeId, date, amountMinor, reference) {
+function insertReceipt(db, feeId, date, amountMinor, reference, transfer = false, linked = false) {
+  if (typeof transfer !== 'boolean') throw new RequestError('Choose a payment method.')
+  if (!linked) checkManualReference(db, feeId, reference, amountMinor, transfer)
   const receipt = nextId(db, 'payment')
   db.prepare('INSERT INTO payments (id,feeId,date,amountMinor,reference) VALUES (?,?,?,?,?)').run(
     receipt,
@@ -123,6 +139,7 @@ function insertReceipt(db, feeId, date, amountMinor, reference) {
     amountMinor,
     reference,
   )
+  if (transfer) db.prepare('INSERT INTO manual_transfers(paymentId) VALUES (?)').run(receipt)
   return receipt
 }
 
@@ -134,6 +151,7 @@ const statusFields = new Set([
   'voidPaymentIds',
   'date',
   'reference',
+  'manualTransfer',
 ])
 
 function changeStatus(db, fee, input) {
@@ -171,7 +189,7 @@ function changeStatus(db, fee, input) {
   const derived = paidMinor === 0 ? 'Unpaid' : paidMinor === fee.amountMinor ? 'Paid' : 'Partial'
   if (status !== derived) throw new RequestError('The status must match the paid amount.')
   if (paidMinor === current) throw new RequestError('The fee already has this paid amount.', 409)
-  const reference = field(input.reference, 'Reference') || 'Fee status · ' + status
+  const reference = field(input.reference, 'Reference', input.manualTransfer === true) || 'Fee status · ' + status
 
   // Compute the minimum correction in the same order as the receipt list. Only
   // void the IDs confirmed by the administrator, even if another set would sum
@@ -204,7 +222,7 @@ function changeStatus(db, fee, input) {
   }
   const difference = paidMinor - remaining
   if (difference > 0) {
-    const receipt = insertReceipt(db, fee.id, date, difference, reference)
+    const receipt = insertReceipt(db, fee.id, date, difference, reference, input.manualTransfer)
     action +=
       (correction.length ? ' · replacement ' : ' · receipt ') +
       receipt +
@@ -273,7 +291,7 @@ function editFee(db, method, id, input, session) {
   return { name, action: (current ? 'was updated for ' : 'was charged to ') + student.name }
 }
 
-function recordPayment(db, method, id, input, session) {
+function recordPayment(db, method, id, input, session, linked = false) {
   if (id) {
     if (method !== 'PATCH' || input.voided !== true || Object.keys(input).length !== 2) {
       throw new RequestError('Void an incorrect payment and record a new one instead of editing the receipt.')
@@ -292,7 +310,7 @@ function recordPayment(db, method, id, input, session) {
   if (amountMinor > fee.amountMinor - paid(db, fee.id)) {
     throw new RequestError('Payment exceeds the outstanding balance.', 409)
   }
-  const receipt = insertReceipt(db, fee.id, date, amountMinor, reference)
+  const receipt = insertReceipt(db, fee.id, date, amountMinor, reference, input.manualTransfer, linked)
   return { name: receipt, action: 'was recorded for ' + fee.name }
 }
 
@@ -346,6 +364,15 @@ function recordAdjustment(db, method, id, input, session) {
     ' of ' +
     (entry.amountMinor / 100).toFixed(2)
   return { name: entry.id, action }
+}
+
+// Only internal payment processors attach a receipt to a verified request,
+// refund or wallet entry. A client-supplied field cannot select this path.
+export function postLinkedPayment(db, input) {
+  const session = schoolSession(db, input.sessionId)
+  checkFeeChange(db, 'POST', 'payments', null, input)
+  const change = recordPayment(db, 'POST', null, input, session, true)
+  return { name: change.name, action: change.action + ' (' + session.name + ')' }
 }
 
 export function edit(db, method, collection, id, input) {

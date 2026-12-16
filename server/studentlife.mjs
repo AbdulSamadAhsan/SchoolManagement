@@ -29,6 +29,10 @@ export const schema = `
   );
   CREATE UNIQUE INDEX IF NOT EXISTS pending_scholarship ON scholarship_requests(feeId) WHERE status='Pending';
   CREATE INDEX IF NOT EXISTS scholarships_by_student ON scholarship_requests(studentId);
+  CREATE TABLE IF NOT EXISTS scholarship_fee_terms (
+    requestId TEXT PRIMARY KEY REFERENCES scholarship_requests(id) ON DELETE CASCADE,
+    original TEXT, approved TEXT
+  );
   CREATE TABLE IF NOT EXISTS school_clubs (
     id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE, details TEXT NOT NULL,
     schedule TEXT NOT NULL, location TEXT NOT NULL, capacity INTEGER NOT NULL CHECK (capacity BETWEEN 1 AND 10000),
@@ -62,6 +66,26 @@ const teacherStudents = `
   JOIN teacher_subjects ts ON ts.subjectId=sc.subjectId
   WHERE u.role='student' AND ts.teacherId=?
 `
+
+// Capture the charge including active adjustments. Payments change the remaining
+// balance, checked separately at approval, without changing the charge itself.
+const feeTerms = `
+  SELECT json_object(
+    'name', f.name, 'sessionId', f.sessionId, 'sessionName', s.name, 'dueDate', f.dueDate,
+    'amountMinor', f.amountMinor + coalesce((
+      SELECT sum(CASE type WHEN 'fine' THEN amountMinor ELSE -amountMinor END)
+      FROM fee_adjustments WHERE feeId=f.id AND voided=0
+    ),0)
+  ) AS terms FROM fees f JOIN academic_sessions s ON s.id=f.sessionId
+`
+
+function charge(db, fee) {
+  return db.prepare(feeTerms + ' WHERE f.id=? AND f.studentId=?').get(fee.feeId, fee.studentId).terms
+}
+
+function sameCharge(original, current) {
+  return !!original && Object.entries(current).every(([key, value]) => original[key] === value)
+}
 
 function awards(db, user) {
   const query =
@@ -103,12 +127,25 @@ export function read(db, user) {
       `
     SELECT r.id,r.studentId,r.feeId,r.feeName,r.sessionName,r.requestedMinor,r.basis,r.statement,r.applied,r.reviewed,
       r.response,r.adjustmentId,a.amountMinor AS awardedMinor,
+      t.original, CASE WHEN r.status='Pending' THEN
+        (${feeTerms} WHERE f.id=r.feeId AND f.studentId=r.studentId) ELSE t.approved END AS charge,
       CASE WHEN a.voided=1 THEN 'Voided' WHEN r.feeId IS NULL AND r.status='Pending' THEN 'Fee removed' ELSE r.status END AS status
     FROM scholarship_requests r LEFT JOIN fee_adjustments a ON a.id=r.adjustmentId
+    LEFT JOIN scholarship_fee_terms t ON t.requestId=r.id
     WHERE ? OR r.studentId=? ORDER BY r.status='Pending' DESC,r.rowid DESC
   `,
     )
     .all(Number(admin), user.id)
+    .map(({ original, charge, ...request }) => {
+      const originalFee = original && JSON.parse(original)
+      const currentFee = charge && JSON.parse(charge)
+      return {
+        ...request,
+        originalFee,
+        currentFee,
+        requiresReview: request.status === 'Pending' && !!currentFee && !sameCharge(originalFee, currentFee),
+      }
+    })
   studentlife.clubs = db
     .prepare(
       `
@@ -235,8 +272,15 @@ function personal(db, user, method, id, input, task) {
 function scholarship(db, user, id, input, now) {
   if (!id) {
     if (user.role !== 'student') denied()
-    only(input, ['feeId', 'requestedMinor', 'basis', 'statement'])
+    only(input, ['feeId', 'requestedMinor', 'basis', 'statement', 'expectedFee'])
     const fee = found(balances(db, user, field(input.feeId, 'Fee', true))[0])
+    // Compare the choice displayed to the student before recording the
+    // application. A later payment changes that balance, even for the same fee.
+    if (input.expectedFee !== undefined) {
+      const { feeId, name, sessionId, sessionName, dueDate, balanceMinor } = fee
+      if (!sameCharge(input.expectedFee, { feeId, name, sessionId, sessionName, dueDate, balanceMinor }))
+        conflict('The selected fee changed. Reload and review the latest details before applying.')
+    }
     const requested = amount(input.requestedMinor)
     if (requested > fee.balanceMinor) conflict('The request exceeds the outstanding balance.')
     if (db.prepare("SELECT 1 FROM scholarship_requests WHERE feeId=? AND status='Pending'").get(fee.feeId))
@@ -247,19 +291,14 @@ function scholarship(db, user, id, input, now) {
       'scholarship category',
     )
     const statement = paragraph(input.statement, 'Statement')
+    const requestId = nextId(db, 'scholarship')
     db.prepare(
       `INSERT INTO scholarship_requests(id,studentId,feeId,feeName,sessionName,requestedMinor,basis,statement,applied,status)
       VALUES(?,?,?,?,?,?,?,?,?,'Pending')`,
-    ).run(
-      nextId(db, 'scholarship'),
-      user.id,
-      fee.feeId,
-      fee.name,
-      fee.sessionName,
-      requested,
-      basis,
-      statement,
-      now,
+    ).run(requestId, user.id, fee.feeId, fee.name, fee.sessionName, requested, basis, statement, now)
+    db.prepare('INSERT INTO scholarship_fee_terms(requestId,original) VALUES(?,?)').run(
+      requestId,
+      charge(db, fee),
     )
     return
   }
@@ -274,7 +313,7 @@ function scholarship(db, user, id, input, now) {
     only(input, ['status'])
     if (input.status !== 'Withdrawn') denied()
   } else {
-    only(input, ['status', 'response', 'amountMinor'])
+    only(input, ['status', 'response', 'amountMinor', 'reviewedFee'])
     allowed(input.status, ['Approved', 'Declined'], 'decision')
     if (input.status === 'Approved') {
       const award = amount(input.amountMinor)
@@ -283,6 +322,17 @@ function scholarship(db, user, id, input, now) {
       if (!fee || fee.studentId !== request.studentId || award > fee.balanceMinor)
         conflict('This fee no longer has enough outstanding balance for this award.')
       if (fee.pending) conflict('Resolve the pending online payment before awarding this scholarship.')
+      // A missing snapshot means the request predates fee snapshots. Never
+      // assume today's amount was the one the student applied against.
+      const original = db.prepare('SELECT original FROM scholarship_fee_terms WHERE requestId=?').get(id)
+      const current = charge(db, fee)
+      const reviewed = input.reviewedFee ?? (original?.original && JSON.parse(original.original))
+      if (!sameCharge(reviewed, JSON.parse(current)))
+        conflict('Fee terms changed or are incomplete. Reload and review the current fee before awarding.')
+      db.prepare(
+        `INSERT INTO scholarship_fee_terms(requestId,approved) VALUES(?,?)
+         ON CONFLICT(requestId) DO UPDATE SET approved=excluded.approved`,
+      ).run(id, current)
       const change = editFee(db, 'POST', 'adjustments', null, {
         feeId: fee.feeId,
         sessionId: fee.sessionId,

@@ -1,4 +1,5 @@
 // Run after npm run build. All accounts and school records live only in this process.
+import { expandModules } from './module-menu.mjs'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
@@ -101,6 +102,7 @@ try {
   const assigned = new Set(initial.riders.map((r) => r.studentId))
   const [first, second] = initial.students.filter((s) => !assigned.has(s.id))
   assert.ok(first && second, 'The sample school needs two unassigned students.')
+  await expandModules(page)
   await button('Transport').click()
   await page.waitForURL('**/#transport')
   await button('Add route').first().waitFor()

@@ -257,7 +257,8 @@ const visible = `
  WHERE w.id=d.workId AND (w.teacherId=d.userId OR EXISTS(SELECT 1 FROM users u WHERE u.id=d.studentId AND u.classId=w.classId))))
  AND (d.noticeId IS NULL OR EXISTS(SELECT 1 FROM notices n JOIN users u ON u.id=d.userId WHERE n.id=d.noticeId AND
  (u.role='admin' OR (n.audience IN ('all',u.role) AND n.publishDate<=date('now') AND (n.endDate IS NULL OR n.endDate>=date('now'))))))
- AND (d.stopId IS NULL OR EXISTS(SELECT 1 FROM riders r WHERE r.studentId=d.studentId AND r.stopId=d.stopId))
+ AND (d.stopId IS NULL OR EXISTS(SELECT 1 FROM riders r WHERE r.studentId=d.studentId
+   AND (r.stopId=d.stopId OR d.topic IN ('pickup','dropoff'))))
 `
 
 function periodSummary(db, parentId, kind, now) {
@@ -466,9 +467,8 @@ function track(db, trip, stop, event, studentId = '', manual = false) {
  JOIN users child ON child.id=r.studentId JOIN parent_students p ON p.studentId=child.id
  WHERE r.stopId=? AND (?='' OR r.studentId=?)
  AND NOT EXISTS (
-   SELECT 1 FROM fleet_sessions f JOIN fleet_rides m ON f.routeId=m.routeId
-   AND f.leg=m.leg AND m.day=? WHERE f.tripId=? AND ?='arrival' AND m.stopId=r.stopId
-   AND m.studentId=r.studentId AND m.status IN ('cancelled','no-show'))`,
+   SELECT 1 FROM fleet_sessions f JOIN fleet_rides m ON f.leg=m.leg AND m.day=?
+   WHERE f.tripId=? AND ?='arrival' AND m.studentId=r.studentId)`,
     )
     .all(stop.id, studentId, studentId, date(now), tripId, event)
   for (const rider of riders) {
@@ -486,7 +486,10 @@ function track(db, trip, stop, event, studentId = '', manual = false) {
 function activeTrip(db, routeId) {
   const now = Date.now()
   return db
-    .prepare('SELECT * FROM current_bus_positions WHERE routeId=? AND updatedAt>? AND startedAt>?')
+    .prepare(
+      `SELECT b.*, f.leg FROM current_bus_positions b LEFT JOIN fleet_sessions f ON f.tripId=b.id
+      WHERE b.routeId=? AND b.updatedAt>? AND b.startedAt>?`,
+    )
     .get(routeId, now - 75000, now - 7200000)
 }
 // Trigger once per stop and trip. Ignore imprecise fixes rather than
@@ -548,6 +551,11 @@ function transport(db, user, input) {
   ensure(trip && input.tripId === trip.id, 'This trip has ended or changed. Refresh the location.', 409)
   const { event } = input
   ensure(['arrival', 'pickup', 'dropoff'].includes(event), 'Choose an event.')
+  ensure(
+    event === 'arrival' || !trip.leg || event === trip.leg,
+    'This update does not match the live trip direction. Check the trip before confirming.',
+    409,
+  )
   const studentId = event === 'arrival' ? '' : field(input.studentId, 'Student', true)
   if (studentId)
     ensure(

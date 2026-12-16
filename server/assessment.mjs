@@ -57,6 +57,20 @@ const assigned = `a.active=1 AND EXISTS (
   SELECT 1 FROM teacher_subjects t WHERE t.subjectId=e.subjectId AND t.teacherId=?
 )`
 
+// Match updateResults eligibility. A controller may correct a former
+// student's published result, but cannot issue a new one after a transfer.
+function transferredDrafts(db, examId = null) {
+  return db
+    .prepare(
+      `SELECT d.examId,d.studentId,u.name FROM exam_drafts d
+    JOIN exams e ON e.id=d.examId JOIN users u ON u.id=d.studentId
+    LEFT JOIN exam_results r ON r.examId=d.examId AND r.studentId=d.studentId
+    WHERE (? IS NULL OR d.examId=?) AND u.classId IS NOT e.classId AND r.studentId IS NULL
+    ORDER BY d.studentId`,
+    )
+    .all(examId, examId)
+}
+
 export function read(db, user) {
   const manager = controller(db, user)
   const teacher = user.role === 'teacher'
@@ -117,7 +131,7 @@ export function read(db, user) {
   const drafts = new Map()
   for (const release of releases) {
     release.results = []
-    drafts.set(release.examId, release.results)
+    drafts.set(release.examId, release)
   }
   for (const { examId, ...result } of db
     .prepare(
@@ -125,7 +139,14 @@ export function read(db, user) {
       WHERE ${visibility} ORDER BY u.name`,
     )
     .iterate(...args)) {
-    drafts.get(examId).push(result)
+    drafts.get(examId).results.push(result)
+  }
+  if (manager) {
+    for (const { examId, studentId } of transferredDrafts(db)) {
+      const release = drafts.get(examId)
+      release.transferIds ??= []
+      release.transferIds.push(studentId)
+    }
   }
   return { assessment: { accommodations, requests, releases } }
 }
@@ -300,7 +321,11 @@ function saveDraft(db, exam, results, manager) {
     seen.add(studentId)
     const current = mark(db, exam.id, studentId)
     const draft = existing.get(exam.id, studentId)
-    if (!enrolled(db, exam, studentId) && !(manager && (current !== null || draft))) deny()
+    if (!enrolled(db, exam, studentId)) {
+      if (!manager || (current === null && !draft)) deny()
+      if (current === null && row.marks !== null)
+        conflict('This student left the class. Review the transfer before entering new marks.')
+    }
     if (row.previous !== (draft ? draft.marks : current)) conflict()
     if (row.marks !== null && (!validMarks(row.marks) || row.marks > exam.totalMarks))
       throw new RequestError('Enter marks from 0 to ' + exam.totalMarks + ' with up to two decimal places.')
@@ -315,13 +340,49 @@ function release(db, user, exam, input, now, manager) {
   const record = db.prepare('SELECT * FROM exam_releases WHERE examId=?').get(exam.id)
   checkRevision(record, input)
   const status = record?.status
-  only(input, 'revision', ...(action === 'draft' ? ['results', 'sync'] : action === 'return' ? ['note'] : []))
+  only(
+    input,
+    'revision',
+    ...(action === 'draft'
+      ? ['results', 'sync']
+      : action === 'return'
+        ? ['note']
+        : action === 'excludeTransfers'
+          ? ['studentIds']
+          : []),
+  )
   if (action === 'draft') verifyOffline(db, user.id, input, exam)
   const changes = db.prepare('SELECT studentId,marks FROM exam_drafts WHERE examId=?').all(exam.id)
   let next
   let message = ''
   let publishedAt = record?.publishedAt ?? null
-  if (action === 'draft' || action === 'enable') {
+  if (action === 'approve' || action === 'publish') {
+    const moved = transferredDrafts(db, exam.id)
+    if (moved.length) {
+      const names = moved
+        .slice(0, 3)
+        .map((row) => row.name + ' (' + row.studentId + ')')
+        .join(', ')
+      const others = moved.length > 3 ? ' and ' + (moved.length - 3) + ' more' : ''
+      conflict(
+        names +
+          others +
+          ' left this class. Review transfers in Exam review. All proposed marks are still saved.',
+      )
+    }
+  }
+  if (action === 'excludeTransfers' && ['draft', 'submitted', 'approved'].includes(status)) {
+    // Enrollment can change without changing the release revision. Only
+    // remove the exact rows a controller reviewed and require fresh approval.
+    const moved = transferredDrafts(db, exam.id)
+    const ids = Array.isArray(input.studentIds) ? new Set(input.studentIds) : new Set()
+    if (!moved.length || moved.length !== ids.size || moved.some((row) => !ids.has(row.studentId)))
+      conflict('Class enrollment changed. Review the transfers again.')
+    const remove = db.prepare('DELETE FROM exam_drafts WHERE examId=? AND studentId=?')
+    for (const row of moved) remove.run(exam.id, row.studentId)
+    next = 'draft'
+    message = record.note
+  } else if (action === 'draft' || action === 'enable') {
     if (action === 'enable' && record) conflict()
     if (status === 'approved' || status === 'submitted') conflict('Return these marks before editing them.')
     next = 'draft'

@@ -1,4 +1,5 @@
 // Run after npm run build. The test server uses only generated accounts and an in-memory database.
+import { expandModules } from './module-menu.mjs'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
@@ -72,6 +73,7 @@ try {
   }
   async function navigate(title) {
     if (await button('Open menu').isVisible()) await button('Open menu').click()
+    await expandModules(page)
     await button(title, page.getByRole('navigation')).click()
   }
   async function submit(name) {

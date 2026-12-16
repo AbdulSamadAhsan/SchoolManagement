@@ -1,4 +1,5 @@
 // Build first. This test prints only the generated sample school to an in-memory PDF.
+import { expandModules } from './module-menu.mjs'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
@@ -56,6 +57,7 @@ try {
   await page.getByLabel('Email address').fill('admin@classwell.example')
   await page.locator('input[name="password"]').fill(password)
   await button('Sign in').click()
+  await expandModules(page)
   await button('ID cards').click()
   await page.getByRole('heading', { name: 'ID cards' }).waitFor()
   assert.ok(await print.isDisabled())

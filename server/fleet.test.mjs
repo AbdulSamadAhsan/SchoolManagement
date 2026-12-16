@@ -46,11 +46,11 @@ function setup(t) {
   const post = (user, action, args = {}) => edit(db, user, 'POST', 'fleet', null, { ...args, action })
   const view = (user) => read(db, user).fleet
   const send = (action, input) => dispatch.edit(db, driver, 'POST', 'dispatch', null, { ...input, action })
-  const start = () => {
+  const start = (leg = 'pickup') => {
     connect.edit(db, driver, 'PATCH', 'tracking', routeId, {
       action: 'start',
       vehicleId,
-      leg: 'pickup',
+      leg,
       lease: randomUUID(),
       latitude: 0,
       longitude: 0,
@@ -61,6 +61,116 @@ function setup(t) {
   }
   return { db, post, view, start, send }
 }
+
+test('stop changes preserve cancellations, original pickup, alerts and rider counts', (t) => {
+  const { db, post, view, start, send } = setup(t)
+  const changed = { ...ride, stopId: 'STP-002' }
+  const move = (stopId) => editRecord(db, 'PATCH', 'riders', studentId, { routeId, stopId })
+  const inbox = () => dispatch.read(db, parent).dispatch.items
+  const mark = (user) => view(user).routes[0].marks.find((m) => m.studentId === studentId)
+  post(parent, 'cancel', ride)
+  const tripId = start()
+  move(changed.stopId)
+  for (const who of [admin, driver, parent]) {
+    assert.equal(mark(who).status, 'cancelled')
+    assert.equal(mark(who).place, 'Park')
+  }
+  send('trip', { ...changed, event: 'arrival', tripId })
+  assert.equal(inbox().length, 0)
+  assert.throws(() => send('trip', { ...changed, event: 'pickup', tripId }), { status: 409 })
+  assert.throws(() => post(driver, 'confirm', changed), { status: 409 })
+  post(parent, 'restore', changed)
+  send('trip', { ...changed, event: 'pickup', tripId })
+  const original = inbox()
+  assert.equal(original.length, 1)
+  move(stopId)
+  for (const who of [admin, driver, parent]) {
+    assert.equal(mark(who).status, 'confirmed')
+    assert.equal(mark(who).place, 'Lake')
+    assert.equal(mark(who).moved, true)
+  }
+  assert.equal(view(parent).routes[0].plans.pickup.visits[0].done, true)
+  assert.throws(() => send('trip', { ...ride, event: 'pickup', tripId }), { status: 409 })
+  assert.deepEqual(inbox(), original)
+  assert.equal(view(driver).routes[0].sessions[0].pickups, 1)
+  post(driver, 'no-show', other)
+  post(driver, 'close', ride)
+  assert.equal(view(driver).routes[0].runs[0].confirmed, 1)
+})
+
+test('changing routes or reassigning a rider retains decisions by day and direction', (t) => {
+  const { db, post, view } = setup(t)
+  const south = { ...ride, routeId: 'RTE-002', vehicleId: 'VEH-002', stopId: 'STP-004' }
+  post(parent, 'cancel', { ...ride, day: day(2) })
+  post(driver, 'confirm', ride)
+  post(driver, 'no-show', { ...ride, leg: 'dropoff' })
+  editRecord(db, 'PATCH', 'riders', studentId, south)
+  assert.deepEqual(view(driver).routes[0].marks, [])
+  const marks = view(parent).routes[0].marks
+  assert.equal(marks.length, 3)
+  assert.ok(marks.every((m) => m.place === 'North · Park'))
+  assert.throws(() => post(admin, 'confirm', south), { status: 409 })
+  post(parent, 'restore', { ...south, day: day(2) })
+  post(admin, 'restore', { ...south, leg: 'dropoff' })
+  post(admin, 'confirm', { ...south, leg: 'dropoff' })
+  editRecord(db, 'DELETE', 'riders', studentId)
+  editRecord(db, 'POST', 'riders', null, ride)
+  assert.throws(() => post(driver, 'confirm', { ...ride, leg: 'dropoff' }), { status: 409 })
+  const transferred = view(driver).routes[0].marks.find((m) => m.leg === 'dropoff')
+  assert.equal(transferred.place, 'Previous route')
+  assert.equal(transferred.stopId, null)
+})
+
+test('reconciliation locks a transferred cancellation through further assignment changes', (t) => {
+  const { db, post, view } = setup(t)
+  const south = { ...ride, routeId: 'RTE-002', vehicleId: 'VEH-002', stopId: 'STP-004' }
+  post(parent, 'cancel', ride)
+  editRecord(db, 'PATCH', 'riders', studentId, south)
+  post(admin, 'close', south)
+  assert.equal(view(admin).routes[1].runs[0].cancelled, 1)
+  editRecord(db, 'PATCH', 'riders', studentId, ride)
+  assert.equal(view(parent).routes[0].marks[0].locked, true)
+  assert.throws(() => post(parent, 'restore', ride), { status: 409 })
+  post(driver, 'confirm', other)
+  post(driver, 'close', ride)
+  assert.equal(view(driver).routes[0].runs[0].cancelled, 0)
+})
+
+test('a live direction governs dispatch and fleet for admin and driver, even with weak GPS', (t) => {
+  const { db, post, view, start, send } = setup(t)
+  for (const [leg, wrong] of [
+    ['pickup', 'dropoff'],
+    ['dropoff', 'pickup'],
+  ]) {
+    const tripId = start(leg)
+    const wrongEvent = { ...other, leg: wrong, event: wrong, tripId, action: 'trip' }
+    db.exec('UPDATE bus_positions SET accuracy=1000')
+    assert.equal(view(driver).routes[0].liveLeg, leg)
+    assert.equal(connect.readDetail(db, driver, 'tracking', routeId).position.leg, leg)
+    for (const who of [driver, admin]) {
+      for (const action of ['no-show', 'confirm', 'close']) {
+        assert.throws(() => post(who, action, wrongEvent), { status: 409 })
+      }
+      assert.throws(() => dispatch.edit(db, who, 'POST', 'dispatch', null, wrongEvent), { status: 409 })
+    }
+    if (leg === 'pickup') {
+      assert.throws(() => send('trip', { ...ride, event: wrong, tripId }), { status: 409 })
+      assert.deepEqual(dispatch.read(db, parent).dispatch.items, [])
+      post(parent, 'cancel', { ...ride, leg: wrong })
+      post(parent, 'restore', { ...ride, leg: wrong })
+    }
+    assert.ok(!view(driver).routes[0].marks.some((m) => m.studentId === other.studentId))
+    send('trip', { ...ride, event: leg, tripId })
+    const session = view(driver).routes[0].sessions.find((s) => s.tripId === tripId)
+    assert.equal(session[leg + 's'], 1)
+    assert.equal(session[wrong + 's'], 0)
+    connect.edit(db, driver, 'PATCH', 'tracking', routeId, { action: 'stop', tripId })
+  }
+  assert.deepEqual(
+    dispatch.read(db, parent).dispatch.items.map((m) => m.topic),
+    ['dropoff', 'pickup'],
+  )
+})
 test('linked rides can be cancelled and restored for one day and leg only', (t) => {
   const { db, post, view } = setup(t)
   assert.equal(view(student), undefined)

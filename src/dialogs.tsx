@@ -33,7 +33,8 @@ import {
 } from './model'
 import { Empty, EntryIcon, Modal } from './ui'
 import { TransportDialog, StudentTransport } from './transport-dialogs'
-import { AccountDialog, DeleteDialog, Editor } from './forms'
+import { AccountDialog } from './forms'
+import { DirectoryDialog } from './directory-review'
 
 function Details({ school, open, item, kind }: Actions & Entity) {
   const isAdmin = school.user.role === 'admin'
@@ -565,7 +566,11 @@ function Information({ school, open, navigate, about }: { about: boolean } & Act
   )
 }
 
-export function Dialogs({ overlay, ...actions }: { overlay: Overlay } & Actions) {
+export function Dialogs({
+  overlay,
+  refresh,
+  ...actions
+}: { overlay: Overlay; refresh: () => Promise<void> } & Actions) {
   const { school } = actions
   switch (overlay.type) {
     case 'transport':
@@ -573,13 +578,10 @@ export function Dialogs({ overlay, ...actions }: { overlay: Overlay } & Actions)
     case 'details':
       return <Details {...actions} {...overlay} />
     case 'remove':
-      return school.user.role === 'admin' && <DeleteDialog {...actions} {...overlay} />
     case 'assign':
     case 'editor':
       return (
-        school.user.role === 'admin' && (
-          <Editor {...actions} {...overlay} assign={overlay.type === 'assign'} />
-        )
+        school.user.role === 'admin' && <DirectoryDialog {...actions} overlay={overlay} refresh={refresh} />
       )
     case 'account':
       return <AccountDialog {...actions} />

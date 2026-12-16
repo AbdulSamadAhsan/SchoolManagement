@@ -825,6 +825,7 @@ export interface AcademicSession {
   active: boolean
 }
 export interface ManagementProps extends Actions {
+  refresh?: () => Promise<void>
   onPendingChange?: (pending: boolean) => void
   session: AcademicSession
 }

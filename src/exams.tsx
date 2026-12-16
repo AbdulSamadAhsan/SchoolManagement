@@ -1,7 +1,7 @@
 import { CopyForOffline, TeacherDrafts } from './teacher-drafts'
-import { useState } from 'react'
-import { ClipboardCheck, Ellipsis, Pencil, Plus, Search, Trash2 } from 'lucide-react'
-import { compare, matches, type Actions, type ManagementProps, type Student } from './model'
+import { useRef, useState } from 'react'
+import { CircleAlert, ClipboardCheck, Ellipsis, Pencil, Plus, Search, Trash2 } from 'lucide-react'
+import { compare, matches, request, type ManagementProps, type Student } from './model'
 import { Avatar, Empty, Modal, Popup } from './ui'
 import { SubmitForm } from './forms'
 import './exams.css'
@@ -157,25 +157,38 @@ function ExamForm({
   )
 }
 
+const asMark = (value?: string) => (value === undefined || value === '' ? null : Number(value))
+
 export function MarksForm({
   school,
   write,
   close,
   exam,
   draftOnly = false,
-}: Pick<Actions, 'school' | 'write'> & { close: () => void; exam: Exam; draftOnly?: boolean }) {
+  refresh,
+}: Pick<ManagementProps, 'school' | 'write' | 'refresh'> & {
+  close: () => void
+  exam: Exam
+  draftOnly?: boolean
+}) {
   const teacher = school.user.role === 'teacher'
   const release = school.assessment?.releases?.find((item) => item.examId === exam.id)
   const [draft, setDraft] = useState(draftOnly || !!release)
   const [query, setQuery] = useState('')
-  const saved = new Map(exam.results.map((r) => [r.studentId, String(r.marks)]))
-  for (const row of release?.results ?? [])
-    saved.set(row.studentId, row.marks === null ? '' : String(row.marks))
+  const [saved, setSaved] = useState(() => {
+    const original = new Map(exam.results.map((r) => [r.studentId, String(r.marks)]))
+    for (const row of release?.results ?? [])
+      original.set(row.studentId, row.marks === null ? '' : String(row.marks))
+    return original
+  })
   const [marks, setMarks] = useState(() => Object.fromEntries(saved))
+  const [conflicts, setConflicts] = useState(new Map<string, string>())
+  const reviewBox = useRef<HTMLDivElement>(null)
+  const refreshOnClose = useRef(false)
   const roster = school.teaching?.students.map((student) => ({ ...student, email: '' })) ?? school.students
   const students = roster.filter((s) => s.classId === exam.classId || saved.has(s.id)).sort(compare)
   const filtered = students.filter((s) => matches(s, query))
-  const changed = students.filter((s) => (marks[s.id] || '') !== (saved.get(s.id) || ''))
+  const changed = students.filter((s) => asMark(marks[s.id]) !== asMark(saved.get(s.id)))
   const scores = Object.values(marks)
     .filter((m) => m !== '')
     .map(Number)
@@ -186,7 +199,50 @@ export function MarksForm({
   const group = school.classes.find((c) => c.id === exam.classId)
   function cancel(event?: { preventDefault(): void }) {
     event?.preventDefault()
-    if ((!teacher && !draft) || !changed.length || window.confirm('Discard unsaved marks?')) close()
+    if (
+      (!teacher && !draft && !refreshOnClose.current) ||
+      !changed.length ||
+      window.confirm('Discard unsaved marks?')
+    ) {
+      close()
+      if (refreshOnClose.current) refresh?.().catch(() => {})
+    }
+  }
+
+  async function reviewConflicts() {
+    refreshOnClose.current = true
+    const state = await request('state')
+    if (state.user?.id !== school.user.id || state.user.role !== school.user.role) return false
+    const latest = (state.teaching?.exams ?? state.exams)?.find((item) => item.id === exam.id)
+    if (
+      !latest ||
+      latest.classId !== exam.classId ||
+      latest.subjectId !== exam.subjectId ||
+      latest.totalMarks !== exam.totalMarks ||
+      state.assessment?.releases?.some((item) => item.examId === exam.id)
+    )
+      return false
+    const current = new Map(latest.results.map((row) => [row.studentId, row.marks]))
+    const rows = new Map<string, string>()
+    for (const { id } of changed) {
+      const value = current.get(id) ?? null
+      if (value !== asMark(saved.get(id))) rows.set(id, String(value ?? ''))
+    }
+    if (!rows.size) return false
+    setConflicts(rows)
+    requestAnimationFrame(() => reviewBox.current?.focus())
+    return true
+  }
+
+  function resolve(id: string, keepCurrent: boolean) {
+    const current = conflicts.get(id)!
+    setSaved((before) => new Map(before).set(id, current))
+    if (keepCurrent) setMarks((before) => ({ ...before, [id]: current }))
+    setConflicts((before) => {
+      const remaining = new Map(before)
+      remaining.delete(id)
+      return remaining
+    })
   }
 
   return (
@@ -194,12 +250,12 @@ export function MarksForm({
       <SubmitForm
         close={cancel}
         submit={draft ? 'Save draft' : 'Save marks'}
-        disabled={!changed.length || !valid}
+        disabled={!changed.length || !valid || conflicts.size > 0}
         onSave={async () => {
           const results = changed.map(({ id }) => ({
             studentId: id,
-            marks: marks[id] === '' ? null : Number(marks[id]),
-            ...((teacher || draft) && { previous: saved.get(id) ? Number(saved.get(id)) : null }),
+            marks: asMark(marks[id]),
+            previous: asMark(saved.get(id)),
           }))
           if (draft)
             await write(
@@ -208,7 +264,14 @@ export function MarksForm({
               'POST',
               'Draft saved for review',
             )
-          else await write((teacher ? 'marks/' : 'exams/') + exam.id, { results }, 'PATCH', 'Marks saved')
+          else {
+            try {
+              await write((teacher ? 'marks/' : 'exams/') + exam.id, { results }, 'PATCH', 'Marks saved')
+            } catch (error) {
+              if ((error as { status?: number }).status === 409 && (await reviewConflicts())) return
+              throw error
+            }
+          }
           close()
         }}
       >
@@ -229,9 +292,48 @@ export function MarksForm({
             </span>
           </div>
         </div>
+        {conflicts.size > 0 && (
+          <div className="exam-conflicts" ref={reviewBox} role="alert" tabIndex={-1}>
+            <strong>
+              <CircleAlert size={17} /> Review changed marks
+            </strong>
+            <p>
+              Someone updated these marks. Nothing was saved. Choose a value for each student, then save your
+              changes.
+            </p>
+            {students
+              .filter((student) => conflicts.has(student.id))
+              .map(({ id, name }) => (
+                <section key={id} aria-label={'Review marks for ' + name}>
+                  <b>
+                    {name} · {id}
+                  </b>
+                  <div>
+                    <div>
+                      Current mark <strong>{conflicts.get(id) || 'Ungraded'}</strong>
+                      <button type="button" className="secondary" onClick={() => resolve(id, true)}>
+                        Keep current
+                      </button>
+                    </div>
+                    <div>
+                      Your proposal <strong>{marks[id] || 'Clear mark'}</strong>
+                      <button type="button" className="secondary" onClick={() => resolve(id, false)}>
+                        Use my change
+                      </button>
+                    </div>
+                  </div>
+                </section>
+              ))}
+          </div>
+        )}
         {school.assessment?.releases && !draftOnly && !release && (
           <label className="exam-draft-choice">
-            <input type="checkbox" checked={draft} onChange={(event) => setDraft(event.target.checked)} />
+            <input
+              type="checkbox"
+              checked={draft}
+              disabled={conflicts.size > 0}
+              onChange={(event) => setDraft(event.target.checked)}
+            />
             Save as a draft for approval
           </label>
         )}
@@ -245,7 +347,7 @@ export function MarksForm({
           <CopyForOffline
             owner={school.user.id}
             done={close}
-            disabled={!valid}
+            disabled={!valid || conflicts.size > 0}
             sheet={{
               title: [group?.name, exam.name, subject?.name, exam.date].join(' · '),
               sessionId: exam.sessionId,
@@ -296,6 +398,7 @@ export function MarksForm({
                     min={0}
                     max={exam.totalMarks}
                     step="0.01"
+                    disabled={conflicts.has(student.id)}
                     placeholder="—"
                     value={marks[student.id] ?? ''}
                     onChange={(event) => setMarks({ ...marks, [student.id]: event.target.value })}

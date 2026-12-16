@@ -108,7 +108,27 @@ try {
   await student.input('bookId').selectOption('BOK-001')
   await student.save('Reserve book')
   await student.page.getByText('Ready for pickup').waitFor()
+  await student.page.getByLabel('Library view').selectOption('Available')
+  await student.page.getByText('Ready for pickup').waitFor()
+  await student.page.getByText('1 on shelf · 0 unreserved').waitFor()
   await student.mobile(320)
+
+  await admin.post('students', { name: 'Ben Student', ...login('second') })
+  const second = await account('second')
+  await second.goto('services')
+  await second.click('Library')
+  const view = second.page.getByLabel('Library view')
+  await view.selectOption('Catalog')
+  await second.page.getByText('0 available now').waitFor()
+  await view.selectOption('Available')
+  await second.page.getByText('No books available').waitFor()
+  await view.selectOption('Reservations')
+  await second.click('Reserve book')
+  await second.input('bookId').selectOption('BOK-001')
+  await second.save('Reserve book')
+  await second.page.getByText('Position 2').waitFor()
+  await view.selectOption('Available')
+  await second.page.getByText('No books available').waitFor()
 
   await admin.page.reload()
   await admin.click('Award scholarship')
@@ -123,8 +143,18 @@ try {
   await admin.page.getByText('Ari Student · STU-001').waitFor()
   await admin.mobile()
   await admin.goto('library')
+  await admin.page.getByRole('cell', { name: 'Reserved' }).waitFor()
+  await admin.click('Actions for Art in nature')
+  await admin.click('Issue book')
+  await admin.page.getByRole('dialog').getByText('Ben Student', { exact: true }).click()
+  await admin.page.getByText('All remaining copies are reserved for other students.').waitFor()
+  await admin.page.keyboard.press('Escape')
   await admin.click('Reservations')
-  await admin.click('Issue reserved book')
+  await admin.page
+    .getByRole('article')
+    .filter({ hasText: 'Ari Student' })
+    .getByText('Issue reserved book')
+    .click()
   await admin.save('Issue reserved book')
   await admin.mobile(320)
 
@@ -146,6 +176,39 @@ try {
   await student.page.getByRole('article').getByText('Issued', { exact: true }).waitFor()
   await student.click('Scholarships')
   await student.page.getByText('Awarded 25.50').waitFor()
+
+  const fee = { sessionId: year.id, name: 'Exam fee', dueDate: year.endDate, amountMinor: 10000 }
+  await admin.post('fees', { ...fee, studentId: 'STU-001' })
+  await student.post('scholarships', {
+    feeId: 'FEE-002',
+    requestedMinor: 5000,
+    basis: 'Financial need',
+    statement: 'Help with exams',
+  })
+  const changeFee = async (amountMinor) => {
+    const data = { ...fee, name: 'Bus fare', amountMinor }
+    assert.ok((await admin.page.request.patch('/api/fees/FEE-002', { data })).ok())
+  }
+  await changeFee(12500)
+  await admin.goto()
+  await admin.page.reload()
+  await admin.click('Award scholarship')
+  const review = admin.page.getByRole('dialog')
+  await review.getByText(/At application.*Exam fee.*100\.00/).waitFor()
+  await review.getByText(/Current fee.*Bus fare.*125\.00/).waitFor()
+  await admin.mobile(320)
+  const confirm = admin.input('confirmFee')
+  assert.equal(await confirm.evaluate((input) => input.validity.valueMissing), true)
+  await confirm.check()
+  await changeFee(15000)
+  await review.getByRole('button', { name: 'Award scholarship' }).click()
+  await review.getByText(/Fee terms changed/).waitFor()
+  await admin.page.reload()
+  await admin.click('Award scholarship')
+  await review.getByText(/Current fee.*Bus fare.*150\.00/).waitFor()
+  await confirm.check()
+  await admin.save('Award scholarship')
+  await admin.page.getByText(/Fee at approval.*Bus fare.*150\.00/).waitFor()
   assert.deepEqual(errors, [])
   console.log(
     'Study planner, portfolio, scholarship, activities, badges and reservations passed on desktop and mobile.',

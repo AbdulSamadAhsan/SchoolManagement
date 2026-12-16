@@ -1,5 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { nextId, transaction } from './database.mjs'
+import {
+  activeMeetings,
+  bookingError,
+  families,
+  lessonConflict,
+  meetingConflict,
+  teaching,
+} from './booking.mjs'
 import { secureLink } from './connect.mjs'
 import { meetingNotice } from './dispatch.mjs'
 import { field, RequestError } from './validation.mjs'
@@ -48,26 +56,6 @@ export const schema = `
     location TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS slots_by_teacher ON meeting_slots(teacherId,startsAt);
-`
-
-// A teacher reaches the class through a subject. Re-evaluate the relationship
-// on every read and write, including requests for old messages and meetings.
-const teaching = `
-  FROM users student
-  JOIN classes c ON c.id=student.classId
-  JOIN subject_classes sc ON sc.classId=c.id
-  JOIN teacher_subjects ts ON ts.subjectId=sc.subjectId
-  JOIN users teacher ON teacher.id=ts.teacherId AND teacher.role='teacher' AND teacher.password IS NOT NULL
-`
-const families = `
-  SELECT DISTINCT teacher.id AS teacherId, student.id AS studentId, parent.id AS parentId
-  ${teaching}
-  JOIN parent_students ps ON ps.studentId=student.id
-  JOIN users parent ON parent.id=ps.parentId AND parent.role='parent' AND parent.password IS NOT NULL
-  WHERE student.role='student'
-`
-const activeMeetings = `
-  FROM parent_meetings m JOIN (${families}) a USING(teacherId,studentId,parentId)
 `
 
 function chatRoles(user) {
@@ -231,12 +219,6 @@ function proposal(input) {
 // School dates follow UTC. Check both days of an overnight appointment.
 // Half-open intervals allow consecutive slots and an end exactly at midnight.
 function teachingConflict(db, { teacherId, startsAt, endsAt }) {
-  if (
-    db
-      .prepare('SELECT 1 FROM live_lessons WHERE teacherId=? AND startsAt<? AND endsAt>?')
-      .get(teacherId, endsAt, startsAt)
-  )
-    return true
   const from = startsAt.slice(0, 10)
   const to = endsAt.slice(0, 10)
   for (const date of new Set([from, to])) {
@@ -271,7 +253,7 @@ function availableSlots(db, user) {
     .all(user.id, new Date().toISOString())
   const result = []
   for (const slot of slots) {
-    const blocked = teachingConflict(db, slot)
+    const blocked = !!lessonConflict(db, slot) || teachingConflict(db, slot)
     if (!teacher && blocked) continue
     // Keep the room URL private until a family has actually booked a slot.
     const location = /^https:\/\//i.test(slot.location) ? 'Video meeting' : slot.location
@@ -280,16 +262,9 @@ function availableSlots(db, user) {
   return result
 }
 
-function checkSlot(db, slot, bookingId = null) {
-  const { teacherId, parentId = null, studentId = null, startsAt, endsAt, id } = slot
-  const collision = db
-    .prepare(
-      `SELECT 1 ${activeMeetings} WHERE m.id<>? AND m.startsAt<? AND m.endsAt>?
-    AND ((m.status='Scheduled' AND (m.teacherId=? OR m.parentId=? OR m.studentId=?))
-      OR (m.status='Pending' AND m.teacherId=? AND (? IS NULL OR (m.parentId=? AND m.studentId=?))))`,
-    )
-    .get(id || '', endsAt, startsAt, teacherId, parentId, studentId, teacherId, parentId, parentId, studentId)
-  if (collision)
+function checkSlot(db, slot, timeZone, bookingId = null) {
+  const { teacherId, startsAt, endsAt } = slot
+  if (meetingConflict(db, slot, true))
     throw new RequestError('This meeting conflicts with another appointment. Choose a different time.', 409)
   if (
     db
@@ -300,6 +275,8 @@ function checkSlot(db, slot, bookingId = null) {
       'That time is already offered. Choose another time or book the available slot.',
       409,
     )
+  const lesson = lessonConflict(db, slot)
+  if (lesson) throw bookingError('The teacher is unavailable', lesson, timeZone)
   if (teachingConflict(db, slot))
     throw new RequestError('The teacher is unavailable at this time. Choose another time.', 409)
 }
@@ -307,7 +284,7 @@ function checkSlot(db, slot, bookingId = null) {
 function offer(db, user, input) {
   if (user.role !== 'teacher') throw new RequestError('Only teachers may offer meeting slots.', 403)
   const slot = proposal(input)
-  checkSlot(db, { teacherId: user.id, ...slot })
+  checkSlot(db, { teacherId: user.id, ...slot }, input.timeZone)
   db.prepare('INSERT INTO meeting_slots(teacherId,startsAt,endsAt,location) VALUES (?,?,?,?)').run(
     user.id,
     slot.startsAt,
@@ -337,7 +314,7 @@ function requestMeeting(db, user, input) {
         .get(input.slotId, teacherId, new Date().toISOString())
     : proposal(input)
   if (!slot) throw new RequestError('This slot is no longer available. Refresh your meetings.', 409)
-  checkSlot(db, { teacherId, parentId, studentId, ...slot }, booking ? input.slotId : null)
+  checkSlot(db, { teacherId, parentId, studentId, ...slot }, input.timeZone, booking ? input.slotId : null)
   const meetingId = nextId(db, 'meeting')
   db.prepare(
     `INSERT INTO parent_meetings
@@ -372,7 +349,7 @@ function reschedule(db, user, row, input, response) {
     const slot = proposal(input)
     if (slot.startsAt === row.startsAt && slot.endsAt === row.endsAt && slot.location === row.location)
       throw new RequestError('Choose a different time or location.')
-    checkSlot(db, { ...row, ...slot })
+    checkSlot(db, { ...row, ...slot }, input.timeZone)
     db.prepare('INSERT OR REPLACE INTO meeting_changes VALUES(?,?,?,?,?,?)').run(
       row.id,
       user.id,
@@ -389,7 +366,7 @@ function reschedule(db, user, row, input, response) {
     throw new RequestError('Only the other participant can decide on the change.', 403)
   if (input.action === 'acceptChange') {
     const { startsAt, endsAt, location } = pending
-    checkSlot(db, { ...row, startsAt, endsAt, location })
+    checkSlot(db, { ...row, startsAt, endsAt, location }, input.timeZone)
     db.prepare(
       'UPDATE parent_meetings SET startsAt=?,endsAt=?,location=?,response=?,revision=revision+1 WHERE id=?',
     ).run(startsAt, endsAt, location, response, row.id)
@@ -442,13 +419,13 @@ function meeting(db, user, method, id, input) {
     throw new RequestError('Choose a meeting action.')
   if (action === 'propose') {
     const slot = proposal(input)
-    checkSlot(db, { ...row, ...slot })
+    checkSlot(db, { ...row, ...slot }, input.timeZone)
     db.prepare(
       `UPDATE parent_meetings SET requesterId=?,startsAt=?,endsAt=?,location=?,response=?,revision=revision+1 WHERE id=?`,
     ).run(user.id, slot.startsAt, slot.endsAt, slot.location, response, id)
     return
   }
-  if (action === 'accept') checkSlot(db, row)
+  if (action === 'accept') checkSlot(db, row, input.timeZone)
   if (action === 'cancel') db.prepare('DELETE FROM meeting_changes WHERE meetingId=?').run(id)
   const status = action === 'accept' ? 'Scheduled' : action === 'decline' ? 'Declined' : 'Cancelled'
   db.prepare('UPDATE parent_meetings SET status=?,response=?,revision=revision+1 WHERE id=?').run(

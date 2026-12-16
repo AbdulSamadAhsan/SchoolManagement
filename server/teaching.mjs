@@ -121,19 +121,11 @@ function onlyFields(data, allowed) {
 function checkRoster(db, classId, rows, examId) {
   if (!Array.isArray(rows) || !rows.length) throw new RequestError('Provide at least one student record.')
   const enrolled = db.prepare("SELECT 1 FROM users WHERE role='student' AND classId=? AND id=?")
-  const score = examId && db.prepare('SELECT marks FROM exam_results WHERE examId=? AND studentId=?')
   for (const row of rows) {
     onlyFields(row, ['studentId', examId ? 'marks' : 'status', 'previous'])
     const studentId = field(row.studentId, 'Student', true)
     if (!enrolled.get(classId, studentId)) {
       throw new RequestError('Only students currently enrolled in this class can be updated.', 403)
-    }
-    if (
-      score &&
-      row.previous !== undefined &&
-      row.previous !== (score.get(examId, studentId)?.marks ?? null)
-    ) {
-      throw new RequestError('Marks changed since you opened this exam. Reload to review them.', 409)
     }
   }
 }

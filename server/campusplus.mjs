@@ -39,16 +39,24 @@ export const schema = `
  CREATE TABLE IF NOT EXISTS campus_results(
  id TEXT PRIMARY KEY,registrationId TEXT NOT NULL REFERENCES campus_registrations(id),
  date TEXT NOT NULL,name TEXT NOT NULL,result TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS campus_labs(
+ id TEXT PRIMARY KEY,name TEXT NOT NULL COLLATE NOCASE UNIQUE,revision INTEGER NOT NULL DEFAULT 1);
  CREATE TABLE IF NOT EXISTS campus_equipment(
  id TEXT PRIMARY KEY,room TEXT NOT NULL COLLATE NOCASE,name TEXT NOT NULL COLLATE NOCASE,quantity INTEGER NOT NULL,
- status TEXT NOT NULL DEFAULT 'Available',UNIQUE(room,name));
+ status TEXT NOT NULL DEFAULT 'Available',labId TEXT NOT NULL REFERENCES campus_labs(id),
+ revision INTEGER NOT NULL DEFAULT 1,UNIQUE(room,name));
  CREATE TABLE IF NOT EXISTS campus_experiments(
- id TEXT PRIMARY KEY,name TEXT NOT NULL,details TEXT NOT NULL,equipmentId TEXT NOT NULL REFERENCES campus_equipment(id),quantity INTEGER NOT NULL);
+ id TEXT PRIMARY KEY,name TEXT NOT NULL,details TEXT NOT NULL,equipmentId TEXT NOT NULL REFERENCES campus_equipment(id),
+ quantity INTEGER NOT NULL,revision INTEGER NOT NULL DEFAULT 1);
  CREATE TABLE IF NOT EXISTS campus_practicals(
  id TEXT PRIMARY KEY,experimentId TEXT NOT NULL REFERENCES campus_experiments(id),
  classId TEXT NOT NULL REFERENCES classes(id),teacherId TEXT NOT NULL REFERENCES users(id),
- date TEXT NOT NULL,start TEXT NOT NULL,end TEXT NOT NULL,status TEXT NOT NULL,report TEXT);
+ date TEXT NOT NULL,start TEXT NOT NULL,end TEXT NOT NULL,status TEXT NOT NULL,report TEXT,
+ revision INTEGER NOT NULL DEFAULT 1);
  CREATE INDEX IF NOT EXISTS campus_lab_date ON campus_practicals(date,status);
+ CREATE TABLE IF NOT EXISTS campus_practical_history(
+ practicalId TEXT PRIMARY KEY REFERENCES campus_practicals(id),experiment TEXT NOT NULL,details TEXT NOT NULL,
+ room TEXT NOT NULL,equipment TEXT NOT NULL,quantity INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS campus_property(
  id TEXT PRIMARY KEY,author TEXT NOT NULL REFERENCES users(id),name TEXT NOT NULL,type TEXT NOT NULL,
  location TEXT NOT NULL,date TEXT NOT NULL,status TEXT NOT NULL,details TEXT NOT NULL);
@@ -539,6 +547,39 @@ function programEdit({ db, user, page, manage, now, today }, input) {
   throw new RequestError('Choose a valid activity action.')
 }
 
+function savePracticalHistory(db, id = null) {
+  run(
+    db,
+    `INSERT INTO campus_practical_history(practicalId,experiment,details,room,equipment,quantity)
+     SELECT p.id,e.name,e.details,g.room,g.name,e.quantity
+     FROM campus_practicals p JOIN campus_experiments e ON e.id=p.experimentId
+     JOIN campus_equipment g ON g.id=e.equipmentId
+     WHERE p.status IN ('Completed','Cancelled') AND (? IS NULL OR p.id=?)`,
+    id,
+    id,
+  )
+}
+
+// Database startup wraps the schema and this one-time upgrade in a transaction.
+// Legacy room names were case-insensitive. Preserve the first spelling for each lab.
+export function migrate(db) {
+  if (one(db, "SELECT 1 FROM pragma_table_info('campus_equipment') WHERE name='labId'")) return
+  db.exec(`
+    ALTER TABLE campus_equipment ADD COLUMN labId TEXT REFERENCES campus_labs(id);
+    ALTER TABLE campus_equipment ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE campus_experiments ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE campus_practicals ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+  `)
+  savePracticalHistory(db)
+  for (const { room } of query(
+    db,
+    'SELECT room,min(rowid) first FROM campus_equipment GROUP BY room ORDER BY first',
+  )) {
+    const { id } = createLab(db, room)
+    run(db, 'UPDATE campus_equipment SET labId=?,room=? WHERE room=?', id, room, room)
+  }
+}
+
 function labClasses(db, user, manage) {
   if (manage) return query(db, 'SELECT id,name FROM classes ORDER BY name')
   if (user.role === 'student')
@@ -555,9 +596,12 @@ function labRead({ db, user, manage }) {
   const student = user.role === 'student'
   const practicals = query(
     db,
-    `SELECT p.*,u.name teacher,c.name classroom,e.name experiment,e.details,g.room,g.name equipment,e.quantity
+    `SELECT p.*,u.name teacher,c.name classroom,coalesce(h.experiment,e.name) experiment,
+ coalesce(h.details,e.details) details,coalesce(h.room,g.room) room,
+ coalesce(h.equipment,g.name) equipment,coalesce(h.quantity,e.quantity) quantity
  FROM campus_practicals p JOIN users u ON u.id=p.teacherId JOIN classes c ON c.id=p.classId
  JOIN campus_experiments e ON e.id=p.experimentId JOIN campus_equipment g ON e.equipmentId=g.id
+ LEFT JOIN campus_practical_history h ON h.practicalId=p.id
  WHERE ? OR (? AND p.teacherId=?) OR (p.classId=? AND p.status!='Requested')
  ORDER BY p.date DESC,p.start`,
     +manage,
@@ -565,6 +609,7 @@ function labRead({ db, user, manage }) {
     user.id,
     student ? classes[0]?.id || '' : '',
   )
+  const labs = student ? [] : query(db, 'SELECT * FROM campus_labs ORDER BY name')
   const equipment = student ? [] : query(db, 'SELECT * FROM campus_equipment ORDER BY room,name')
   const experiments = student
     ? []
@@ -572,79 +617,167 @@ function labRead({ db, user, manage }) {
         db,
         'SELECT e.*,g.room,g.name equipment,g.status FROM campus_experiments e JOIN campus_equipment g ON g.id=e.equipmentId ORDER BY e.name',
       )
-  return { classes, teachers: manage ? people(db, 'teacher') : [], practicals, equipment, experiments }
+  return { classes, teachers: manage ? people(db, 'teacher') : [], labs, practicals, equipment, experiments }
+}
+function createLab(db, name) {
+  const id = key(db, 'XLA')
+  run(db, 'INSERT INTO campus_labs(id,name) VALUES(?,?)', id, name)
+  return { id, name }
 }
 function labEdit({ db, user, manage, today }, input) {
   const { action } = input
-  function validate(row) {
+  function editing(table) {
+    if (input.id === undefined) return null
+    permit(manage)
+    const row = find(db, table, input.id)
+    sameVersion(row, input)
+    return row
+  }
+  function validate(row, booking = true) {
     const exp = find(db, 'campus_experiments', row.experimentId)
     const item = find(db, 'campus_equipment', exp.equipmentId)
     check(item.status === 'Available' && item.quantity >= exp.quantity, 'Required equipment is unavailable.')
-    check(row.date >= today && row.start < row.end, 'Choose an upcoming date and a valid time range.', 400)
-    check(
-      !one(
-        db,
-        `SELECT 1 FROM campus_practicals p JOIN campus_experiments e ON e.id=p.experimentId JOIN campus_equipment g ON g.id=e.equipmentId
-   WHERE p.status='Scheduled' AND p.date=? AND p.start<? AND p.end>? AND (g.room=? OR p.classId=? OR p.teacherId=?)`,
-        row.date,
-        row.end,
-        row.start,
-        item.room,
-        row.classId,
-        row.teacherId,
-      ),
-      'A classroom, lab or teacher is already booked at that time.',
+    if (booking)
+      check(row.date >= today && row.start < row.end, 'Choose an upcoming date and a valid time range.', 400)
+    const overlap = one(
+      db,
+      `SELECT p.start,p.end FROM campus_practicals p JOIN campus_experiments e ON e.id=p.experimentId
+       JOIN campus_equipment g ON g.id=e.equipmentId
+       WHERE p.status='Scheduled' AND p.id<>? AND p.date=? AND p.start<? AND p.end>?
+       AND (g.labId=? OR p.classId=? OR p.teacherId=?) ORDER BY p.start LIMIT 1`,
+      row.id || '',
+      row.date,
+      row.end,
+      row.start,
+      item.labId,
+      row.classId,
+      row.teacherId,
     )
+    if (overlap)
+      throw new RequestError(
+        `The lab, class or teacher is already booked on ${row.date} from ${overlap.start} to ${overlap.end}.`,
+        409,
+      )
+  }
+  // Recheck the resulting calendar inside this transaction. A conflicting move
+  // rolls back the entire edit. Pending requests are checked again on approval.
+  function revisePracticals(filter, id) {
+    const rows = query(
+      db,
+      `SELECT p.* FROM campus_practicals p JOIN campus_experiments e ON e.id=p.experimentId
+       JOIN campus_equipment g ON g.id=e.equipmentId
+       WHERE p.status IN ('Requested','Scheduled') AND ${filter}=?`,
+      id,
+    )
+    for (const row of rows) {
+      if (row.status === 'Scheduled') validate(row, false)
+      run(db, 'UPDATE campus_practicals SET revision=revision+1 WHERE id=?', row.id)
+    }
   }
   if (action === 'schedule') {
     permit(manage || user.role === 'teacher')
+    const current = editing('campus_practicals')
+    if (current)
+      check(['Requested', 'Scheduled'].includes(current.status), 'This practical is already closed.')
     const classId = field(input.classId, 'Class', true)
     const teacherId = manage ? field(input.teacherId, 'Teacher', true) : user.id
     permit(labClasses(db, user, manage).some((c) => c.id === classId))
     check(one(db, "SELECT 1 FROM users WHERE role='teacher' AND id=?", teacherId), 'Choose a teacher.', 400)
-    const row = {
-      experimentId: field(input.experimentId, 'Experiment', true),
-      classId,
-      teacherId,
-      date: schoolDate(input.date),
-      start: time(input.start),
-      end: time(input.end),
-    }
-    validate(row)
-    run(
-      db,
-      `INSERT INTO campus_practicals(id,experimentId,classId,teacherId,date,start,end,status) VALUES(?,?,?,?,?,?,?,?)`,
-      key(db, 'XLB'),
-      row.experimentId,
-      classId,
-      teacherId,
-      row.date,
-      row.start,
-      row.end,
-      manage ? 'Scheduled' : 'Requested',
-    )
+    const experimentId = field(input.experimentId, 'Experiment', true)
+    const date = schoolDate(input.date)
+    const start = time(input.start)
+    const end = time(input.end)
+    validate({ id: current?.id, experimentId, classId, teacherId, date, start, end })
+    const values = [experimentId, classId, teacherId, date, start, end]
+    if (current)
+      run(
+        db,
+        `UPDATE campus_practicals SET experimentId=?,classId=?,teacherId=?,date=?,start=?,end=?,
+         revision=revision+1 WHERE id=?`,
+        ...values,
+        current.id,
+      )
+    else
+      run(
+        db,
+        'INSERT INTO campus_practicals(id,experimentId,classId,teacherId,date,start,end,status) VALUES(?,?,?,?,?,?,?,?)',
+        key(db, 'XLB'),
+        ...values,
+        manage ? 'Scheduled' : 'Requested',
+      )
     return
   }
   permit(manage)
-  if (action === 'equipment') {
-    const room = field(input.room, 'Laboratory', true)
-    const name = field(input.name, 'Equipment', true)
+  if (action === 'lab') {
+    const current = editing('campus_labs')
+    const name = field(input.name, 'Laboratory', true)
     check(
-      !one(db, 'SELECT 1 FROM campus_equipment WHERE room=? AND name=?', room, name),
+      !one(db, 'SELECT 1 FROM campus_labs WHERE name=? AND id<>?', name, current?.id || ''),
+      'A laboratory with this name already exists.',
+    )
+    if (!current) {
+      createLab(db, name)
+      return
+    }
+    run(db, 'UPDATE campus_labs SET name=?,revision=revision+1 WHERE id=?', name, current.id)
+    run(db, 'UPDATE campus_equipment SET room=?,revision=revision+1 WHERE labId=?', name, current.id)
+    revisePracticals('g.labId', current.id)
+    return
+  }
+  if (action === 'equipment') {
+    const current = editing('campus_equipment')
+    const name = field(input.name, 'Equipment', true)
+    const quantity = integer(input.quantity)
+    let lab
+    if (input.labId !== undefined) lab = find(db, 'campus_labs', input.labId)
+    else {
+      // Older clients provide a room name when registering equipment.
+      const room = field(input.room, 'Laboratory', true)
+      lab = one(db, 'SELECT * FROM campus_labs WHERE name=?', room) || createLab(db, room)
+    }
+    check(
+      !one(
+        db,
+        'SELECT 1 FROM campus_equipment WHERE labId=? AND name=? AND id<>?',
+        lab.id,
+        name,
+        current?.id || '',
+      ),
       'This equipment is already listed in this laboratory.',
     )
+    if (!current) {
+      run(
+        db,
+        'INSERT INTO campus_equipment(id,labId,room,name,quantity) VALUES (?,?,?,?,?)',
+        key(db, 'XEQ'),
+        lab.id,
+        lab.name,
+        name,
+        quantity,
+      )
+      return
+    }
+    const required = one(
+      db,
+      'SELECT coalesce(max(quantity),0) units FROM campus_experiments WHERE equipmentId=?',
+      current.id,
+    ).units
+    check(quantity >= required, `An experiment requires ${required} units. Update the experiment first.`)
     run(
       db,
-      'INSERT INTO campus_equipment(id,room,name,quantity) VALUES (?,?,?,?)',
-      key(db, 'XEQ'),
-      room,
+      'UPDATE campus_equipment SET labId=?,room=?,name=?,quantity=?,revision=revision+1 WHERE id=?',
+      lab.id,
+      lab.name,
       name,
-      integer(input.quantity),
+      quantity,
+      current.id,
     )
+    revisePracticals('g.id', current.id)
     return
   }
   if (action === 'condition') {
     const item = find(db, 'campus_equipment', input.id)
+    if (input.revision !== undefined) sameVersion(item, input)
     const status = choice(input.status, ['Available', 'Maintenance'])
     if (status === 'Maintenance')
       check(
@@ -656,24 +789,40 @@ function labEdit({ db, user, manage, today }, input) {
         ),
         'Cancel or complete the scheduled practicals first.',
       )
-    run(db, 'UPDATE campus_equipment SET status=? WHERE id=?', status, item.id)
+    run(db, 'UPDATE campus_equipment SET status=?,revision=revision+1 WHERE id=?', status, item.id)
+    revisePracticals('g.id', item.id)
     return
   }
   if (action === 'experiment') {
+    const current = editing('campus_experiments')
     const item = find(db, 'campus_equipment', input.equipmentId)
-    run(
-      db,
-      'INSERT INTO campus_experiments VALUES (?,?,?,?,?)',
-      key(db, 'XEX'),
+    const values = [
       field(input.name, 'Experiment', true),
       field(input.details, 'Instructions', true, 450),
       item.id,
       integer(input.quantity, 1, item.quantity),
+    ]
+    if (!current) {
+      run(
+        db,
+        'INSERT INTO campus_experiments(id,name,details,equipmentId,quantity) VALUES (?,?,?,?,?)',
+        key(db, 'XEX'),
+        ...values,
+      )
+      return
+    }
+    run(
+      db,
+      'UPDATE campus_experiments SET name=?,details=?,equipmentId=?,quantity=?,revision=revision+1 WHERE id=?',
+      ...values,
+      current.id,
     )
+    revisePracticals('e.id', current.id)
     return
   }
   if (action === 'practical') {
     const row = find(db, 'campus_practicals', input.id)
+    if (input.revision !== undefined) sameVersion(row, input)
     check(['Requested', 'Scheduled'].includes(row.status), 'This practical is already closed.')
     const status = choice(
       input.status,
@@ -683,11 +832,12 @@ function labEdit({ db, user, manage, today }, input) {
     if (status === 'Completed') check(row.date <= today, 'This practical has not started yet.')
     run(
       db,
-      'UPDATE campus_practicals SET status=?,report=? WHERE id=?',
+      'UPDATE campus_practicals SET status=?,report=?,revision=revision+1 WHERE id=?',
       status,
       field(input.report, 'Class note', status === 'Completed', 450),
       row.id,
     )
+    if (status !== 'Scheduled') savePracticalHistory(db, row.id)
     return
   }
   throw new RequestError('Choose a valid laboratory action.')

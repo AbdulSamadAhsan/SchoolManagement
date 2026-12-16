@@ -1,45 +1,33 @@
+import { Sidebar } from './sidebar'
 import { schoolCode } from './school-code'
 import { Security as EnrollSecurity } from './security'
 import { TransporterDashboard } from './transporter-dashboard'
 import { Alerts } from './alerts'
-import { lazy, Suspense, Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Bell,
   ChevronDown,
-  ChevronRight,
   CircleCheck,
-  CircleHelp,
   Command,
   ShieldCheck,
   ArrowLeftRight,
   Smartphone,
-  LayoutDashboard,
   LogOut,
   Menu,
-  School as SchoolIcon,
   Search,
   Settings,
-  X,
 } from 'lucide-react'
 import {
-  managementPages,
-  portalPages,
   isPortalPage,
   isManagementPage,
-  schoolYear,
   accessible,
   setActingRole,
   collections,
-  labelFor,
   request,
   roles,
-  officePages,
-  officeLabel,
   isOfficePage,
-  adminGroups,
   serverTime,
-  types,
   type Actions,
   type Collection,
   type Overlay,
@@ -64,6 +52,7 @@ import './device.css'
 import './transport.css'
 import './management.css'
 import './office.css'
+import './sidebar.css'
 
 const VerifyTranscript = lazy(() => import('./transcripts').then((m) => ({ default: m.VerifyTranscript })))
 const SharedPortfolio = lazy(() => import('./showcase').then((m) => ({ default: m.SharedPortfolio })))
@@ -91,224 +80,15 @@ function currentRoute(): {
     return { page: hash as Page }
   return { page: 'dashboard' }
 }
-function Sidebar({
-  page,
-  expanded,
-  hide,
-  school,
-  navigate,
-  open,
-}: Actions & { page: Page; expanded: boolean; hide: () => void }) {
-  const navRef = useRef<HTMLElement>(null)
-  useEffect(() => {
-    const nav = navRef.current
-    const selected = nav?.querySelector<HTMLElement>('[aria-current="page"]')
-    if (!nav || !selected) return
-    const offset = selected.getBoundingClientRect().top - nav.getBoundingClientRect().top
-    if (offset < 0 || offset + selected.offsetHeight > nav.clientHeight) {
-      nav.scrollTop += offset - (nav.clientHeight - selected.offsetHeight) / 2
-    }
-  }, [page, expanded, school.user.role])
-  function link(kind: Exclude<Page, 'activity'>) {
-    if (!accessible(school.user, kind)) return null
-    const marked =
-      kind === 'transportReports'
-        ? school.user.role === 'admin' && school.transportReports?.some((r) => r.status === 'Open')
-        : kind === 'online'
-          ? school.user.role === 'admin'
-            ? school.online?.requests.some((r) => r.status === 'Pending')
-            : school.feeReminders?.feeIds.length
-          : kind === 'meetings'
-            ? school.meetings?.some((m) => m.status === 'Pending' && m.requesterId !== school.user.id)
-            : kind === 'chat'
-              ? school.chats?.some((c) => c.unread > 0)
-              : kind === 'messages'
-                ? school.conversations?.some((c) => c.unread > 0)
-                : kind === 'leave' &&
-                  school.user.role === 'admin' &&
-                  school.leaveRequests?.some((r) => r.status === 'pending')
-    const Icon =
-      kind === 'dashboard'
-        ? LayoutDashboard
-        : isOfficePage(kind)
-          ? officePages[kind].icon
-          : isPortalPage(kind)
-            ? portalPages[kind].icon
-            : isManagementPage(kind)
-              ? managementPages[kind].icon
-              : types[kind].icon
-    const label =
-      kind === 'dashboard'
-        ? school.user.role === 'transporter'
-          ? 'My routes'
-          : 'Dashboard'
-        : isOfficePage(kind)
-          ? officeLabel(kind, school.user)
-          : isPortalPage(kind)
-            ? portalPages[kind].title
-            : isManagementPage(kind)
-              ? managementPages[kind].title
-              : labelFor(school.user, kind)
-    return (
-      <button
-        key={kind}
-        className={kind === 'homework' || kind === 'results' ? 'nav-btn course-link' : 'nav-btn'}
-        aria-current={kind === page ? 'page' : undefined}
-        onClick={() => navigate(kind)}
-      >
-        <Icon size={20} />
-        {label}
-        {marked && <i className="nav-mark" aria-hidden="true" />}
-      </button>
-    )
-  }
-  return (
-    <>
-      {expanded && <button className="screen" onClick={hide} aria-label="Close navigation" />}
-      <aside className={(expanded ? 'expanded ' : '') + 'admin-menu'}>
-        <div className="brand-row">
-          <Brand />
-          <button className="mobile icon-btn" aria-label="Close menu" onClick={hide}>
-            <X />
-          </button>
-        </div>
-        <button className="school" onClick={() => open({ type: 'school' })}>
-          <span className="entry-icon tone mint">
-            <SchoolIcon size={19} />
-          </span>
-          <span>
-            <b>{school.branding?.name || defaultBranding.name}</b>
-            <small title={schoolYear(school)}>{schoolYear(school)}</small>
-          </span>
-          <ChevronRight size={15} />
-        </button>
-        <nav ref={navRef} aria-label="Main navigation">
-          {link('dashboard')}
-          {link('assistant')}
-          {school.user.role === 'transporter' ? (
-            <>
-              <h3>Transport</h3>
-              {link('tracking')}
-              {link('fleet')}
-              {link('transportReports')}
-              {link('shifts')}
-              {link('insights')}
-              <h3>Account</h3>
-              {link('mobile')}
-              {link('security')}
-            </>
-          ) : school.user.role === 'admin' ? (
-            adminGroups
-              .filter((group) => group.pages.some((key) => accessible(school.user, key)))
-              .map((group) => (
-                <Fragment key={group.title}>
-                  <h3>{group.title}</h3>
-                  {group.pages.map(link)}
-                </Fragment>
-              ))
-          ) : (
-            <>
-              <h3>Academics</h3>
-              {link('classes')}
-              {link('subjects')}
-              {link('students')}
-              {link('family')}
-              {link('comparison')}
-              {link('diary')}
-              {link('labs')}
-              {link('departments')}
-              {link('learningplans')}
-              {link('insights')}
-
-              {school.user.role === 'teacher' && <h3>Teaching</h3>}
-              {school.user.role === 'student' && <h3>Learning</h3>}
-              {link('register')}
-              {link('checkin')}
-              {link('classroom')}
-              {link('forum')}
-              {link('myattendance')}
-              {link('homework')}
-              {link('materials')}
-              {link('offline')}
-              {link('mentor')}
-              {link('careers')}
-              {link('marks')}
-              {link('assessment')}
-              {link('results')}
-              {link('schedule')}
-              {link('quizzes')}
-              {link('questions')}
-              {link('papers')}
-              {link('syllabus')}
-              {link('workload')}
-              {link('substitutes')}
-              {link('recommendations')}
-              {link('progress')}
-              {link('updates')}
-              <h3>School</h3>
-              {link('myfees')}
-              {link('online')}
-              {link('wallet')}
-              {link('mytransport')}
-              {link('mystaff')}
-              {link('services')}
-              {link('wellbeing')}
-              {link('fleet')}
-              {link('studentlife')}
-              {link('gate')}
-              {link('followups')}
-              {link('helpdesk')}
-              {link('sports')}
-              {link('canteen')}
-              {link('facilities')}
-              {link('eventsplus')}
-              {link('lostfound')}
-              {link('renewals')}
-
-              {link('approvals')}
-              {link('tracking')}
-              {link('consents')}
-              {link('alerts')}
-              {link('safety')}
-              {link('leave')}
-              {link('childleave')}
-              <h3>Communication</h3>
-              {link('notices')}
-              {link('messages')}
-              {link('chat')}
-              {link('meetings')}
-              {link('concerns')}
-              {link('dispatch')}
-              {link('mobile')}
-              {link('security')}
-            </>
-          )}
-        </nav>
-        <div className="side-bottom">
-          <img className="campus" src="/campus.svg" alt="" />
-          <div>
-            <button className="nav-btn" onClick={() => open({ type: 'account' })}>
-              <Settings size={20} />
-              Settings
-            </button>
-            <button className="nav-btn" onClick={() => open({ type: 'help' })}>
-              <CircleHelp size={20} />
-              Help center
-            </button>
-          </div>
-        </div>
-      </aside>
-    </>
-  )
-}
 function Header({
   school,
   open,
   navigate,
   write,
   expand,
+  expanded,
   logout,
-}: Actions & { expand: () => void; logout: () => void }) {
+}: Actions & { expand: () => void; expanded: boolean; logout: () => void }) {
   const { user } = school
   const [switching, setSwitching] = useState(false)
   const office = school.officeAccess
@@ -317,7 +97,14 @@ function Header({
   const latest = school.activity[0]?.time
   return (
     <header className="top">
-      <button className="icon-btn mobile" aria-label="Open menu" onClick={expand}>
+      <button
+        className="icon-btn mobile"
+        id="main-menu-button"
+        aria-controls="school-navigation"
+        aria-expanded={expanded}
+        aria-label="Open menu"
+        onClick={expand}
+      >
         <Menu />
       </button>
       <button className="search-trigger" aria-label="Search school" onClick={() => open({ type: 'search' })}>
@@ -498,7 +285,7 @@ function App() {
       window.scrollTo(0, 0)
     }
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') setSidebar(false)
+      if (e.key === 'Escape' && !e.defaultPrevented) setSidebar(false)
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !document.querySelector('dialog')) {
         e.preventDefault()
         setSidebar(false)
@@ -783,9 +570,16 @@ function App() {
         </main>
       ) : (
         <>
-          <Sidebar {...actions} page={active} expanded={sidebar} hide={() => setSidebar(false)} />
-          <div className="workspace">
+          <Sidebar
+            key={JSON.stringify([state.user.id, state.officeAccess?.roleId])}
+            {...actions}
+            page={active}
+            expanded={sidebar}
+            hide={() => setSidebar(false)}
+          />
+          <div className="workspace" inert={sidebar}>
             <Header
+              expanded={sidebar}
               {...actions}
               expand={() => setSidebar(true)}
               logout={() => write('logout').catch(alert)}
@@ -850,6 +644,7 @@ function App() {
                 />
               ) : isManagementPage(active) ? (
                 <Management
+                  refresh={refresh}
                   key={active}
                   page={active}
                   feeSessionId={feeSessionId}
@@ -865,6 +660,7 @@ function App() {
           </div>
           {overlay && (
             <Dialogs
+              refresh={refresh}
               key={
                 overlay.type === 'transport'
                   ? [overlay.kind, overlay.mode, overlay.id, overlay.studentId].join('/')
