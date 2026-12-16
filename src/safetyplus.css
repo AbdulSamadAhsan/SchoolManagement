@@ -1,0 +1,59 @@
+.safe-work .page-head {
+  margin-bottom: 0;
+}
+.safe-work .wb-row small,
+.safe-work .wb-head small {
+  display: block;
+  line-height: 1.55;
+}
+.safe-work .wb-actions button {
+  max-width: 100%;
+  white-space: normal;
+}
+.safe-step {
+  border-left: 2px solid var(--line);
+  margin-top: 12px;
+  padding-left: 14px;
+}
+.safe-legs {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.safe-work .form-body .safe-check,
+.safe-work .form-body .safe-inspection {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+}
+.safe-work .safe-check input[type='checkbox'] {
+  margin: 0;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+.safe-work .form-body .safe-check {
+  justify-content: flex-start;
+}
+.safe-work .safe-inspection select {
+  width: 130px;
+  max-width: 55%;
+  margin-top: 0;
+}
+.safe-work .wb-row > div {
+  max-width: 100%;
+}
+.safe-work .wb-row details {
+  max-width: 100%;
+}
+@media (max-width: 550px) {
+  .safe-work .wb-head .wb-actions {
+    width: 100%;
+  }
+  .safe-work .wb-actions input {
+    flex: 1;
+    min-width: 130px;
+  }
+}

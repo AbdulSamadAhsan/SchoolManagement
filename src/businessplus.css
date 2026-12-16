@@ -1,0 +1,146 @@
+.bp {
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.bp .page-head,
+.bp .panel-head,
+.bp-row,
+.bp-actions,
+.bp-tools,
+.bp-total,
+.bp-tools label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+}
+.bp .panel-head,
+.bp-row {
+  padding: 18px 24px;
+}
+.bp-row,
+.bp-request {
+  border-top: 1px solid var(--line);
+}
+.bp-request > .bp-row:first-child {
+  border: 0;
+  background: var(--wash, #f6f8fa);
+}
+.bp-actions {
+  justify-content: flex-start;
+  gap: 8px;
+  max-width: 100%;
+}
+.bp-info {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.bp-tools {
+  margin-bottom: 16px;
+  color: var(--sub);
+}
+.bp-tools label {
+  max-width: 100%;
+}
+.bp .panel-head :is(input, select),
+.bp-tools select {
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.bp small {
+  display: block;
+  color: var(--sub);
+  font-size: 13px;
+  margin-top: 3px;
+}
+.bp summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--green);
+  margin-top: 6px;
+}
+.bp .bp-warn {
+  color: #9f4117;
+}
+.bp-pill {
+  padding: 4px 10px;
+  border-radius: 20px;
+  background: #fff3d9;
+  color: #81550d;
+  font-weight: 600;
+  font-size: 12px;
+}
+.bp-pill.ok {
+  background: #e0f5e7;
+  color: #1d694d;
+}
+.bp-total {
+  font-size: 14px;
+  gap: 10px;
+  padding: 8px 0;
+}
+.bp-scroll {
+  max-height: min(34vh, 330px);
+  overflow: auto;
+}
+.bp-lines,
+.bp-fields {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+  min-width: 0;
+}
+.bp-lines > div {
+  border-left: 3px solid var(--line);
+  padding-left: 12px;
+  font-size: 13px;
+}
+.bp-lines small,
+.bp-check small,
+.bp-count small {
+  display: block;
+  color: var(--sub);
+  font-weight: 400;
+}
+.form-body .bp-check,
+.form-body .bp-count {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+}
+.form-body .bp-count {
+  justify-content: space-between;
+}
+.form-body .bp-count input {
+  width: 100px;
+  margin: 0;
+  flex-shrink: 0;
+}
+.form-body .bp-check input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--green);
+  flex-shrink: 0;
+}
+@media (max-width: 740px) {
+  .bp .panel-head,
+  .bp-row {
+    padding: 16px;
+  }
+  .bp-tools label {
+    flex: 1;
+    justify-content: flex-start;
+  }
+  .bp .page-head {
+    align-items: flex-start;
+  }
+}

@@ -29,7 +29,10 @@ export function stripeConfig(db) {
 }
 
 async function stripe(config, path, body) {
-  const headers = { 'Stripe-Version': stripeVersion, Authorization: 'Bearer ' + config.key }
+  const headers = {
+    'Stripe-Version': stripeVersion,
+    Authorization: 'Bearer ' + config.key,
+  }
   if (body) headers['Idempotency-Key'] = randomUUID()
   try {
     const response = await fetch('https://api.stripe.com/v1/checkout/sessions' + path, {
@@ -67,15 +70,31 @@ function checkIntent(data, config, intent) {
     data.amount_total !== intent.amountMinor ||
     data.currency !== intent.currency.toLowerCase() ||
     !/^cs_(?:test|live)_[a-zA-Z0-9]+$/.test(data.id) ||
+    !data.id.startsWith(config.demo ? 'cs_test_' : 'cs_live_') ||
     (intent.checkoutId && data.id !== intent.checkoutId)
   )
     throw new RequestError('Stripe details did not match the expected payment.', 409)
 }
 
-export async function checkout(db, intent, wallet = false) {
+export async function checkout(db, intent, purpose = false) {
   const config = stripeConfig(db)
   if (!config) throw new RequestError('Stripe Checkout is unavailable.', 409)
   if (intent.amountMinor > 99999999) throw new RequestError('Choose a card amount up to 999,999.99.')
+  const admission = purpose === 'admission'
+  const wallet = purpose === true
+  const lines = intent.allocations || [intent]
+  const items = {}
+  for (const [index, line] of lines.entries()) {
+    const prefix = 'line_items[' + index + ']'
+    items[prefix + '[quantity]'] = '1'
+    items[prefix + '[price_data][currency]'] = intent.currency.toLowerCase()
+    items[prefix + '[price_data][unit_amount]'] = String(line.amountMinor)
+    items[prefix + '[price_data][product_data][name]'] = admission
+      ? 'Application fee'
+      : wallet
+        ? 'Student wallet credit'
+        : 'School fee ' + line.feeId
+  }
   const data = await stripe(
     config,
     '',
@@ -83,19 +102,15 @@ export async function checkout(db, intent, wallet = false) {
       mode: 'payment',
       client_reference_id: intent.returnToken,
       'payment_method_types[0]': 'card',
-      'line_items[0][quantity]': '1',
-      'line_items[0][price_data][currency]': intent.currency.toLowerCase(),
-      'line_items[0][price_data][unit_amount]': String(intent.amountMinor),
-      'line_items[0][price_data][product_data][name]': wallet
-        ? 'Student wallet credit'
-        : 'School fee ' + intent.feeId,
-      success_url:
-        config.landing +
-        config.query +
-        (wallet ? 'walletPayment=' : 'payment=') +
-        intent.returnToken +
-        '#online',
-      cancel_url: config.landing + '#online',
+      ...items,
+      success_url: admission
+        ? config.landing + '#apply'
+        : config.landing +
+          config.query +
+          (wallet ? 'walletPayment=' : 'payment=') +
+          intent.returnToken +
+          '#online',
+      cancel_url: config.landing + (admission ? '#apply' : '#online'),
     }),
   )
   checkIntent(data, config, intent)

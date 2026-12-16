@@ -1250,6 +1250,12 @@ export function Fleet({ school, write, navigate }: Actions) {
     <>
       <div className="page-head fleet-heading">
         <h1>{parent ? 'My bus trips' : 'Fleet & trips'}</h1>
+        {school.extras?.shifts && (
+          <button className="secondary" onClick={() => navigate('shifts')}>
+            <ClipboardCheck />
+            Shifts &amp; inspections
+          </button>
+        )}
         {route && accessible(user, 'tracking') && route.vehicleId && (
           <button
             className="secondary"

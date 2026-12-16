@@ -6,7 +6,7 @@ Use the page search in the portal to find each tool. The available controls depe
 
 | Feature | Where to use it |
 | --- | --- |
-| Support staff attendance and payroll | Mark a support applicant **Hired** in Recruitment. Use **Teacher attendance → Support staff** and **Payroll → Support staff**. Record an external payment with **Mark paid**. Automated bank transfers cover teachers. |
+| Support staff attendance and payroll | Mark a support applicant **Hired** in Recruitment. Use **Teacher attendance → Support staff** and **Payroll → Support staff**. Record an external payment with **Mark paid**. Authorized staff can schedule transfers for teaching and support staff through the [configured payroll gateway](INTEGRATIONS.md#financial-budgets-payroll-transfers-and-the-student-wallet). |
 | Branch permissions | Choose a branch when assigning a compatible HR, accounting, inventory or purchasing role. All the account’s roles must support the selected branch. Unassigned historical office records remain school-wide. |
 | Multiple staff roles | Under **Roles & permissions**, edit a staff account and expand **Additional roles**. Use **Account menu → Switch role**. One staff role is active per session. Super Admin, alumni and the five original sign-in types stay separate. |
 | Independent school services | Open **School network → Independent services** to review provider settings. Each school has its own private credentials, provider controls and scheduling options. |

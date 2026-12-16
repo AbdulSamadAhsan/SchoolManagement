@@ -1,5 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import {
+  Mic,
+  Square,
   ArrowUpRight,
   ArrowRight,
   Banknote,
@@ -164,6 +166,24 @@ function Results({ reply, school, navigate }: { reply: Reply } & Pick<Actions, '
   )
 }
 
+const languages = {
+  English: 'en-US',
+  Urdu: 'ur-PK',
+  Arabic: 'ar-SA',
+  Spanish: 'es-ES',
+  French: 'fr-FR',
+  Hindi: 'hi-IN',
+}
+type Language = keyof typeof languages
+type Dictation = {
+  lang: string
+  start: () => void
+  abort: () => void
+  stop: () => void
+  onresult: (event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void
+  onend: () => void
+  onerror: () => void
+}
 export function Assistant({ school, navigate, write }: Actions) {
   const role = school.user.role
   const readOnly = !!school.officeAccess
@@ -181,6 +201,62 @@ export function Assistant({ school, navigate, write }: Actions) {
       .filter((c) => !subject || subjects.find((s) => s.id === subject)?.classIds.includes(c.id))
       .sort(compare) || []
   const validChild = !isParent || students.some((s) => s.id === child)
+  const [language, setLanguage] = useState<Language | ''>('')
+  const recognition = useRef<Dictation | null>(null)
+  const [listening, listen] = useState(false)
+  const web = window as Window & {
+    SpeechRecognition?: new () => Dictation
+    webkitSpeechRecognition?: new () => Dictation
+  }
+  const Speech = web.SpeechRecognition || web.webkitSpeechRecognition
+  function abortVoice() {
+    const active = recognition.current
+    recognition.current = null
+    active?.abort()
+    listen(false)
+  }
+  useEffect(
+    () => () => {
+      const active = recognition.current
+      recognition.current = null
+      active?.abort()
+    },
+    [child, subject, group],
+  )
+  function dictate() {
+    if (!Speech) return
+    if (recognition.current) {
+      recognition.current.stop()
+      return
+    }
+    warn('')
+    try {
+      const capture = new Speech()
+      recognition.current = capture
+      capture.lang = language ? languages[language] : navigator.language
+      capture.onresult = (e) => {
+        if (recognition.current !== capture) return
+        const phrase = e.results[0]?.[0]?.transcript || ''
+        setDraft((current) => (current + ' ' + phrase).trim().slice(0, 600))
+        input.current?.focus()
+      }
+      capture.onerror = () => {
+        if (recognition.current === capture)
+          warn('Could not hear speech. Check microphone access or type your question.')
+      }
+      capture.onend = () => {
+        if (recognition.current === capture) {
+          recognition.current = null
+          listen(false)
+        }
+      }
+      listen(true)
+      capture.start()
+    } catch {
+      abortVoice()
+      warn('Voice input is unavailable. Type your question instead.')
+    }
+  }
   const [turns, setTurns] = useState<Turn[]>([])
   const [draft, setDraft] = useState('')
   const [action, setAction] = useState<Draft>()
@@ -191,7 +267,7 @@ export function Assistant({ school, navigate, write }: Actions) {
   const input = useRef<HTMLTextAreaElement>(null)
   const latest = useRef<HTMLDivElement>(null)
   const scrollBox = useRef<HTMLDivElement>(null)
-  const busy = !!pending
+  const busy = !!pending || listening
   const scope = isParent
     ? { studentId: child }
     : role === 'teacher'
@@ -200,6 +276,7 @@ export function Assistant({ school, navigate, write }: Actions) {
   const tools =
     school.assistant?.actions?.filter((t) => t.kind !== 'transfer' || school.online?.transfer) || []
   function clear() {
+    abortVoice()
     setAction(undefined)
     setDraft('')
     setTurns([])
@@ -295,6 +372,7 @@ export function Assistant({ school, navigate, write }: Actions) {
         {
           question,
           mode,
+          ...(language ? { language } : {}),
           previousTopic: turns.at(-1)?.reply.topic,
           ...(isParent ? { studentId: child } : {}),
           ...(role === 'teacher' ? { subjectId: subject, classId: group } : {}),
@@ -469,6 +547,39 @@ export function Assistant({ school, navigate, write }: Actions) {
                   {error}
                 </div>
               )}
+              <div className="cw-language">
+                <select
+                  disabled={busy}
+                  aria-label="Voice and Gemini language"
+                  value={language}
+                  onChange={(e) => setLanguage(e.target.value as Language | '')}
+                >
+                  <option value="">Automatic language</option>
+                  {Object.keys(languages).map((name) => (
+                    <option key={name}>{name}</option>
+                  ))}
+                </select>
+                {Speech ? (
+                  <button className="text-btn" disabled={!!pending || !validChild} onClick={dictate}>
+                    {listening ? (
+                      <>
+                        <Square size={15} />
+                        Stop listening
+                      </>
+                    ) : (
+                      <>
+                        <Mic size={16} />
+                        Dictate
+                      </>
+                    )}
+                  </button>
+                ) : (
+                  <small>Voice input unavailable in this browser</small>
+                )}
+                {Speech && (
+                  <small>Browser voice services may process audio. Review text before sending.</small>
+                )}
+              </div>
               <div className="cw-ai-box">
                 <textarea
                   aria-label="Your question"

@@ -6,7 +6,7 @@ dist
 tests
 server/*.test.mjs
 scratch
-shared
+shared/downloads
 library-files
 *.zip
 portfolio

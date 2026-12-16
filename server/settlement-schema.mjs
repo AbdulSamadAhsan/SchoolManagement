@@ -1,6 +1,29 @@
 // Payment credentials stay with Stripe. Store only opaque provider identifiers,
 // the amount and terms explicitly agreed by the parent, and settlement history.
 export const settlementSchema = `
+  CREATE TABLE IF NOT EXISTS checkout_allocations (
+    requestId TEXT PRIMARY KEY REFERENCES online_requests(id),
+    checkoutRequest TEXT NOT NULL REFERENCES online_requests(id)
+  );
+  CREATE INDEX IF NOT EXISTS checkout_lines ON checkout_allocations(checkoutRequest);
+  CREATE TABLE IF NOT EXISTS stripe_cursor(id TEXT PRIMARY KEY);
+  CREATE TABLE IF NOT EXISTS stripe_payouts(
+    id TEXT PRIMARY KEY,status TEXT NOT NULL,amountMinor INTEGER NOT NULL,currency TEXT NOT NULL,arrival TEXT NOT NULL,
+    linkedMinor INTEGER NOT NULL,complete INTEGER NOT NULL,updated TEXT NOT NULL,bankReference TEXT COLLATE NOCASE UNIQUE,
+    bankDate TEXT, matchedBy TEXT, matchedAt TEXT
+  );
+  CREATE TABLE IF NOT EXISTS stripe_balance(
+    id TEXT PRIMARY KEY,paymentIntent TEXT NOT NULL,kind TEXT NOT NULL,created TEXT NOT NULL,currency TEXT NOT NULL,
+    grossMinor INTEGER NOT NULL,feeMinor INTEGER NOT NULL,netMinor INTEGER NOT NULL,payoutId TEXT REFERENCES stripe_payouts(id),
+    CHECK(grossMinor-feeMinor=netMinor)
+  );
+  CREATE INDEX IF NOT EXISTS stripe_payout_lines ON stripe_balance(payoutId);
+  CREATE TABLE IF NOT EXISTS stripe_disputes (
+    id TEXT PRIMARY KEY, paymentIntent TEXT NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL,
+    amountMinor INTEGER NOT NULL, currency TEXT NOT NULL, due TEXT, updated TEXT NOT NULL,
+    posted TEXT, reviewedBy TEXT, note TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX IF NOT EXISTS disputed_intents ON stripe_disputes(paymentIntent);
   CREATE TABLE IF NOT EXISTS installment_settings (
     id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL CHECK(enabled IN(0,1))
   );
@@ -15,6 +38,11 @@ export const settlementSchema = `
   );
   CREATE UNIQUE INDEX IF NOT EXISTS installment_lock ON installment_plans(feeId)
     WHERE status IN('Setup','Active','Paused');
+  -- Only newly authorized plans may retry. Never extend older mandates.
+  CREATE TABLE IF NOT EXISTS installment_retries (
+    planId TEXT PRIMARY KEY REFERENCES installment_plans(id), failures INTEGER NOT NULL DEFAULT 0,
+    failedCharge TEXT, nextAttempt TEXT
+  );
   CREATE TABLE IF NOT EXISTS installments (
     requestId TEXT PRIMARY KEY REFERENCES online_requests(id),
     planId TEXT NOT NULL REFERENCES installment_plans(id), cycle INTEGER NOT NULL,

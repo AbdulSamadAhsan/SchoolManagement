@@ -1,5 +1,6 @@
 import { nextId, transaction } from './database.mjs'
-import { schoolDate } from './academics.mjs'
+import { schoolDate, schoolSession } from './academics.mjs'
+import { publicBranding } from './settings.mjs'
 import { field, RequestError } from './validation.mjs'
 
 export const schema = `
@@ -30,6 +31,10 @@ export const schema = `
     reason TEXT
   );
   CREATE INDEX IF NOT EXISTS certificates_by_recipient ON certificates(recipientId);
+  CREATE TABLE IF NOT EXISTS completion_certificates (
+    certificateId TEXT PRIMARY KEY REFERENCES certificates(id),
+    schoolName TEXT NOT NULL, completedOn TEXT NOT NULL, qualification TEXT NOT NULL
+  );
 `
 
 const today = () => new Date().toISOString().slice(0, 10)
@@ -60,6 +65,13 @@ export function read(db, user) {
       `,
         )
         .all(user.id, user.id)
+  const details = db.prepare(
+    'SELECT schoolName,completedOn,qualification FROM completion_certificates WHERE certificateId=?',
+  )
+  for (const c of certificates) {
+    const completion = details.get(c.id)
+    if (completion) c.completion = completion
+  }
   return { notices, certificates }
 }
 
@@ -125,9 +137,37 @@ function changeCertificate(db, method, id, input) {
     )
     .get(field(input.recipientId, 'Recipient', true))
   if (!person) throw new RequestError('Choose an existing student or teacher.', 404)
-  const session = db.prepare('SELECT name FROM academic_sessions WHERE active=1').get()
+  const completion = input.kind === 'completion' || input.title === 'School Completion Certificate'
+  const session =
+    completion && input.sessionId
+      ? schoolSession(db, input.sessionId)
+      : db.prepare('SELECT * FROM academic_sessions WHERE active=1').get()
   if (!session) throw new RequestError('Activate an academic session to issue certificates.')
-  const title = field(input.title, 'Certificate title', true, 80)
+  let details
+  if (completion) {
+    if (person.role !== 'student') throw new RequestError('School completion certificates are for students.')
+    const completedOn = schoolDate(input.completedOn, 'Completion date')
+    if (completedOn > today() || completedOn < session.startDate || completedOn > session.endDate)
+      throw new RequestError(
+        'Choose a completion date in the selected academic session, no later than today.',
+      )
+    const qualification = field(input.qualification, 'Qualification')
+    const schoolName =
+      publicBranding(db).branding?.name || process.env.VITE_SCHOOL_NAME?.trim() || 'Greenfield Academy'
+    const record = db
+      .prepare(
+        "SELECT previousClass FROM student_movements WHERE studentId=? AND kind='graduate' AND sessionName=? ORDER BY rowid DESC LIMIT 1",
+      )
+      .get(person.id, session.name)
+    person.className =
+      field(input.finalClass, 'Final class') ||
+      record?.previousClass ||
+      (session.active ? person.className : null)
+    details = [schoolName, completedOn, qualification]
+  }
+  const title = completion
+    ? 'School Completion Certificate'
+    : field(input.title, 'Certificate title', true, 80)
   const statement = field(input.statement, 'Statement', true, 400)
   const signatory = field(input.signatory, 'Signatory', true)
   const number = nextId(db, 'certificate')
@@ -149,6 +189,7 @@ function changeCertificate(db, method, id, input) {
     signatory,
     today(),
   )
+  if (details) db.prepare('INSERT INTO completion_certificates VALUES(?,?,?,?)').run(number, ...details)
   return [number, 'was issued to ' + person.name]
 }
 

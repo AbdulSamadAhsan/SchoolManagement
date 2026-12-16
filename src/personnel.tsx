@@ -68,15 +68,34 @@ function PayFields({ contract, sessions }: { contract: Contract; sessions: Acade
   const choices = sessions.filter((s) => s.startDate <= lastDay(contract) && s.endDate >= contract.startDate)
   const [id, select] = useState('')
   const session = choices.find((s) => s.id === id) || choices.find((s) => s.active) || choices[0]
+  const [payMonth, pickMonth] = useState('')
+  const [prorate, toggle] = useState(true)
   if (!session) return <p>Add an academic session covering this contract before preparing a payslip.</p>
   const min = [session.startDate, contract.startDate].sort()[1].slice(0, 7)
   const max = [session.endDate, lastDay(contract)].sort()[0].slice(0, 7)
   const current = today().slice(0, 7)
+  const month = payMonth || (current >= min && current <= max ? current : min)
+  const first = Date.parse(month + '-01T00:00:00Z')
+  const next = new Date(first)
+  next.setUTCMonth(next.getUTCMonth() + 1)
+  const days = (+next - first) / 86400000
+  const worked =
+    (Math.min(+next, Date.parse(lastDay(contract)) + 86400000) -
+      Math.max(first, Date.parse(contract.startDate))) /
+    86400000
+  const base = prorate ? Math.round((contract.baseMinor * worked) / days) : contract.baseMinor
   return (
     <>
       <label>
         Academic session
-        <select name="sessionId" value={session.id} onChange={(e) => select(e.target.value)}>
+        <select
+          name="sessionId"
+          value={session.id}
+          onChange={(e) => {
+            select(e.target.value)
+            pickMonth('')
+          }}
+        >
           {choices.map((s) => (
             <option key={s.id} value={s.id}>
               {s.name}
@@ -93,12 +112,27 @@ function PayFields({ contract, sessions }: { contract: Contract; sessions: Acade
           required
           min={min}
           max={max}
-          defaultValue={current >= min && current <= max ? current : min}
+          value={month}
+          onChange={(e) => pickMonth(e.target.value)}
         />
       </label>
+      <label className="online-switch">
+        <input
+          type="checkbox"
+          name="prorate"
+          value="calendar"
+          checked={prorate}
+          onChange={(e) => toggle(e.target.checked)}
+        />{' '}
+        Prorate by calendar days
+      </label>
       <p>
-        This creates a pending payslip at the full monthly base of {displayAmount(contract.baseMinor)}. Review
-        partial months, allowances and deductions in Payroll before recording payment.
+        {worked > 0 && (
+          <strong>
+            {displayAmount(base)} · {prorate ? worked + ' of ' + days + ' days' : 'Full monthly base'}
+          </strong>
+        )}{' '}
+        Review allowances and deductions in Payroll before recording payment.
       </p>
     </>
   )

@@ -652,3 +652,323 @@ test('Wallet credits are scoped to the payer and posted once across callbacks, r
   assert.equal(view(student).walletCards[0].status, 'Expired')
   assert.equal(entries().length, 1)
 })
+
+async function combinedSetup(t) {
+  const event = provider(t)
+  const { db, post, view } = setup(t)
+  editRecord(db, 'POST', 'students', null, { name: 'Mei', classId: 'CLS-001' })
+  editRecord(db, 'PATCH', 'parents', parent.id, { studentIds: [student.id, 'STU-002'] })
+  const session = db.prepare('SELECT * FROM academic_sessions WHERE active=1').get()
+  editRecord(db, 'POST', 'fees', null, {
+    name: 'Books',
+    studentId: 'STU-002',
+    sessionId: session.id,
+    dueDate: session.startDate,
+    amountMinor: 7000,
+  })
+  await post(admin, { ...config, card: true })
+  const input = {
+    action: 'submit',
+    method: 'card',
+    revision: 1,
+    amountMinor: 7500,
+    allocations: [
+      { feeId: 'FEE-001', amountMinor: 5000, expectedBalanceMinor: 12500 },
+      { feeId: 'FEE-002', amountMinor: 2500, expectedBalanceMinor: 7000 },
+    ],
+  }
+  const sessionInfo = {
+    id: 'cs_test_group',
+    mode: 'payment',
+    livemode: false,
+    status: 'open',
+    amount_total: 7500,
+    currency: 'usd',
+    url: 'https://checkout.stripe.com/c/pay/group',
+  }
+  const keys = []
+  const calls = []
+  const objects = new Map()
+  t.mock.method(globalThis, 'fetch', async (url, { headers, body }) => {
+    calls.push({ url, body })
+    if (url.includes('/checkout/sessions')) {
+      if (body) sessionInfo.client_reference_id = body.get('client_reference_id')
+      return Response.json(sessionInfo)
+    }
+    if (url.endsWith('/refunds')) {
+      keys.push(headers['Idempotency-Key'])
+      return Response.json({
+        id: 're_' + keys.length,
+        amount: Number(body.get('amount')),
+        currency: 'usd',
+        status: 'succeeded',
+        payment_intent: body.get('payment_intent'),
+        metadata: { classwell_request: body.get('metadata[classwell_request]') },
+      })
+    }
+    const path = new URL(url).pathname.slice(4)
+    if (!objects.has(path)) throw Error(path)
+    return Response.json(objects.get(path))
+  })
+  const send = () => webhook(db, event('checkout.session.completed', sessionInfo.id))
+  function paid() {
+    Object.assign(sessionInfo, { status: 'complete', payment_status: 'paid', payment_intent: 'pi_group' })
+  }
+  return { db, post, view, event, input, send, paid, sessionInfo, keys, calls, objects }
+}
+test('one verified family checkout reserves two fees and refunds each allocation independently', async (t) => {
+  const { db, post, view, input, send, paid, sessionInfo, keys, calls } = await combinedSetup(t)
+  await assert.rejects(post(other, input), { status: 404 })
+  await assert.rejects(post(student, input), { status: 403 })
+  await assert.rejects(post(parent, { ...input, amountMinor: 7501 }), { status: 409 })
+  await assert.rejects(
+    post(parent, { ...input, allocations: [input.allocations[0], input.allocations[0]] }),
+    { status: 400 },
+  )
+  assert.equal(calls.length, 0)
+  await post(parent, input)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].body.get('line_items[1][price_data][unit_amount]'), '2500')
+  assert.equal(view().requests.length, 2)
+  assert.ok(view().balances.every((row) => row.pending))
+  assert.ok(view().requests.every((row) => row.checkoutUrl === sessionInfo.url && row.checkoutTotal === 7500))
+  assert.ok(view(admin).requests.every((row) => !row.checkoutUrl))
+  assert.equal(view(student).requests.length, 0)
+  assert.equal(view(other).requests.length, 0)
+  paid()
+  sessionInfo.amount_total = 7499
+  await assert.rejects(send(), { status: 409 })
+  assert.equal(db.prepare('SELECT count(*) n FROM payments').get().n, 0)
+  sessionInfo.amount_total = 7500
+  await Promise.all([
+    send(),
+    runDue(db),
+    edit(db, parent, 'PATCH', 'online', 'OPN-002', { action: 'verify' }),
+  ])
+  assert.equal(db.prepare('SELECT count(*) n FROM payments').get().n, 2)
+  assert.deepEqual(
+    view().balances.map((b) => b.balanceMinor),
+    [7500, 4500],
+  )
+  for (const r of view().requests) {
+    assert.throws(
+      () => editRecord(db, 'PATCH', 'payments', r.paymentId, { sessionId: r.sessionId, voided: true }),
+      { status: 409 },
+    )
+    await post(admin, { ...refund, requestId: r.id, paymentId: r.paymentId, amountMinor: r.amountMinor })
+  }
+  await runDue(db)
+  assert.equal(new Set(keys).size, 2)
+  assert.ok(view().requests.every((row) => row.status === 'Refunded'))
+  assert.deepEqual(
+    view().balances.map((b) => b.balanceMinor),
+    [12500, 7000],
+  )
+})
+
+test('Stripe reports match only verified school balances, isolate foreign rows and require exact bank deposits', async (t) => {
+  const { db, post, view, event, input, send, paid, objects } = await combinedSetup(t)
+  await post(parent, input)
+  paid()
+  await send()
+  const txn = {
+    id: 'txn_grp',
+    type: 'charge',
+    source: { livemode: false, payment_intent: 'pi_group' },
+    amount: 7500,
+    fee: 300,
+    net: 7200,
+    currency: 'usd',
+    created: 1700000000,
+  }
+  const list = {
+    data: [txn, { ...txn, id: 'txn_other', source: { payment_intent: 'pi_foreign' } }],
+    has_more: false,
+  }
+  objects.set('balance_transactions', list)
+  const sync = { action: 'syncFees' }
+  await assert.rejects(post(parent, sync), { status: 403 })
+  await assert.rejects(post({ role: 'admin', id: 'OFC-001' }, sync), { status: 403 })
+  await post(admin, sync)
+  const reports = () => view(admin).settlement.reports
+  assert.equal(reports().balances.length, 1)
+  assert.equal(reports().balances[0].feeMinor, 300)
+  assert.equal(view().settlement.reports, undefined)
+  const p = {
+    id: 'po_group',
+    status: 'paid',
+    automatic: true,
+    currency: 'usd',
+    livemode: false,
+    amount: 7200,
+    arrival_date: 1700000001,
+  }
+  objects.set('payouts/po_group', p)
+  const match = {
+    action: 'matchPayout',
+    id: p.id,
+    date: today(),
+    amountMinor: 7200,
+    currency: 'USD',
+    reference: 'B-123',
+  }
+  await post(admin, { action: 'syncStripeRecord', id: p.id })
+  await assert.rejects(post(admin, match), { status: 409 })
+  list.data.pop()
+  await webhook(db, event('payout.paid', p.id))
+  assert.equal(reports().payouts[0].complete, 1)
+  await assert.rejects(post(admin, { ...match, amountMinor: 7201 }), { status: 409 })
+  await post(admin, match)
+  await assert.rejects(post(admin, match), { status: 409 })
+  assert.equal(reports().payouts[0].bankReference, match.reference)
+  assert.equal(reports().balances[0].payoutId, p.id)
+  assert.equal(db.prepare('SELECT sum(amountMinor) n FROM payments').get().n, 7500)
+})
+
+test('signed disputes block refunds and apply a confirmed loss only once across selected receipts', async (t) => {
+  const { db, post, view, event, input, send, paid, objects, keys } = await combinedSetup(t)
+  await post(parent, input)
+  paid()
+  await send()
+  const d = {
+    id: 'dp_group',
+    payment_intent: 'pi_group',
+    status: 'needs_response',
+    amount: 3500,
+    currency: 'usd',
+    livemode: false,
+    reason: 'fraudulent',
+    evidence_details: { due_by: 1700000000 },
+  }
+  objects.set('disputes/' + d.id, d)
+  await webhook(db, event('charge.dispute.created', d.id))
+  assert.equal(view().requests[0].disputeStatus, d.status)
+  await assert.rejects(post(admin, { ...refund, amountMinor: 5000 }), { status: 409 })
+  const loss = {
+    action: 'postChargeback',
+    id: d.id,
+    confirm: true,
+    note: 'Reviewed',
+    amountMinor: 3500,
+    allocations: [
+      { id: 'OPN-001', paymentId: 'PAY-001', amountMinor: 1000 },
+      { id: 'OPN-002', paymentId: 'PAY-002', amountMinor: 2500 },
+    ],
+  }
+  await assert.rejects(post(admin, loss), { status: 409 })
+  d.status = 'lost'
+  await post(admin, { action: 'syncStripeRecord', id: d.id })
+  await assert.rejects(post(parent, loss), { status: 403 })
+  await assert.rejects(post(admin, { ...loss, allocations: loss.allocations.slice(0, 1) }), { status: 409 })
+  await post(admin, loss)
+  await assert.rejects(post(admin, loss), { status: 409 })
+  assert.equal(view().requests.find((r) => r.id === 'OPN-002').status, 'Chargeback')
+  assert.equal(view().requests.find((r) => r.id === 'OPN-001').refundableMinor, 4000)
+  assert.deepEqual(
+    view().balances.map((b) => b.balanceMinor),
+    [8500, 7000],
+  )
+  assert.equal(keys.length, 0)
+})
+
+test('authorized temporary installment declines retry on the same intent after two and five days, never on event replay', async (t) => {
+  const event = provider(t)
+  const { db, post, view, plan } = setup(t)
+  await post(admin, { ...config, card: true })
+  const day = today()
+  db.prepare(
+    `INSERT INTO installment_plans(id,feeId,payerId,currency,totalMinor,cycles,starts,due,created,status,simulated,customer,method,intent)
+    VALUES('plan','FEE-001',?,'USD',12500,2,?,?,?,'Active',0,'cus_1','pm_1','pi_plan')`,
+  ).run(parent.id, day, day, day)
+  db.prepare("INSERT INTO installment_retries(planId) VALUES('plan')").run()
+  const pi = {
+    id: 'pi_plan',
+    status: 'requires_confirmation',
+    livemode: false,
+    currency: 'usd',
+    amount: 6250,
+    customer: 'cus_1',
+    payment_method: 'pm_1',
+    metadata: { classwell_plan: 'plan', cycle: '1' },
+  }
+  const keys = []
+  t.mock.method(globalThis, 'fetch', async (url, { body, headers }) => {
+    if (url.endsWith('/confirm')) {
+      keys.push(headers['Idempotency-Key'])
+      if (keys.length > 1) assert.equal(body.get('payment_method'), 'pm_1')
+      if (keys.length === 3)
+        Object.assign(pi, { status: 'succeeded', payment_method: 'pm_1', amount_received: 6250 })
+      else
+        Object.assign(pi, {
+          status: 'requires_payment_method',
+          payment_method: null,
+          last_payment_error: {
+            payment_method: { id: 'pm_1' },
+            decline_code: 'insufficient_funds',
+            charge: 'ch_' + keys.length,
+          },
+        })
+    }
+    return Response.json(pi)
+  })
+  const daysAhead = (n) => new Date(Date.parse(day) + n * 86400000).toISOString().slice(0, 10)
+  for (const [i, delay] of [2, 5].entries()) {
+    await runDue(db)
+    assert.equal(plan().nextAttempt, daysAhead(delay))
+    await webhook(db, event('payment_intent.payment_failed', pi.id))
+    await runDue(db)
+    assert.equal(keys.length, i + 1)
+    assert.equal(view().requests.length, 0)
+    db.prepare('UPDATE installment_retries SET nextAttempt=?').run(day)
+  }
+  await runDue(db)
+  assert.equal(new Set(keys).size, 3)
+  assert.equal(plan().completed, 1)
+  assert.equal(plan().nextAttempt, null)
+  assert.equal(view().requests[0].amountMinor, 6250)
+})
+
+test('Closing a combined checkout releases every fee, and a removed family link hides the shared URL', async (t) => {
+  const { db, post, view, input, sessionInfo } = await combinedSetup(t)
+  await post(parent, input)
+  editRecord(db, 'PATCH', 'parents', parent.id, { studentIds: [student.id] })
+  assert.equal(view().requests.length, 1)
+  assert.equal(view().requests[0].checkoutUrl, null)
+  await assert.rejects(edit(db, parent, 'PATCH', 'online', 'OPN-001', { action: 'verify' }), { status: 404 })
+  Object.assign(sessionInfo, { status: 'expired', payment_status: 'unpaid' })
+  await runDue(db)
+  assert.ok(view(admin).balances.every((b) => !b.pending))
+  assert.ok(view(admin).requests.every((r) => r.status === 'Expired'))
+  assert.equal(db.prepare('SELECT count(*) n FROM payments').get().n, 0)
+})
+
+test('event setup is additive, scoped to the configured school and requires a full administrator', async (t) => {
+  const { post } = setup(t)
+  provider(t)
+  const input = { action: 'syncEvents', confirm: true }
+  let writes = 0
+  const endpoint = {
+    id: 'we_01',
+    url: 'https://school.example/api/stripehook',
+    status: 'enabled',
+    livemode: false,
+    enabled_events: ['customer.updated'],
+  }
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (!init.body)
+      return Response.json({ data: [{ ...endpoint, url: 'https://other.example/api/stripehook' }, endpoint] })
+    assert.equal(url, 'https://api.stripe.com/v1/webhook_endpoints/we_01')
+    writes++
+    endpoint.enabled_events = [...init.body.values()]
+    return Response.json(endpoint)
+  })
+  await assert.rejects(post(parent, input), { status: 403 })
+  await assert.rejects(post(admin, { action: 'syncEvents' }), { status: 400 })
+  await post(admin, input)
+  await post(admin, input)
+  assert.equal(writes, 1)
+  assert.equal(endpoint.enabled_events.length, 20)
+  assert.ok(endpoint.enabled_events.includes('customer.updated'))
+  endpoint.livemode = true
+  await assert.rejects(post(admin, input), { status: 409 })
+})

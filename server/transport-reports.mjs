@@ -31,7 +31,7 @@ export function read(db, user) {
     .prepare(
       `SELECT r.* FROM transport_reports r
      JOIN transporter_accounts a ON a.userId=r.reporterId AND a.enabled=1
-     JOIN transporter_routes t ON t.userId=a.userId AND t.routeId=r.routeId
+     JOIN active_transporters t ON t.userId=a.userId AND t.routeId=r.routeId
      WHERE r.reporterId=?` + order,
     )
     .all(user.id)
@@ -53,7 +53,7 @@ function submit(db, user, input) {
   const route = db
     .prepare(
       `SELECT r.name, r.vehicleId, v.name vehicleName, v.plate, u.name reporterName
-     FROM transporter_routes t JOIN transporter_accounts a ON a.userId=t.userId
+     FROM active_transporters t JOIN transporter_accounts a ON a.userId=t.userId
      JOIN users u ON u.id=a.userId JOIN routes r ON r.id=t.routeId
      LEFT JOIN vehicles v ON v.id=r.vehicleId
      WHERE t.userId=? AND t.routeId=? AND a.enabled=1 AND u.role='transporter'`,

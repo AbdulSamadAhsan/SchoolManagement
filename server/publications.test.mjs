@@ -121,3 +121,41 @@ test('issued certificates preserve recipient details, remain private and support
   assert.equal(updated.certificates[1].reason, 'Issued by mistake')
   assert.equal(updated.certificates[0].revokedOn, null)
 })
+
+test('school completion is student-only, snapshots the completion session and prints the original qualification', (t) => {
+  const db = school(t)
+  db.prepare(
+    "INSERT INTO academic_sessions VALUES('ACY-025','Class of 2020','2019-09-01','2020-07-31',0)",
+  ).run()
+  db.prepare("INSERT INTO school_settings VALUES('branding',1,?)").run(
+    JSON.stringify({ name: 'East Hill School' }),
+  )
+  const issue = (overrides) =>
+    edit(db, admin, 'POST', 'certificates', null, {
+      ...certificate,
+      kind: 'completion',
+      sessionId: 'ACY-025',
+      qualification: 'Senior Diploma',
+      completedOn: '2020-06-01',
+      finalClass: 'Grade 12',
+      ...overrides,
+    })
+  assert.throws(() => issue({ recipientId: 'TCH-001' }), /students/)
+  assert.throws(() => issue({ completedOn: '2021-01-01' }), /completion date/)
+  issue({})
+  db.prepare("UPDATE school_settings SET data=? WHERE section='branding'").run(
+    JSON.stringify({ name: 'Hill School' }),
+  )
+  const [issued] = readState(db, false, 'STU-001').certificates
+  assert.equal(issued.title, 'School Completion Certificate')
+  assert.equal(issued.className, 'Grade 12')
+  assert.equal(issued.sessionName, 'Class of 2020')
+  assert.deepEqual(
+    { ...issued.completion },
+    { schoolName: 'East Hill School', qualification: 'Senior Diploma', completedOn: '2020-06-01' },
+  )
+  assert.equal(readState(db, false, 'TCH-001').certificates.length, 0)
+  assert.equal(readState(db, false, admin.id).students[0].classId, 'CLS-001')
+  edit(db, admin, 'PATCH', 'certificates', issued.id, { reason: 'Replacement' })
+  assert.equal(readState(db, false, 'STU-001').certificates.length, 0)
+})

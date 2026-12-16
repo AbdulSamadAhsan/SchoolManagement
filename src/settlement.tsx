@@ -19,6 +19,7 @@ interface Plan {
   amountMinor: number
   cycles: number
   completed: number
+  nextAttempt: string | null
   due: string
   starts: string
   status: 'Setup' | 'Active' | 'Paused' | 'Cancelled' | 'Completed'
@@ -27,6 +28,7 @@ interface Plan {
   setupUrl: string | null
 }
 interface Settlement {
+  reports?: import('./stripe-reports').Reports
   today: string
   plans: Plan[]
   scheduled?: boolean
@@ -56,7 +58,11 @@ function Enroll({
   fees,
   close,
   redirect,
-}: Props & { fees: Balance[]; close: () => void; redirect: (feeId: string) => void }) {
+}: Props & {
+  fees: Balance[]
+  close: () => void
+  redirect: (feeId: string) => void
+}) {
   const simulated = demo && !payments.card
   const [selected, select] = useState(fees[0].feeId)
   const [cycles, change] = useState(2)
@@ -82,6 +88,7 @@ function Enroll({
               cycles,
               starts,
               consent: data.has('consent'),
+              retry: data.has('retry'),
             },
             'POST',
             simulated ? 'Simulated plan started' : 'Finish card setup with Stripe',
@@ -147,6 +154,12 @@ function Enroll({
               ? 'Use a sample card for this Stripe schedule. No money moves.'
               : 'The school will charge your card automatically on or after each due date. Complete setup with Stripe to activate this plan. Stripe handles card details.'}
         </p>
+        {!simulated && (
+          <label className="online-switch">
+            <input name="retry" type="checkbox" />
+            Allow up to two retries for temporary declines, first after 2 days and again 5 days later.
+          </label>
+        )}
         <label key={[selected, total, starts, cycles].join('/')} className="online-switch">
           <input type="checkbox" required name="consent" />
           {simulated ? 'I agree to simulate this schedule.' : 'I authorize these automatic card payments.'}
@@ -268,7 +281,8 @@ export function SettlementTools(props: Props) {
               </b>
               {open && (
                 <small>
-                  {p.currency} {displayAmount(p.amountMinor)} due {displayDate(p.due)}
+                  {p.currency} {displayAmount(p.amountMinor)} {p.nextAttempt ? 'retry' : 'due'}{' '}
+                  {displayDate(p.nextAttempt || p.due)}
                 </small>
               )}
             </div>
@@ -316,7 +330,11 @@ export function SettlementTools(props: Props) {
             onSave={async () => {
               await write(
                 'online',
-                { action: 'cancelPlan', planId: cancel.id, completed: cancel.completed },
+                {
+                  action: 'cancelPlan',
+                  planId: cancel.id,
+                  completed: cancel.completed,
+                },
                 'POST',
                 'Plan stopped',
               )

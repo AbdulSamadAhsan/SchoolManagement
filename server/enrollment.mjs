@@ -1,3 +1,11 @@
+import {
+  schema as rulesSchema,
+  checkSeats,
+  clearPlacement,
+  holdForEnrollment,
+  placement,
+} from './enrollment-rules.mjs'
+import { schema as feeSchema, checkApplicationFee } from './application-fees.mjs'
 import { schema as intakeSchema, readDocuments } from './intake.mjs'
 import { nextId, transaction } from './database.mjs'
 import { schoolDate, schoolSession } from './academics.mjs'
@@ -42,6 +50,8 @@ export const schema = `
   );
   CREATE INDEX IF NOT EXISTS promotions_by_student ON promotions(studentId);
   ${intakeSchema}
+  ${rulesSchema}
+  ${feeSchema}
 `
 
 export function read(db, user) {
@@ -97,6 +107,8 @@ export function saveApplication(db, current, input, now) {
   const fields = [sessionId, classId, name, birthDate, guardian, phone, email, notes]
   const id = current?.id || nextId(db, 'admission')
   if (current) {
+    if ((current.classId !== classId || current.sessionId !== sessionId) && placement(db, current.id))
+      throw new RequestError('Release the waiting list entry before changing class or session.', 409)
     db.prepare(
       `UPDATE admissions SET sessionId=?,classId=?,name=?,birthDate=?,guardian=?,phone=?,
       email=?,notes=?,revision=revision+1 WHERE id=?`,
@@ -137,11 +149,14 @@ function admission(db, method, id, input, now) {
   if (method === 'DELETE') {
     if (db.prepare('SELECT 1 FROM intake_documents WHERE admissionId=?').get(id))
       throw new RequestError('Remove the uploaded documents before deleting this application.', 409)
+    checkApplicationFee(db, id, 'delete')
     db.prepare('DELETE FROM admissions WHERE id=?').run(id)
     return { name, action: 'had a pending application removed' }
   }
   if (input.action === 'update') return saveApplication(db, current, input, now)
   if (input.action === 'decline') {
+    checkApplicationFee(db, id, 'decline')
+    clearPlacement(db, id)
     const reason = field(input.decisionNote, 'Reason', true, 350)
     db.prepare(
       `UPDATE admissions SET status='declined',decisionNote=?,decidedAt=?,
@@ -154,6 +169,8 @@ function admission(db, method, id, input, now) {
     throw new RequestError('Verify or remove the uploaded documents before enrollment.', 409)
   const selected = input.classId === undefined ? current.classId : input.classId
   const target = field(selected, 'Class') ? classroom(db, selected) : null
+  checkApplicationFee(db, id, 'enroll')
+  holdForEnrollment(db, current, target?.id)
   const { email, password } = accountFields({ name, email: current.email, password: input.password }, {}, db)
   if (email && db.prepare('SELECT 1 FROM users WHERE email=?').get(email)) {
     throw new RequestError('That student email is already in the directory. Edit the application first.', 409)
@@ -173,7 +190,7 @@ function admission(db, method, id, input, now) {
   return { name, action: target ? 'was enrolled in ' + target.name : 'was enrolled as a student' }
 }
 
-function promote(db, input, now) {
+export function promote(db, input, now) {
   const session = schoolSession(db, input.sessionId)
   const from = classroom(db, input.fromClassId)
   const to = classroom(db, input.toClassId)
@@ -184,6 +201,7 @@ function promote(db, input, now) {
   const studentIds = input.studentIds.map((id) => field(id, 'Student', true))
   if (new Set(studentIds).size !== studentIds.length) throw new RequestError('Select each student only once.')
 
+  checkSeats(db, to.id, studentIds.length)
   // Preserve the original class names even after a rename. Only the active roster changes.
   const moved = db.prepare('SELECT 1 FROM promotions WHERE sessionId=? AND studentId=?')
   const update = db.prepare("UPDATE users SET classId=? WHERE id=? AND classId=? AND role='student'")

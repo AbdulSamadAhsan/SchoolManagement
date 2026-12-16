@@ -175,11 +175,21 @@ function draftPay(db, c, input) {
     throw new RequestError('Choose a session and pay month within the contract.')
   if (db.prepare('SELECT 1 FROM payroll WHERE month=? AND teacherId=?').get(month, c.teacherId))
     conflict('A payslip already exists for this teacher and month.')
+  let baseMinor = c.baseMinor
+  if (input.prorate === 'calendar') {
+    const first = Date.parse(month + '-01T00:00:00Z')
+    if (!Number.isFinite(first)) throw new RequestError('Choose a valid pay month.')
+    const next = new Date(first)
+    next.setUTCMonth(next.getUTCMonth() + 1)
+    const worked = Math.min(+next, Date.parse(last) + 86400000) - Math.max(first, Date.parse(c.startDate))
+    baseMinor = Math.round((c.baseMinor * worked) / (+next - first))
+    if (baseMinor < 1) throw new RequestError('The contract does not cover a payable day in this month.')
+  }
   editPayroll(db, 'POST', 'payroll', null, {
     sessionId: session.id,
     month,
     teacherId: c.teacherId || c.applicantId,
-    baseMinor: c.baseMinor,
+    baseMinor,
   })
   if (c.applicantId) {
     db.prepare('UPDATE support_payroll SET contractId=? WHERE teacherId=? AND month=?').run(

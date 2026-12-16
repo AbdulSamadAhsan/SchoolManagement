@@ -88,6 +88,14 @@ export function edit(db, method, collection, id, input) {
   const previous = id && db.prepare('SELECT * FROM exams WHERE id=?').get(id)
   if (id && !previous) throw new RequestError('Exam not found.', 404)
   if (previous) {
+    if (
+      (method === 'DELETE' ||
+        ['date', 'time', 'classId', 'subjectId'].some(
+          (key) => input[key] !== undefined && input[key] !== previous[key],
+        )) &&
+      db.prepare('SELECT 1 FROM exam_plans WHERE examId=?').get(id)
+    )
+      throw new RequestError('Remove the seating plan before rescheduling or deleting this exam.', 409)
     // The teacher, office, workbook and assistant paths all pass this boundary.
     // Direct saves remain available for exams outside the approval workflow.
     const managed = db.prepare('SELECT 1 FROM exam_releases WHERE examId=?').get(id)

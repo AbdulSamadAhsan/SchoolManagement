@@ -37,7 +37,8 @@ type Payout = {
   reference: string | null
   checked: string | null
 }
-type TransferState = {
+export type TransferState = {
+  currency: string
   mode: 'Demo' | 'Live' | 'Disabled'
   today: string
   scheduler: boolean
@@ -607,23 +608,23 @@ type BatchDialog =
       currency: string
     }
   | { action: 'cancel'; row: Payout }
-  | { action: 'run' }
+  | { action: 'run'; mode: TransferState['mode']; currency: string }
 const pending = (p: Payout) => p.status === 'Scheduled' || p.status === 'Review'
 export function Payouts({ school, write, navigate }: Actions) {
   const { active, picker } = useSession(school)
   const [ids, select] = useState<string[]>([])
   const [dialog, show] = useState<BatchDialog>()
   const close = () => show(undefined)
-  const { mode, items, today, ready, scheduler } = school.treasury!.payouts!
+  const payouts: TransferState = school.treasury?.payouts ?? school.extras?.paytools
+  const { mode, items, today, ready, scheduler, currency } = payouts
   const authorized = new Set(ready)
   const configured = mode !== 'Disabled'
-  const currency = school.online?.currency || ''
-  const teachers = new Map(school.teachers.map((t) => [t.id, t.name]))
+  const teachers = new Map([...school.teachers, ...(school.supportStaff || [])].map((t) => [t.id, t.name]))
   const name = (id: string) => teachers.get(id) || id
   const reserved = new Set(items.filter(pending).map((p) => p.slipId))
   const history = items.filter((row) => row.sessionId === active.id)
   const due = items.filter((row) => pending(row) && row.due <= today && row.mode === mode)
-  const drafts = (school.payroll || []).filter(
+  const drafts = [...(school.payroll || []), ...(school.supportPayroll || [])].filter(
     (s) => s.sessionId === active.id && !s.paidOn && !reserved.has(s.id),
   )
   const selected = drafts.filter((s) => ids.includes(s.id) && authorized.has(s.teacherId) && s.netMinor > 0)
@@ -671,7 +672,11 @@ export function Payouts({ school, write, navigate }: Actions) {
           )}
         </div>
         {configured && (
-          <button className="secondary" onClick={() => show({ action: 'run' })} disabled={!due.length}>
+          <button
+            className="secondary"
+            onClick={() => show({ action: 'run', mode, currency })}
+            disabled={!due.length}
+          >
             Run due transfers
           </button>
         )}
@@ -714,7 +719,8 @@ export function Payouts({ school, write, navigate }: Actions) {
             <span className="treasury-description">
               <b>{name(s.teacherId)}</b>
               <small>
-                {s.month} · {s.id} · {s.teacherId}
+                {s.teacherId.startsWith('APL-') ? 'Support staff' : 'Teacher'} · {s.month} · {s.id} ·{' '}
+                {s.teacherId}
                 {!authorized.has(s.teacherId) ? ' · No payout destination' : ''}
               </small>
             </span>
@@ -820,8 +826,8 @@ export function Payouts({ school, write, navigate }: Actions) {
             </p>
             <label className="treasury-check">
               <input type="checkbox" name="confirmed" required />I authorize{' '}
-              {money(total(dialog.records), dialog.currency)} in {dialog.mode.toLowerCase()} transfers to
-              these teachers.
+              {money(total(dialog.records), dialog.currency)} in{' '}
+              {dialog.mode === 'Live' ? 'live' : 'simulated'} transfers to these employees.
             </label>
           </SubmitForm>
         </Modal>
@@ -834,7 +840,12 @@ export function Payouts({ school, write, navigate }: Actions) {
             onSave={async (d) => {
               await write(
                 'transferspay',
-                { action: 'run', confirmed: d.has('confirmed') },
+                {
+                  action: 'run',
+                  mode: dialog.mode,
+                  currency: dialog.currency,
+                  confirmed: d.has('confirmed'),
+                },
                 'POST',
                 'Processing complete. Check transfer history for each outcome.',
               )
@@ -846,7 +857,7 @@ export function Payouts({ school, write, navigate }: Actions) {
               currently due.
             </p>
             <p>
-              {mode === 'Demo'
+              {dialog.mode === 'Demo'
                 ? 'These are simulated transfers. No money moves.'
                 : 'This sends live payment instructions and retries unconfirmed requests.'}
             </p>

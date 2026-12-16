@@ -44,7 +44,7 @@ export async function refreshTraffic(db, routeId, leg, visits, send = fetch) {
   const now = Date.now()
   const fix = db
     .prepare(
-      `SELECT b.id,b.latitude lat,b.longitude lon,b.updatedAt FROM bus_positions b
+      `SELECT b.id,b.latitude lat,b.longitude lon,b.updatedAt FROM current_bus_positions b
     JOIN fleet_sessions f ON f.tripId=b.id WHERE b.routeId=? AND f.leg=? AND b.accuracy<=500 AND b.updatedAt>? AND b.startedAt>?`,
     )
     .get(routeId, leg, now - 75000, now - 7200000)

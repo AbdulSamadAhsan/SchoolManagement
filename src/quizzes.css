@@ -155,3 +155,10 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.qz-choice input.qz-tick {
+  accent-color: var(--green);
+  width: 18px;
+  height: 18px;
+  flex: none;
+  margin-right: 6px;
+}

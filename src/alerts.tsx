@@ -1,3 +1,4 @@
+import { safetyAlerts } from './safety-alerts'
 import { Bell, ChevronRight } from 'lucide-react'
 import { useState } from 'react'
 import { accessible, serverTime, type Actions, type Page, type School } from './model'
@@ -7,6 +8,7 @@ import { displayAmount, displayDate } from './billing'
 type Alert = { key: string; label: string; detail: string; page: Page }
 function alerts(school: School) {
   const items: Alert[] = []
+  for (const item of safetyAlerts(school)) add(item.page, item.key, item.label, item.detail)
   for (const item of school.fleet?.alerts || []) add('fleet', item.key, item.label, item.detail)
   const prefs = school.dispatch?.preferences
   for (const item of school.dispatch?.items || []) {

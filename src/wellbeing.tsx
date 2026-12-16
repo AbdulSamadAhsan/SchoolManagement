@@ -1,3 +1,4 @@
+import { openFollowups } from './care-navigation'
 import { useState, type ReactNode } from 'react'
 import {
   BedSingle,
@@ -54,6 +55,7 @@ interface ClinicData {
 }
 interface Appointment extends RecordRef {
   studentId: string
+  duration: number
   requested: string
   topic: string
   counselor: string | null
@@ -286,11 +288,16 @@ function MedicationCard({ school, edit, plan, data }: View & { plan: Medication;
             Withdraw permission
           </button>
         )}
-        {nurse && status === 'Approved' && (
-          <button className="primary" onClick={() => review('dose')}>
-            Log dose
-          </button>
-        )}
+        {nurse &&
+          status === 'Approved' &&
+          !school.extras?.followups?.schedule?.some(
+            (d: { medicationId: number; given?: string; skipped?: string }) =>
+              d.medicationId === id && !d.given && !d.skipped,
+          ) && (
+            <button className="primary" onClick={() => review('dose')}>
+              Log dose
+            </button>
+          )}
         {nurse && ['Pending', 'Approved'].includes(status) && (
           <button className="secondary" onClick={() => review('stop')}>
             Stop medication
@@ -634,7 +641,19 @@ function Counseling({ school, edit, data }: View & { data: CounselingData }) {
                 (prior ? localDate(prior) : date || localDate(new Date(serverTime()))) + 'T' + time
               }
             />
-            <small>30 minutes · {Intl.DateTimeFormat().resolvedOptions().timeZone}</small>
+            <small>{Intl.DateTimeFormat().resolvedOptions().timeZone}</small>
+          </label>
+          <label>
+            Duration in minutes
+            <input
+              type="number"
+              name="duration"
+              min={15}
+              max={120}
+              step={5}
+              defaultValue={row?.duration ?? 30}
+              required
+            />
           </label>
           <label>
             Meeting place
@@ -647,6 +666,7 @@ function Counseling({ school, edit, data }: View & { data: CounselingData }) {
         studentId: form.get('studentId'),
         startsAt: new Date(String(form.get('start'))).toISOString(),
         place: form.get('place'),
+        duration: Number(form.get('duration')),
       }),
       after: () => pick(''),
     })
@@ -693,7 +713,7 @@ function Counseling({ school, edit, data }: View & { data: CounselingData }) {
           </div>
           <p>
             <b>{staff ? studentName(school, row.studentId) : row.counselor}</b>
-            {row.place && ' · ' + row.place}
+            {row.place && ' · ' + row.place + ' · ' + row.duration + ' minutes'}
           </p>
           {row.topic && <p>{row.topic}</p>}
           {notes && notes.length > 0 && (
@@ -767,7 +787,7 @@ function Counseling({ school, edit, data }: View & { data: CounselingData }) {
           <Heading
             title={date ? displayDate(date) : 'My appointments'}
             icon={CalendarDays}
-            hint={'30 minutes · ' + Intl.DateTimeFormat().resolvedOptions().timeZone}
+            hint={Intl.DateTimeFormat().resolvedOptions().timeZone}
           />
           {active.length ? (
             active.map(card)
@@ -1056,7 +1076,7 @@ const sections = {
   discipline: ['Discipline', ShieldCheck],
 } as const
 type Section = keyof typeof sections
-export function Wellbeing({ school, write }: Actions) {
+export function Wellbeing({ school, write, navigate }: Actions) {
   const data = school.wellbeing
   const [selected, choose] = useState<Section>()
   const [editor, open] = useState<Editor | null>(null)
@@ -1075,6 +1095,25 @@ export function Wellbeing({ school, write }: Actions) {
             Confidential student records
           </p>
         </div>
+        {school.extras?.followups && (
+          <button
+            className="secondary"
+            onClick={() =>
+              openFollowups(
+                navigate,
+                {
+                  clinic: 'Medication',
+                  residence: 'Outings',
+                  discipline: 'Discipline',
+                  counseling: 'Counseling',
+                }[section],
+              )
+            }
+          >
+            <CalendarDays />
+            Care &amp; follow-up
+          </button>
+        )}
       </div>
       <div className="wb-page">
         {visible.length > 1 && (

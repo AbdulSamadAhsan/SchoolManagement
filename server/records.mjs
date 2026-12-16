@@ -1,3 +1,4 @@
+import { checkSeats } from './enrollment-rules.mjs'
 import { nextId, transaction } from './database.mjs'
 import { RequestError, accountFields, checkCredentials, field } from './validation.mjs'
 import { editTransport } from './transport.mjs'
@@ -75,6 +76,7 @@ function findRecord(db, kind, id) {
 
 const protectedRecords = {
   teacher: [
+    ['department_reviews', 'protected records'],
     ['employee_contracts', 'employment contracts'],
     ['live_lessons', 'online classes or recordings'],
     ['studio_videos', 'unfinished private lecture uploads'],
@@ -92,6 +94,7 @@ const protectedRecords = {
     ['payroll', 'payslips'],
   ],
   student: [
+    ['individual_learning_plans', 'protected records'],
     ['exam_drafts', 'draft marks'],
     ['exam_reviews', 'exam review history'],
     ['clinic_profiles', 'protected records'],
@@ -99,6 +102,8 @@ const protectedRecords = {
     ['clinic_medications', 'protected records'],
     ['counselor_appointments', 'protected records'],
     ['student_incidents', 'protected records'],
+    ['gate_entries', 'protected records'],
+    ['protection_cases', 'protected records'],
     ['wallet_entries', 'wallet history'],
     ['portfolio_projects', 'portfolio entries'],
     ['study_plans', 'study plans'],
@@ -151,6 +156,27 @@ const protectedRecords = {
 }
 
 function checkDeletion(db, kind, id) {
+  if (
+    kind === 'teacher' &&
+    db
+      .prepare(
+        "SELECT 1 FROM exam_plans p, json_each(p.rooms) r WHERE json_extract(r.value,'$.teacherId')=? LIMIT 1",
+      )
+      .get(id)
+  )
+    throw new RequestError(
+      'Change the invigilator on the exam seating plan before removing this teacher.',
+      409,
+    )
+  if (
+    kind === 'student' &&
+    db
+      .prepare(
+        "SELECT 1 FROM exam_plans p, json_each(p.rooms) r, json_each(r.value,'$.studentIds') s WHERE s.value=? LIMIT 1",
+      )
+      .get(id)
+  )
+    throw new RequestError('Update the exam seating plan before removing this student.', 409)
   if (
     ['student', 'teacher'].includes(kind) &&
     db
@@ -232,6 +258,7 @@ function savePerson(db, kind, id, input, previous) {
       if (db.prepare('SELECT 1 FROM inactive_students WHERE studentId=?').get(id))
         throw new RequestError('Use Transfers & withdrawals to re-enroll this student first.', 409)
       findRecord(db, 'class', classId)
+      if (classId !== previous?.classId) checkSeats(db, classId)
     }
   }
   if (previous) {

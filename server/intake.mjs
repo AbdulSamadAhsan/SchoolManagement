@@ -1,3 +1,5 @@
+import { beginApplicationPayment, verifyFee, feeSummary } from './application-fees.mjs'
+import { changePlacement, placement } from './enrollment-rules.mjs'
 import { randomUUID } from 'node:crypto'
 import { authorize } from './control.mjs'
 import { nextId, transaction } from './database.mjs'
@@ -82,7 +84,7 @@ export function track(db, input, req, files) {
   const phone = field(input.phone, 'Contact number', true, 30).replace(/\D/g, '')
   const row = db
     .prepare(
-      `SELECT a.id,a.appliedAt,a.decidedAt,a.status,a.phone FROM admissions a
+      `SELECT a.id,a.appliedAt,a.decidedAt,a.status,a.phone,a.classId,a.revision FROM admissions a
     JOIN web_applications w ON w.admissionId=a.id WHERE w.receipt=?`,
     )
     .get(receipt)
@@ -94,6 +96,15 @@ export function track(db, input, req, files) {
     )
     throw new RequestError('Check the application reference and contact number.', 404)
   }
+  if (input.action != null) {
+    if (row.status !== 'pending' || input.document != null)
+      throw new RequestError('This application cannot be changed.', 409)
+    if (input.action === 'pay') return beginApplicationPayment(db, row.id)
+    if (input.action === 'verify')
+      return verifyFee(db, row.id).then(() => track(db, { receipt, phone }, req, files))
+    if (!['accept', 'refuse'].includes(input.action)) throw new RequestError('Choose a valid response.')
+    transaction(db, () => changePlacement(db, row, input))
+  }
   if (input.document != null) {
     if (row.status !== 'pending') throw new RequestError('This application is closed to uploads.', 409)
     transaction(db, () => {
@@ -101,7 +112,11 @@ export function track(db, input, req, files) {
       db.prepare('UPDATE admissions SET revision=revision+1 WHERE id=?').run(row.id)
     })
   }
+  const fee = feeSummary(db, row.id)
+  const offer = placement(db, row.id)
   return {
+    ...(fee && { fee }),
+    ...(offer && { offer: { ...offer, revision: row.revision + (input.action || input.document ? 1 : 0) } }),
     status: row.status,
     appliedAt: row.appliedAt,
     decidedAt: row.decidedAt,

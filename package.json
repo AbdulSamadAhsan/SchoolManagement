@@ -46,6 +46,7 @@
     "test:workbooks": "node tests/workbooks.mjs",
     "test:settings": "node tests/settings.mjs",
     "test:office": "npm run test:analytics && npm run test:campus && npm run test:contact && npm run test:enrollment && npm run test:family && npm run test:online && npm run test:planner && npm run test:progress && npm run test:publications && npm run test:quizzes && npm run test:services && npm run test:workbooks && npm run test:settings",
+    "test:expansion": "node tests/new-roles.mjs && node tests/growth.mjs && node tests/businessplus.mjs && node tests/classplus.mjs && node tests/safetyplus.mjs && node tests/publications.mjs && node tests/workbooks.mjs",
     "test:browser": "npm run test:flows && npm run test:transport && npm run test:admin && npm run test:portal && npm run test:office && npm run test:extended && npm run test:integrations",
     "test:care": "node tests/care.mjs",
     "test:checkin": "node tests/checkin.mjs",

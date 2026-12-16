@@ -2,11 +2,13 @@ import { createHmac, timingSafeEqual, randomUUID } from 'node:crypto'
 import { nextId, transaction } from './database.mjs'
 import { edit as editFee } from './fees.mjs'
 import { schoolDate } from './academics.mjs'
+import * as wallet from './stripe-wallet.mjs'
+import * as reports from './stripe-reports.mjs'
 import { reconcile as verifyWallet } from './stripe-wallet.mjs'
 import { stripeVersion, stripeConfig } from './stripe-checkout.mjs'
 import { balances, reconcile, settings } from './online.mjs'
 import { amount, field, RequestError } from './validation.mjs'
-import { schedulerEnabled, services } from './school-scope.mjs'
+import { schedulerEnabled, services, siteId } from './school-scope.mjs'
 
 const today = () => new Date().toISOString().slice(0, 10)
 const timestamp = () => new Date().toISOString()
@@ -18,7 +20,7 @@ const requireThat = (ok, message, status = 409) => {
 }
 const planById = (db, id) => db.prepare('SELECT * FROM installment_plans WHERE id=?').get(id)
 const webhookConfigured = (db) => /^whsec_\S+$/.test(services(db).STRIPE_WEBHOOK_SECRET || '')
-function record(db, label, detail) {
+export function record(db, label, detail) {
   const now = timestamp()
   db.prepare('INSERT INTO reconciliation_log(created,label,detail) VALUES (?,?,?)').run(now, label, detail)
   db.prepare("INSERT INTO activity(kind,name,action,time) VALUES ('fee',?,?,?)").run(label, detail, now)
@@ -51,13 +53,13 @@ function nextMonth(starts, months) {
   return limit.toISOString().slice(0, 10)
 }
 export function read(db, user) {
-  if (!['admin', 'parent'].includes(user.role)) return {}
+  if (!['admin', 'parent'].includes(user.role) || user.id?.startsWith('OFC-')) return {}
   const admin = user.role === 'admin'
   const plans = db
     .prepare(
-      `SELECT p.id,p.feeId,p.currency,p.totalMinor,p.starts,p.cycles,p.completed,p.due,p.status,p.note,p.simulated,
+      `SELECT p.id,p.feeId,p.currency,p.totalMinor,p.starts,p.cycles,p.completed,p.due,p.status,p.note,p.simulated,r.failures,r.nextAttempt,
       f.name,f.studentId,f.sessionId,s.name sessionName,CASE WHEN p.payerId=? THEN p.setupUrl END setupUrl
-    FROM installment_plans p JOIN fees f ON f.id=p.feeId JOIN academic_sessions s ON s.id=f.sessionId
+    FROM installment_plans p LEFT JOIN installment_retries r ON r.planId=p.id JOIN fees f ON f.id=p.feeId JOIN academic_sessions s ON s.id=f.sessionId
     WHERE ? OR (p.payerId=? AND f.studentId IN (SELECT studentId FROM parent_students WHERE parentId=?))
     ORDER BY p.status IN ('Setup','Active','Paused') DESC,p.rowid DESC`,
     )
@@ -68,6 +70,7 @@ export function read(db, user) {
       today: today(),
       plans: plans.map((p) => ({ ...p, amountMinor: installment(p) })),
       ...(admin && {
+        reports: reports.read(db),
         webhook: !!(stripeConfig(db) && webhookConfigured(db)),
         scheduled: schedulerEnabled(db),
         history: db.prepare('SELECT * FROM reconciliation_log ORDER BY id DESC LIMIT 40').all(),
@@ -78,10 +81,13 @@ export function read(db, user) {
 // Stripe creation and confirmation are separate requests. The ID of the
 // unconfirmed intent must have committed before a scheduler can confirm it.
 // Merely creating an abandoned setup, customer or intent cannot debit a card.
-async function stripe(db, path, params, key) {
+export async function stripe(db, path, params, key) {
   const cfg = stripeConfig(db)
   requireThat(cfg, 'Stripe is unavailable. Check payment configuration.')
-  const headers = { 'Stripe-Version': stripeVersion, Authorization: 'Bearer ' + cfg.key }
+  const headers = {
+    'Stripe-Version': stripeVersion,
+    Authorization: 'Bearer ' + cfg.key,
+  }
   if (params) headers['Idempotency-Key'] = key
   try {
     const res = await fetch('https://api.stripe.com/v1/' + path, {
@@ -138,7 +144,14 @@ function terms(db, user, input) {
     400,
   )
   if (!demo(db)) requireThat(config.card && schedulerEnabled(db), 'Automatic card payments are unavailable.')
-  return { feeId, cycles, starts, totalMinor: fee.balanceMinor, currency: config.currency, payerId: user.id }
+  return {
+    feeId,
+    cycles,
+    starts,
+    totalMinor: fee.balanceMinor,
+    currency: config.currency,
+    payerId: user.id,
+  }
 }
 async function enroll(db, user, input) {
   const plan = terms(db, user, input)
@@ -201,6 +214,8 @@ async function enroll(db, user, input) {
       checkout?.id ?? null,
       checkout?.url ?? null,
     )
+    if (!simulated && input.retry === true)
+      db.prepare('INSERT INTO installment_retries(planId) VALUES(?)').run(id)
     record(
       db,
       plan.feeId,
@@ -209,7 +224,11 @@ async function enroll(db, user, input) {
         ' · ' +
         plan.cycles +
         ' monthly payments' +
-        (simulated ? ' · simulation' : ' · awaiting setup'),
+        (simulated
+          ? ' · simulation'
+          : input.retry === true
+            ? ' · retries authorized after 2 and 5 days'
+            : ' · awaiting setup'),
     )
   })
 }
@@ -272,7 +291,10 @@ async function activate(db, plan) {
       /^pm_[A-Za-z0-9]+$/.test(authorization.payment_method),
     'Card setup is incomplete. Finish authorization with Stripe.',
   )
-  const intent = await prepareIntent(db, { ...plan, method: authorization.payment_method })
+  const intent = await prepareIntent(db, {
+    ...plan,
+    method: authorization.payment_method,
+  })
   transaction(db, () => {
     const latest = planById(db, plan.id)
     if (latest?.status !== 'Setup') return
@@ -294,6 +316,7 @@ function endPlan(db, plan, note) {
       )
       .run(note, plan.id, plan.status, plan.intent, plan.completed)
     requireThat(changed.changes === 1, 'The plan changed. Reload and try again.')
+    db.prepare('UPDATE installment_retries SET nextAttempt=NULL WHERE planId=?').run(plan.id)
     record(db, plan.feeId, 'Installment plan cancelled · ' + note)
   })
 }
@@ -348,6 +371,9 @@ function postReceipt(db, plan, amountMinor, reference, day) {
     db.prepare(
       "UPDATE installment_plans SET status='Completed',intent=NULL,completed=?,note='' WHERE id=?",
     ).run(count, plan.id)
+    db.prepare(
+      'UPDATE installment_retries SET failures=0,failedCharge=NULL,nextAttempt=NULL WHERE planId=?',
+    ).run(plan.id)
     const receipt = editFee(db, 'POST', 'payments', null, {
       feeId: plan.feeId,
       sessionId: fee.sessionId,
@@ -392,6 +418,52 @@ function postReceipt(db, plan, amountMinor, reference, day) {
     )
   })
 }
+const retryFor = (db, plan) => db.prepare('SELECT * FROM installment_retries WHERE planId=?').get(plan.id)
+const failureCharge = (pi) => pi.last_payment_error?.charge || pi.latest_charge
+// Recheck the provider's decline and card on each attempt, including after
+// a delayed callback. A change requiring authentication must pause billing.
+function retryable(pi, plan) {
+  const error = pi.last_payment_error
+  return (
+    pi.status === 'requires_payment_method' &&
+    [
+      'insufficient_funds',
+      'issuer_not_available',
+      'processing_error',
+      'try_again_later',
+      'reenter_transaction',
+    ].includes(error?.decline_code || error?.code) &&
+    !['do_not_try_again', 'confirm_card_data'].includes(error?.advice_code) &&
+    /^ch_[a-zA-Z0-9]+$/.test(failureCharge(pi)) &&
+    (!error?.payment_method || (error.payment_method.id || error.payment_method) === plan.method)
+  )
+}
+function decline(db, plan, pi, day) {
+  transaction(db, () => {
+    const current = planById(db, plan.id)
+    if (current.status !== 'Active' || current.intent !== plan.intent) return
+    const state = retryFor(db, plan)
+    const charge = failureCharge(pi)
+    if (state?.failedCharge && state.failedCharge === charge && retryable(pi, plan)) return
+    const delay = [2, 5][state?.failures]
+    const allowed = delay && retryable(pi, plan)
+    const next = allowed
+      ? new Date(Date.parse(day + 'T00:00:00Z') + delay * 86400000).toISOString().slice(0, 10)
+      : null
+    const note = next
+      ? 'Temporary decline. Retry ' + (state.failures + 1) + ' of 2 scheduled for ' + next + ' (UTC).'
+      : 'Card needs attention. Cancel the plan and authorize a new card.'
+    db.prepare(
+      'UPDATE installment_retries SET failures=failures+1,failedCharge=?,nextAttempt=? WHERE planId=?',
+    ).run(typeof charge === 'string' ? charge : null, next, plan.id)
+    db.prepare('UPDATE installment_plans SET status=?,note=? WHERE id=?').run(
+      next ? 'Active' : 'Paused',
+      note,
+      plan.id,
+    )
+    record(db, plan.feeId, next ? note : 'Automatic payments paused · card requires attention')
+  })
+}
 async function collect(db, plan, day, onlyVerify = false) {
   if (plan.status !== 'Active' && !(plan.status === 'Paused' && onlyVerify)) return
   const eligible = linked(db, plan.payerId, plan.feeId)
@@ -414,7 +486,13 @@ async function collect(db, plan, day, onlyVerify = false) {
   if (day < plan.due && !onlyVerify) return
   let pi = await stripe(db, 'payment_intents/' + plan.intent)
   validateIntent(db, plan, pi)
-  if (pi.status === 'requires_confirmation' && !onlyVerify) {
+  const retry = retryFor(db, plan)
+  const repeat =
+    retryable(pi, plan) &&
+    retry?.nextAttempt &&
+    retry.nextAttempt <= day &&
+    failureCharge(pi) === retry.failedCharge
+  if (!onlyVerify && ((pi.status === 'requires_confirmation' && !retry?.nextAttempt) || repeat)) {
     const current = planById(db, plan.id)
     const [fee] = balances(db, system, plan.feeId)
     requireThat(
@@ -424,14 +502,16 @@ async function collect(db, plan, day, onlyVerify = false) {
         settings(db).card &&
         permitted(db) &&
         fee?.balanceMinor === plan.totalMinor - plan.completed * Math.floor(plan.totalMinor / plan.cycles) &&
-        pi.payment_method === plan.method,
+        (repeat
+          ? !pi.payment_method || pi.payment_method === plan.method
+          : pi.payment_method === plan.method),
       'Payment conditions changed. Review before charging.',
     )
     pi = await stripe(
       db,
       'payment_intents/' + plan.intent + '/confirm',
-      { off_session: 'true' },
-      plan.id + '-confirm-' + plan.completed,
+      { off_session: 'true', ...(repeat && { payment_method: plan.method }) },
+      plan.id + '-confirm-' + plan.completed + (repeat ? '-retry-' + retry.failures : ''),
     )
     validateIntent(db, plan, pi)
   }
@@ -443,12 +523,7 @@ async function collect(db, plan, day, onlyVerify = false) {
     postReceipt(db, plan, amount, pi.id, day)
   } else if (pi.status === 'canceled') endPlan(db, plan, 'Provider cancelled the payment')
   else if (['requires_action', 'requires_payment_method'].includes(pi.status)) {
-    const updated = db
-      .prepare(
-        "UPDATE installment_plans SET status='Paused',note='Card needs attention. Cancel the plan and authorize a new card.' WHERE id=? AND status='Active' AND intent=?",
-      )
-      .run(plan.id, plan.intent)
-    if (updated.changes) record(db, plan.feeId, 'Automatic payments paused · card requires attention')
+    decline(db, plan, pi, day)
   }
 }
 function refundable(db, requestId) {
@@ -457,7 +532,7 @@ function refundable(db, requestId) {
       `SELECT o.*,f.sessionId,(coalesce(plan.simulated,0) OR EXISTS(SELECT 1 FROM demo_checkouts d WHERE d.requestId=o.id)) simulated,
       p.amountMinor receiptMinor,p.date receiptDate,
       r.status refundStatus,r.remoteId,r.created refundCreated,
-      q.refundKey,coalesce(q.amountMinor,p.amountMinor) refundMinor
+      EXISTS(SELECT 1 FROM checkout_allocations WHERE requestId=o.id) grouped,q.refundKey,coalesce(q.amountMinor,p.amountMinor) refundMinor
     FROM online_requests o JOIN payments p ON p.id=o.paymentId AND p.voided=0 JOIN fees f ON f.id=o.feeId
     LEFT JOIN installments i ON i.requestId=o.id LEFT JOIN installment_plans plan ON plan.id=i.planId
     LEFT JOIN online_refunds r ON r.requestId=o.id
@@ -473,10 +548,22 @@ function completeRefund(db, row, remoteId) {
     )
     .run(now, remoteId, row.id)
   if (!changed.changes) return
-  editFee(db, 'PATCH', 'payments', row.paymentId, { sessionId: row.sessionId, voided: true })
+  editFee(db, 'PATCH', 'payments', row.paymentId, {
+    sessionId: row.sessionId,
+    voided: true,
+  })
+  const loss = remoteId.startsWith('Chargeback ')
   const refunded = row.currency + ' ' + (row.refundMinor / 100).toFixed(2)
   if (!row.refundKey) {
-    record(db, row.id, 'Refund confirmed · ' + refunded + ' · receipt ' + row.paymentId + ' reversed')
+    record(
+      db,
+      row.id,
+      (loss ? 'Chargeback posted · ' : 'Refund confirmed · ') +
+        refunded +
+        ' · receipt ' +
+        row.paymentId +
+        ' reversed',
+    )
     return
   }
   // Preserve the original receipt and its payment date. The replacement is
@@ -486,7 +573,8 @@ function completeRefund(db, row, remoteId) {
     sessionId: row.sessionId,
     date: row.receiptDate,
     amountMinor: row.receiptMinor - row.refundMinor,
-    reference: 'Replaces ' + row.paymentId + ' after refund of ' + refunded,
+    reference:
+      'Replaces ' + row.paymentId + (loss ? ' after chargeback of ' : ' after refund of ') + refunded,
   })
   db.prepare('UPDATE partial_refunds SET replacementId=?,remoteId=?,completed=? WHERE paymentId=?').run(
     replacement.name,
@@ -499,8 +587,40 @@ function completeRefund(db, row, remoteId) {
   record(
     db,
     row.id,
-    'Partial refund confirmed · ' + refunded + ' · ' + row.paymentId + ' replaced by ' + replacement.name,
+    (loss ? 'Partial chargeback posted · ' : 'Partial refund confirmed · ') +
+      refunded +
+      ' · ' +
+      row.paymentId +
+      ' replaced by ' +
+      replacement.name,
   )
+}
+// A final lost dispute returns funds through the card network. Reuse the
+// audited receipt reversal path, never submit a second refund to Stripe.
+export function reverseChargeback(db, user, dispute, line) {
+  const row = refundable(db, line.id)
+  requireThat(
+    row &&
+      !row.refundStatus &&
+      row.reference === dispute.paymentIntent &&
+      row.paymentId === line.paymentId &&
+      line.amountMinor <= row.receiptMinor,
+    'Review the current receipts before posting the chargeback.',
+  )
+  requireThat(
+    !db.prepare("SELECT 1 FROM online_requests WHERE feeId=? AND status='Pending'").get(row.feeId),
+    'Finish the pending checkout before posting a chargeback.',
+  )
+  const now = timestamp()
+  const reason = 'Card chargeback'
+  if (line.amountMinor < row.receiptMinor)
+    db.prepare(
+      `INSERT INTO partial_refunds(paymentId,requestId,refundKey,amountMinor,actorId,reason,created) VALUES(?,?,?,?,?,?,?)`,
+    ).run(row.paymentId, row.id, randomUUID(), line.amountMinor, user.id, reason, now)
+  db.prepare(
+    "INSERT INTO online_refunds(requestId,status,reason,created,actorId,updated) VALUES(?,'Pending',?,?,?,?)",
+  ).run(row.id, reason, now, user.id, now)
+  completeRefund(db, refundable(db, row.id), 'Chargeback ' + dispute.id + ' ' + row.id)
 }
 function refund(db, user, input) {
   const reason = field(input.reason, 'Refund reason', true, 240)
@@ -532,6 +652,15 @@ function refund(db, user, input) {
       'Finish the pending payment or refund first.',
     )
     const bank = row.method === 'transfer'
+    if (!bank)
+      requireThat(
+        !db
+          .prepare(
+            "SELECT 1 FROM stripe_disputes WHERE paymentIntent=? AND status NOT IN ('won','warning_closed','prevented')",
+          )
+          .get(row.reference),
+        'Review the card dispute before refunding.',
+      )
     if (row.simulated) requireThat(demo(db), 'Simulated refunds are only available in sample schools.')
     if (!bank && !row.simulated)
       requireThat(stripeConfig(db) && /^pi_[a-zA-Z0-9]+$/.test(row.reference), 'Stripe refund unavailable.')
@@ -596,7 +725,20 @@ async function processRefund(db, requestId, eventRefund = null) {
   if (expectedId) ref = await stripe(db, 'refunds/' + expectedId)
   // Don't blindly repeat a partial refund after Stripe may have evicted
   // its idempotency key. Older attempts must first check provider history.
-  else if (row.refundKey && Date.now() - Date.parse(row.refundCreated) >= 20 * 3600000) ref = await lookup()
+  else if ((row.refundKey || row.grouped) && Date.now() - Date.parse(row.refundCreated) >= 20 * 3600000)
+    ref = await lookup()
+  if (
+    !expectedId &&
+    !ref &&
+    db
+      .prepare(
+        "SELECT 1 FROM stripe_disputes WHERE paymentIntent=? AND status NOT IN ('won','warning_closed','prevented')",
+      )
+      .get(row.reference)
+  ) {
+    ref = await lookup()
+    requireThat(ref, 'Check the disputed charge with Stripe before submitting a refund.')
+  }
   if (!expectedId && !ref) {
     try {
       ref = await stripe(
@@ -608,7 +750,7 @@ async function processRefund(db, requestId, eventRefund = null) {
           'metadata[classwell_request]': row.id,
           ...(row.refundKey && { 'metadata[classwell_refund]': row.refundKey }),
         },
-        'classwell-refund-' + (row.refundKey || row.reference),
+        'classwell-refund-' + (row.refundKey || (row.grouped ? row.reference + '-' + row.id : row.reference)),
       )
     } catch (error) {
       // A prior attempt may have completed even when its response was lost.
@@ -666,15 +808,19 @@ export async function runDue(db) {
     jobs = []
   for (const plan of db
     .prepare(
-      "SELECT * FROM installment_plans WHERE status='Setup' OR (status='Active' AND (due<=? OR (simulated=0 AND intent IS NULL))) ORDER BY due",
+      "SELECT * FROM installment_plans WHERE status='Setup' OR (status='Active' AND (coalesce((SELECT nextAttempt FROM installment_retries WHERE planId=installment_plans.id),due)<=? OR (simulated=0 AND intent IS NULL))) ORDER BY due",
     )
     .all(day)) {
     jobs.push([plan.feeId, () => (plan.status === 'Setup' ? activate(db, plan) : collect(db, plan, day))])
   }
+  for (const row of db.prepare("SELECT refundKey FROM wallet_refunds WHERE status='Pending'").all())
+    jobs.push(['Wallet refund', () => wallet.processRefund(db, row.refundKey)])
   for (const row of db.prepare("SELECT requestId FROM online_refunds WHERE status='Pending'").all())
     jobs.push([row.requestId, () => processRefund(db, row.requestId)])
   for (const row of db
-    .prepare("SELECT id FROM online_requests WHERE method='card' AND status='Pending' ORDER BY createdAt")
+    .prepare(
+      "SELECT id FROM online_requests WHERE method='card' AND status='Pending' AND checkoutId IS NOT NULL ORDER BY createdAt",
+    )
     .all())
     jobs.push([row.id, () => verifyCheckout(db, row.id)])
   for (const row of db
@@ -731,6 +877,15 @@ export async function edit(db, user, input) {
     return cancel(db, plan, 'Stopped by ' + user.id)
   }
   requireThat(admin, 'Administrator access required.', 403)
+  if (input.action === 'syncEvents') {
+    requireThat(input.confirm === true, 'Confirm the Stripe event update.', 400)
+    return syncEvents(db)
+  }
+  if (['syncFees', 'syncStripeRecord', 'matchPayout', 'postChargeback'].includes(input.action))
+    return reports.edit(db, user, input)
+  if (input.action === 'refundWallet') return wallet.refund(db, user, input)
+  if (input.action === 'submitWalletRefund')
+    return wallet.processRefund(db, field(input.refundKey, 'Refund', true))
   if (input.action === 'refund') return refund(db, user, input)
   if (input.action === 'submitRefund') return processRefund(db, field(input.requestId, 'Request', true))
   if (input.action === 'reconcile') {
@@ -824,6 +979,15 @@ export async function webhook(db, req) {
       await verifyCheckout(db, payment.id)
       handled = true
     }
+    if (
+      !payment &&
+      !plan &&
+      !deposit &&
+      db.prepare("SELECT 1 FROM sqlite_schema WHERE name='application_payments'").get()
+    ) {
+      const { verifyApplication } = await import('./application-fees.mjs')
+      handled = await verifyApplication(db, obj.id)
+    }
     if (plan) {
       await activate(db, plan)
       handled = true
@@ -843,12 +1007,90 @@ export async function webhook(db, req) {
     }
   }
   if (['refund.created', 'refund.updated', 'refund.failed'].includes(event.type) && refundId.test(obj.id)) {
+    if (typeof obj.metadata?.classwell_wallet_refund === 'string')
+      handled = await wallet.processRefund(db, obj.metadata.classwell_wallet_refund, obj)
     const refund = db
       .prepare("SELECT requestId FROM online_refunds WHERE remoteId=? AND status='Pending'")
       .get(obj.id)
     const requestId = refund?.requestId ?? obj.metadata?.classwell_request
     if (typeof requestId === 'string') handled = await processRefund(db, requestId, obj)
   }
+  if (
+    [
+      'charge.dispute.created',
+      'charge.dispute.updated',
+      'charge.dispute.closed',
+      'charge.dispute.funds_reinstated',
+      'charge.dispute.funds_withdrawn',
+    ].includes(event.type)
+  )
+    handled = await reports.dispute(db, obj.id)
+  if (
+    [
+      'payout.paid',
+      'payout.failed',
+      'payout.canceled',
+      'payout.updated',
+      'payout.reconciliation_completed',
+    ].includes(event.type)
+  )
+    handled = await reports.payout(db, obj.id)
   if (handled) db.prepare('INSERT OR IGNORE INTO settlement_events VALUES(?,?)').run(event.id, timestamp())
   return { received: true }
+}
+
+// Add missing subscriptions only to the existing endpoint at the configured
+// school origin. Neither URLs nor provider event names come from the browser.
+const stripeEvents = [
+  'checkout.session.completed',
+  'checkout.session.expired',
+  'checkout.session.async_payment_succeeded',
+  'payment_intent.succeeded',
+  'payment_intent.payment_failed',
+  'payment_intent.canceled',
+  'refund.created',
+  'refund.updated',
+  'refund.failed',
+  'charge.dispute.created',
+  'charge.dispute.updated',
+  'charge.dispute.closed',
+  'charge.dispute.funds_reinstated',
+  'charge.dispute.funds_withdrawn',
+  'payout.paid',
+  'payout.failed',
+  'payout.canceled',
+  'payout.updated',
+  'payout.reconciliation_completed',
+]
+async function syncEvents(db) {
+  const config = stripeConfig(db)
+  requireThat(config && webhookConfigured(db), 'Set up the Stripe endpoint and its signing secret first.')
+  const site = siteId(db)
+  const url = config.origin + '/api/stripehook' + (site ? '?school=' + site : '')
+  const list = await stripe(db, 'webhook_endpoints?limit=100')
+  const matches =
+    list.data?.filter((x) => x.url === url && x.livemode === !config.demo && x.status === 'enabled') || []
+  const endpoint = matches[0]
+  requireThat(
+    matches.length === 1 &&
+      /^we_[a-zA-Z0-9]+$/.test(endpoint.id) &&
+      Array.isArray(endpoint.enabled_events) &&
+      !list.has_more,
+    'Check Stripe for one active webhook at this school’s address.',
+  )
+  const current = endpoint.enabled_events
+  if (!current.includes('*') && !stripeEvents.every((x) => current.includes(x))) {
+    const names = [...new Set([...current, ...stripeEvents])]
+    const params = Object.fromEntries(names.map((v, i) => ['enabled_events[' + i + ']', v]))
+    const updated = await stripe(db, 'webhook_endpoints/' + endpoint.id, params, randomUUID())
+    requireThat(
+      updated.id === endpoint.id &&
+        updated.url === url &&
+        updated.livemode === !config.demo &&
+        updated.status === 'enabled' &&
+        names.every((x) => updated.enabled_events?.includes(x)),
+      'Confirm the event list in Stripe.',
+    )
+  }
+  record(db, 'Stripe events', 'Verified payment, refund, dispute and payout subscriptions')
 }

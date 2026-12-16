@@ -6,6 +6,7 @@ import type { Actions, Write } from './model'
 import { Empty, Modal } from './ui'
 import { SettlementTools, Refund, type SettlementState } from './settlement'
 import { StripeWallet, type WalletCard } from './stripe-wallet'
+import { StripeReports, PaymentStatement } from './stripe-reports'
 import './online.css'
 
 interface Charge {
@@ -21,12 +22,15 @@ export interface Balance extends Charge {
   pending: boolean
 }
 export interface PaymentRequest extends Charge {
+  checkoutRequest?: string
+  checkoutTotal?: number
+  disputeStatus?: string
   id: string
   method: 'card' | 'transfer'
   currency: string
   amountMinor: number
   reference: string
-  status: 'Pending' | 'Approved' | 'Declined' | 'Expired' | 'Voided' | 'Refunded'
+  status: 'Pending' | 'Approved' | 'Declined' | 'Expired' | 'Voided' | 'Refunded' | 'Chargeback'
   refundStatus: 'Pending' | 'Failed' | 'Refunded' | null
   refundReason: string | null
   refundReference: string | null
@@ -34,6 +38,7 @@ export interface PaymentRequest extends Charge {
   refundMinor: number | null
   refundHistory?: {
     paymentId: string
+    chargeback?: number
     replacementId: string
     amountMinor: number
     reason: string
@@ -310,6 +315,121 @@ function Pay({
   )
 }
 
+function Combined({
+  payments,
+  write,
+  close,
+  fees,
+  names,
+  redirect,
+  demo,
+}: DialogProps & {
+  fees: Balance[]
+  names: Map<string, string>
+  redirect: (id: string) => void
+}) {
+  const [values, setValues] = useState<Record<string, string>>({})
+  const picked = fees.filter((fee) => fee.feeId in values)
+  const allocations = picked.map((fee) => ({
+    feeId: fee.feeId,
+    expectedBalanceMinor: fee.balanceMinor,
+    amountMinor: amountPattern.test(values[fee.feeId]) ? parseAmount(values[fee.feeId]) : 0,
+  }))
+  const total = allocations.reduce((sum, line) => sum + line.amountMinor, 0)
+  const valid =
+    picked.length >= 2 &&
+    picked.length <= 30 &&
+    total <= 99999999 &&
+    allocations.every((line) => line.amountMinor > 0 && line.amountMinor <= line.expectedBalanceMinor)
+  const simulate = payments.simulateCards
+  return (
+    <Modal title="Pay multiple fees" close={close}>
+      <SubmitForm
+        close={close}
+        disabled={!valid}
+        submit={simulate ? 'Simulate payment' : 'Continue to Stripe'}
+        onSave={async () => {
+          await write(
+            'online',
+            {
+              action: 'submit',
+              method: 'card',
+              simulate,
+              revision: payments.revision,
+              allocations,
+              amountMinor: total,
+            },
+            'POST',
+          )
+          if (!simulate) redirect(allocations[0].feeId)
+          close()
+        }}
+      >
+        <p>
+          Choose 2 to 30 fees across your children. Enter the amount to pay on each. One card payment creates
+          a separate receipt for each fee.
+        </p>
+        {fees.map((fee) => {
+          const id = fee.feeId
+          const selected = id in values
+          const set = (value: string) => setValues({ ...values, [id]: value })
+          const name = (names.get(fee.studentId) || fee.studentId) + ' · ' + fee.name
+          return (
+            <div className="online-summary" key={id}>
+              <label className="online-switch">
+                <input
+                  type="checkbox"
+                  checked={selected}
+                  onChange={(e) => {
+                    if (e.target.checked) set((fee.balanceMinor / 100).toFixed(2))
+                    else {
+                      const next = { ...values }
+                      delete next[id]
+                      setValues(next)
+                    }
+                  }}
+                />
+                {name}
+              </label>
+              <small>
+                {fee.sessionName} · {id} · {payments.currency} {displayAmount(fee.balanceMinor)} due{' '}
+                {displayDate(fee.dueDate)}
+              </small>
+              {selected && (
+                <label>
+                  Amount to pay ({payments.currency})
+                  <input
+                    aria-label={name + ' · ' + id + ' amount'}
+                    inputMode="decimal"
+                    required
+                    value={values[id]}
+                    onChange={(e) => set(e.target.value)}
+                  />
+                </label>
+              )}
+            </div>
+          )
+        })}
+        <div aria-live="polite" className="online-summary">
+          <strong>
+            {picked.length} fees · {payments.currency} {displayAmount(total)}
+          </strong>
+          {!valid && picked.length >= 2 && (
+            <p>
+              Select up to 30 fees and enter a positive amount up to each balance, with a total up to
+              999,999.99.
+            </p>
+          )}
+          {demo && (
+            <small>
+              {simulate ? 'Simulation only.' : 'Stripe sandbox. Use a sample card.'} No money moves.
+            </small>
+          )}
+        </div>
+      </SubmitForm>
+    </Modal>
+  )
+}
 function Review({ payments, write, close, row }: DialogProps & { row: PaymentRequest }) {
   const [action, setAction] = useState('')
   const card = row.method === 'card'
@@ -350,6 +470,12 @@ function Review({ payments, write, close, row }: DialogProps & { row: PaymentReq
         </div>
         {card ? (
           <>
+            {row.checkoutTotal && (
+              <p>
+                Checking or closing this checkout applies to all fees in {row.checkoutRequest} ·{' '}
+                {row.currency} {displayAmount(row.checkoutTotal)}.
+              </p>
+            )}
             <p>
               Stripe will confirm any completed payment before a receipt is issued. Closing an unpaid checkout
               releases the fee for another payment.
@@ -399,6 +525,7 @@ function Review({ payments, write, close, row }: DialogProps & { row: PaymentReq
 export function Online({ school, write }: Actions) {
   const [settings, setSettings] = useState(false)
   const [fee, setFee] = useState<Balance>()
+  const [combined, setCombined] = useState(false)
   const [review, setReview] = useState<PaymentRequest>()
   const [redirect, setRedirect] = useState('')
   const [status, setStatus] = useState('')
@@ -453,6 +580,7 @@ export function Online({ school, write }: Actions) {
   )
   const inSession = (row: Charge) => !session || row.sessionId === session
   const balances = payments.balances.filter(inSession)
+  const available = balances.filter((b) => !b.pending)
   const names = new Map(school.students.map((s) => [s.id, s.name]))
   const name = (r: Charge) => names.get(r.studentId) || r.studentId
   const rows = payments.requests.filter(
@@ -483,6 +611,7 @@ export function Online({ school, write }: Actions) {
     payments,
     demo: school.demo,
     close: () => {
+      setCombined(false)
       setSettings(false)
       setFee(undefined)
       setReview(undefined)
@@ -554,10 +683,25 @@ export function Online({ school, write }: Actions) {
             names={names}
           />
         )}
+        {admin && payments.settlement?.reports && (
+          <StripeReports
+            reports={payments.settlement.reports}
+            payments={payments}
+            write={write}
+            demo={school.demo}
+          />
+        )}
         {!admin && (
           <section className="panel">
             <div className="online-toolbar">
               <h2>Outstanding fees</h2>
+              {school.user.role === 'parent' &&
+                (payments.card || payments.simulateCards) &&
+                available.length >= 2 && (
+                  <button className="secondary" onClick={() => setCombined(true)}>
+                    Pay multiple fees
+                  </button>
+                )}
             </div>
             {balances.map((b) => (
               <div key={b.feeId} className="online-row online-charge">
@@ -589,7 +733,10 @@ export function Online({ school, write }: Actions) {
         <StripeWallet school={school} write={write} />
         <section className="panel">
           <div className="online-toolbar">
-            <h2>{admin ? 'Payment requests' : 'My payments'}</h2>
+            <div>
+              <h2>{admin ? 'Payment requests' : 'My payments'}</h2>
+              <PaymentStatement payments={payments} names={names} />
+            </div>
             <label className="filter-search">
               <Search size={16} />
               <input
@@ -601,11 +748,18 @@ export function Online({ school, write }: Actions) {
             </label>
             <select aria-label="Payment status" value={status} onChange={(e) => setStatus(e.target.value)}>
               <option value="">All statuses</option>
-              {['Pending', 'Approved', 'Declined', 'Expired', 'Voided', 'Refunded', 'Partially refunded'].map(
-                (s) => (
-                  <option key={s}>{s}</option>
-                ),
-              )}
+              {[
+                'Pending',
+                'Approved',
+                'Declined',
+                'Expired',
+                'Voided',
+                'Refunded',
+                'Chargeback',
+                'Partially refunded',
+              ].map((s) => (
+                <option key={s}>{s}</option>
+              ))}
             </select>
           </div>
           {rows.map((r) => (
@@ -622,11 +776,22 @@ export function Online({ school, write }: Actions) {
                     {r.simulated ? 'Simulation' : r.method === 'card' ? 'Stripe' : 'Transfer'} · {r.reference}
                   </small>
                 )}
+                {r.checkoutTotal && (
+                  <small>
+                    Combined checkout · {r.checkoutRequest} · {r.currency} {displayAmount(r.checkoutTotal)}
+                  </small>
+                )}
+                {r.disputeStatus && <p>Card dispute · {r.disputeStatus.replaceAll('_', ' ')}</p>}
                 {r.note && <p>{r.note}</p>}
                 {r.refundHistory && (
                   <details className="refund-list">
                     <summary>
-                      {r.status === 'Approved' ? 'Partially refunded' : 'Previous refunds'} · {r.currency}{' '}
+                      {r.refundHistory.some((i) => i.chargeback)
+                        ? 'Payment reversals'
+                        : r.status === 'Approved'
+                          ? 'Partially refunded'
+                          : 'Previous refunds'}{' '}
+                      · {r.currency}{' '}
                       {displayAmount(r.refundHistory.reduce((sum, item) => sum + item.amountMinor, 0))}
                     </summary>
                     {r.refundHistory.map((item) => (
@@ -643,8 +808,12 @@ export function Online({ school, write }: Actions) {
                 )}
                 {r.refundStatus && (
                   <p>
-                    {r.refundStatus === 'Refunded' ? 'Refund' : 'Refund ' + r.refundStatus.toLowerCase()} ·{' '}
-                    {r.refundReason}
+                    {r.status === 'Chargeback'
+                      ? 'Chargeback'
+                      : r.refundStatus === 'Refunded'
+                        ? 'Refund'
+                        : 'Refund ' + r.refundStatus.toLowerCase()}{' '}
+                    · {r.refundReason}
                     <small>
                       {r.currency} {displayAmount(r.refundMinor ?? r.amountMinor)}
                     </small>
@@ -665,7 +834,7 @@ export function Online({ school, write }: Actions) {
               </div>
               <span className={'online-badge ' + r.status}>{r.status}</span>
               <div className="online-actions">
-                {admin && r.status === 'Approved' && (
+                {admin && r.status === 'Approved' && (!r.disputeStatus || r.refundStatus === 'Pending') && (
                   <Refund key={r.paymentId} row={r} demo={school.demo} write={write} onError={setError} />
                 )}
                 {r.checkoutUrl && (
@@ -689,6 +858,7 @@ export function Online({ school, write }: Actions) {
           )}
         </section>
       </div>
+      {combined && <Combined {...props} fees={available} names={names} redirect={setRedirect} />}
       {settings && <Settings {...props} />}
       {fee && <Pay {...props} fee={fee} redirect={() => setRedirect(fee.feeId)} />}
       {review && <Review {...props} row={review} />}

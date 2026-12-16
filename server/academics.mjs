@@ -73,6 +73,7 @@ const dependencies = [
   ['ledger_transactions', 'date', 'income and expense records'],
   ['exams', 'date', 'exams'],
   ['coursework', 'dueDate', 'coursework'],
+  ['work_deadlines', 'dueDate', 'individual deadlines'],
   ['quizzes', 'dueDate', 'online quizzes'],
   ['class_updates', 'date', 'class updates'],
   ['calendar_events', 'startDate', 'calendar entries'],

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Wallet } from 'lucide-react'
 import { amountPattern, displayAmount, displayDate, parseAmount } from './billing'
 import { SubmitForm } from './forms'
-import type { Actions, Entry } from './model'
+import type { Actions, Entry, Write } from './model'
 import { Modal } from './ui'
 import './stripe-wallet.css'
 
@@ -16,10 +16,155 @@ export interface WalletCard {
   entryId: string | null
   checkoutUrl: string | null
   returnToken: string | null
+  latest?: string
+  disputeStatus: string | null
+  chargebackMinor: number
+  refundableMinor?: number
+  refunds?: {
+    status: 'Pending' | 'Refunded' | 'Failed'
+    amountMinor: number
+    reason: string
+    created: string
+    updated: string
+    entryId: string
+    reversalId: string | null
+    refundKey?: string
+    remoteId?: string | null
+  }[]
 }
 
 const maximum = 99_999_999
 const sandbox = 'Stripe sandbox · No money moves. Use a sample card.'
+
+function WalletRefund({
+  row,
+  name,
+  write,
+  onError,
+  demo,
+}: {
+  row: WalletCard
+  name: string
+  write: Write
+  onError: (message: string) => void
+  demo: boolean
+}) {
+  const [open, setOpen] = useState<WalletCard>()
+  const [value, setValue] = useState('')
+  const [queued, setQueued] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const available = open?.refundableMinor || 0
+  const refundMinor = amountPattern.test(value) ? parseAmount(value) : 0
+  const valid = refundMinor > 0 && refundMinor <= available
+  const close = () => setOpen(undefined)
+  const pendingKey = row.refunds?.find((r) => r.status === 'Pending')?.refundKey
+  async function submit(refundKey: string) {
+    setBusy(true)
+    onError('')
+    try {
+      await write('online', { action: 'submitWalletRefund', refundKey }, 'POST', 'Wallet refund checked')
+    } catch (err) {
+      onError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  // Wait for the school to commit the hold and return its unique key before
+  // requesting a Stripe submission. Reconciliation can resume an interrupted call.
+  useEffect(() => {
+    if (!queued || !pendingKey) return
+    setQueued(false)
+    void submit(pendingKey)
+  }, [queued, pendingKey])
+  if (pendingKey)
+    return (
+      <button className="text-btn" disabled={busy} onClick={() => submit(pendingKey)}>
+        {busy ? 'Checking…' : 'Check refund'}
+      </button>
+    )
+  if (row.disputeStatus || !row.refundableMinor) return null
+  return (
+    <>
+      <button
+        className="text-btn"
+        onClick={() => {
+          setValue(((row.refundableMinor ?? 0) / 100).toFixed(2))
+          setOpen(row)
+        }}
+      >
+        Refund to card
+      </button>
+      {open && (
+        <Modal title="Refund wallet deposit" close={close}>
+          <SubmitForm
+            close={close}
+            disabled={!valid}
+            danger
+            submit="Issue refund"
+            onSave={async (form) => {
+              await write(
+                'online',
+                {
+                  action: 'refundWallet',
+                  checkoutId: open.id,
+                  latest: open.latest,
+                  refundMinor,
+                  reason: form.get('reason'),
+                  confirm: form.has('confirm'),
+                },
+                'POST',
+                'Wallet credit reserved',
+              )
+              close()
+              setQueued(true)
+            }}
+          >
+            <div className="online-summary">
+              <strong>
+                {name} · {open.currency} {displayAmount(available)} available
+              </strong>
+              <small>
+                {open.id} · {open.entryId} · Original deposit {open.currency}{' '}
+                {displayAmount(open.amountMinor)}
+              </small>
+            </div>
+            <p>
+              The wallet balance will decrease immediately. Stripe returns the money to the original card. If
+              Stripe confirms failure, the wallet credit is restored.
+            </p>
+            {demo && <p className="hint">Stripe sandbox · No money moves.</p>}
+            <label>
+              Refund amount ({open.currency})
+              <input
+                name="amount"
+                inputMode="decimal"
+                data-focus
+                required
+                value={value}
+                onChange={(e) => setValue(e.target.value)}
+              />
+            </label>
+            <small aria-live="polite">
+              {valid
+                ? 'The refund is limited to the remaining deposit and available wallet credit.'
+                : 'Enter an amount from 0.01 to ' +
+                  displayAmount(available) +
+                  ' with up to two decimal places.'}
+            </small>
+            <label>
+              Reason shared with payer
+              <input required name="reason" maxLength={240} />
+            </label>
+            <label className="online-switch">
+              <input key={value} required name="confirm" type="checkbox" />I confirm this refund to the
+              original card.
+            </label>
+          </SubmitForm>
+        </Modal>
+      )}
+    </>
+  )
+}
 
 function Deposit({
   students,
@@ -181,47 +326,117 @@ export function StripeWallet({ school, write }: Pick<Actions, 'school' | 'write'
         </p>
       )}
       <div className="wallet-deposits">
-        {rows.map((row) => (
-          <div className="online-row" key={row.id}>
-            <div>
-              <b>{names.get(row.studentId) || row.studentId}</b>
-              <small>
-                {admin && row.studentId + ' · '}
-                {row.id} · {displayDate(row.createdAt.slice(0, 10))}
-              </small>
-            </div>
-            <div>
-              <b>
-                {row.currency} {displayAmount(row.amountMinor)}
-              </b>
-              {row.entryId && <small>Wallet credit · {row.entryId}</small>}
-            </div>
-            <span className={'online-badge ' + row.status}>{row.status}</span>
-            {row.status === 'Pending' && (
-              <div className="online-actions">
-                {!admin && row.checkoutUrl && (
+        {rows.map((row) => {
+          const refunded =
+            row.refunds?.reduce((total, r) => total + (r.status === 'Refunded' ? r.amountMinor : 0), 0) || 0
+          const pendingRefund = row.refunds?.find((r) => r.status === 'Pending')
+          const status = row.disputeStatus
+            ? 'Disputed'
+            : pendingRefund
+              ? 'Refund pending'
+              : refunded === row.amountMinor
+                ? 'Refunded'
+                : refunded
+                  ? 'Partially refunded'
+                  : row.status
+          return (
+            <div className="online-row" key={row.id}>
+              <div>
+                <b>{names.get(row.studentId) || row.studentId}</b>
+                <small>
+                  {admin && row.studentId + ' · '}
+                  {row.id} · {displayDate(row.createdAt.slice(0, 10))}
+                </small>
+                {row.disputeStatus && <small>Card dispute · {row.disputeStatus.replaceAll('_', ' ')}</small>}
+                {pendingRefund && (
+                  <small>
+                    Reserved for refund · {row.currency} {displayAmount(pendingRefund.amountMinor)}
+                  </small>
+                )}
+                {!!row.refunds?.length && (
+                  <details className="refund-list">
+                    <summary>Card refunds · {row.refunds.length}</summary>
+                    {row.refunds.map((refund) => (
+                      <p key={refund.entryId}>
+                        {refund.status} · {row.currency} {displayAmount(refund.amountMinor)} ·{' '}
+                        {displayDate(refund.updated.slice(0, 10))}
+                        <small>
+                          {refund.reason} · {refund.entryId}
+                          {refund.remoteId && ' · ' + refund.remoteId}
+                        </small>
+                        {refund.reversalId && <small>Wallet credit restored · {refund.reversalId}</small>}
+                      </p>
+                    ))}
+                  </details>
+                )}
+              </div>
+              <div>
+                <b>
+                  {row.currency} {displayAmount(row.amountMinor)}
+                </b>
+                {row.entryId && <small>Wallet credit · {row.entryId}</small>}
+                {row.chargebackMinor > 0 && (
+                  <small>
+                    Chargeback · {row.currency} {displayAmount(row.chargebackMinor)}
+                  </small>
+                )}
+                {refunded > 0 && (
+                  <small>
+                    Refunded · {row.currency} {displayAmount(refunded)}
+                  </small>
+                )}
+              </div>
+              <span
+                className={
+                  'online-badge ' +
+                  (row.disputeStatus
+                    ? 'Declined'
+                    : pendingRefund
+                      ? 'Pending'
+                      : refunded
+                        ? 'Refunded'
+                        : row.status)
+                }
+              >
+                {status}
+              </span>
+              {admin && row.status === 'Approved' && (
+                <div className="online-actions">
+                  <WalletRefund
+                    row={row}
+                    name={names.get(row.studentId) || row.studentId}
+                    write={write}
+                    onError={setError}
+                    demo={school.demo}
+                  />
+                </div>
+              )}
+              {row.status === 'Pending' && (
+                <div className="online-actions">
+                  {!admin && row.checkoutUrl && (
+                    <button
+                      className="text-btn"
+                      disabled={checking === row.id}
+                      onClick={() => window.location.assign(row.checkoutUrl!)}
+                    >
+                      Resume
+                    </button>
+                  )}
                   <button
                     className="text-btn"
                     disabled={checking === row.id}
-                    onClick={() => window.location.assign(row.checkoutUrl!)}
+                    onClick={() => {
+                      setAction('verify')
+                      setReview(row.id)
+                    }}
                   >
-                    Resume
+                    {checking === row.id ? 'Checking…' : 'Check status'}
                   </button>
-                )}
-                <button
-                  className="text-btn"
-                  disabled={checking === row.id}
-                  onClick={() => {
-                    setAction('verify')
-                    setReview(row.id)
-                  }}
-                >
-                  {checking === row.id ? 'Checking…' : 'Check status'}
-                </button>
-              </div>
-            )}
-          </div>
-        ))}
+                </div>
+              )}
+            </div>
+          )
+        })}
       </div>
       {deposit && canFund && (
         <Deposit

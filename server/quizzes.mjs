@@ -165,8 +165,11 @@ export function read(db, user) {
         quiz.draft = { ...draft, answers: order.map((i) => answers[i]) }
       }
     }
-    if (released && user.role === 'student')
-      for (const attempt of attempts) attempt.answers = order.map((i) => attempt.answers[i])
+    if (graded && !parent)
+      for (const attempt of attempts) {
+        attempt.answers = order.map((i) => attempt.answers[i])
+        attempt.earned = questions.map((question, i) => grade(question, attempt.answers[i]))
+      }
     quizzes.push({
       ...(shuffle ? { shuffle: true } : {}),
       ...quiz,
@@ -178,7 +181,12 @@ export function read(db, user) {
         ? []
         : graded
           ? questions
-          : questions.map(({ prompt, choices, points }) => ({ prompt, choices, points })),
+          : questions.map(({ prompt, choices, points, type }) => ({
+              prompt,
+              choices,
+              points,
+              ...(type && { type }),
+            })),
     })
   }
   return { quizzes }
@@ -194,14 +202,42 @@ function onlyFields(input, keys) {
     throw new RequestError('Unexpected quiz fields.')
 }
 
+function selections(values, count, minimum) {
+  return (
+    Array.isArray(values) &&
+    values.length >= minimum &&
+    values.length <= count &&
+    new Set(values).size === values.length &&
+    values.every((value) => Number.isInteger(value) && value >= 0 && value < count)
+  )
+}
+
+function grade({ type, correct, points }, answer) {
+  if (type === 'multiple')
+    return answer.length === correct.length && correct.every((index) => answer.includes(index)) ? points : 0
+  if (type === 'short') {
+    const normalize = (text) => text.normalize().trim().replace(/\s+/gu, ' ').toLowerCase()
+    return normalize(answer) === normalize(correct) ? points : 0
+  }
+  return answer === correct ? points : 0
+}
+
 function questionsFor(value) {
   if (!Array.isArray(value) || !value.length || value.length > 30)
     throw new RequestError('Add 1 to 30 questions.')
   return value.map((question, index) => {
-    onlyFields(question, ['prompt', 'choices', 'correct', 'points'])
+    onlyFields(question, ['prompt', 'choices', 'correct', 'points', 'type'])
     const label = 'Question ' + (index + 1)
     const prompt = field(question.prompt, label, true, 400)
-    const { choices, correct, points } = question
+    const { choices, correct, points, type = 'single' } = question
+    if (!Number.isInteger(points) || points < 1 || points > 100)
+      throw new RequestError(label + ' needs 1 to 100 points.')
+    if (type === 'short') {
+      if (choices !== undefined && (!Array.isArray(choices) || choices.length))
+        throw new RequestError(label + ' cannot have choices.')
+      return { prompt, type, choices: [], correct: field(correct, label + ' answer', true, 300), points }
+    }
+    if (!['single', 'multiple'].includes(type)) throw new RequestError('Choose a question type.')
     if (!Array.isArray(choices) || choices.length < 2 || choices.length > 6) {
       throw new RequestError(label + ' needs 2 to 6 choices.')
     }
@@ -209,11 +245,14 @@ function questionsFor(value) {
     if (new Set(options.map((option) => option.toLowerCase())).size !== options.length) {
       throw new RequestError(label + ' needs distinct choices.')
     }
+    if (type === 'multiple') {
+      if (!selections(correct, options.length, 2))
+        throw new RequestError(label + ' needs at least two correct choices.')
+      return { prompt, type, choices: options, correct, points }
+    }
     if (!Number.isInteger(correct) || correct < 0 || correct >= options.length) {
       throw new RequestError(label + ' needs a correct answer.')
     }
-    if (!Number.isInteger(points) || points < 1 || points > 100)
-      throw new RequestError(label + ' needs 1 to 100 points.')
     return { prompt, choices: options, correct, points }
   })
 }
@@ -251,12 +290,20 @@ function submit(db, user, input) {
     answers[original] = supplied[i]
   })
   let score = 0
-  questions.forEach(({ choices, correct, points }, index) => {
+  questions.forEach((question, index) => {
+    const { type, choices } = question
     const answer = answers[index]
     if (action === 'save' && answer === null) return
-    if (!Number.isInteger(answer) || answer < 0 || answer >= choices.length)
+    if (type === 'short') {
+      if (typeof answer !== 'string' || answer.length > 300)
+        throw new RequestError('Use a short text answer.')
+      field(answer, 'Short answer', action === 'submit', 300)
+    } else if (type === 'multiple') {
+      if (!selections(answer, choices.length, action === 'save' ? 0 : 1))
+        throw new RequestError('Select valid choices for every question.')
+    } else if (!Number.isInteger(answer) || answer < 0 || answer >= choices.length)
       throw new RequestError('Choose a valid answer for every question.')
-    if (answer === correct) score += points
+    score += grade(question, answer)
   })
   const encoded = JSON.stringify(answers)
   const now = new Date().toISOString()

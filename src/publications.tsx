@@ -20,6 +20,7 @@ interface Notice {
 }
 
 interface Certificate {
+  completion?: { completedOn: string; qualification: string; schoolName: string }
   id: string
   title: string
   statement: string
@@ -306,6 +307,11 @@ const templates = [
     statement:
       'This certifies that the teacher named above served on our teaching staff during the academic session shown.',
   },
+  {
+    title: 'School Completion Certificate',
+    statement:
+      'This certifies that the student named above has successfully completed the prescribed course of study and fulfilled the school’s academic requirements for graduation.',
+  },
   { title: '', statement: '' },
 ]
 
@@ -320,6 +326,11 @@ function IssueCertificate({
 }) {
   const [templateIndex, setTemplateIndex] = useState(0)
   const template = templates[templateIndex]
+  const completion = template.title === 'School Completion Certificate'
+  const today = new Date(serverTime()).toISOString().slice(0, 10)
+  const [sessionId, selectSession] = useState(school.academicSessions?.find((s) => s.active)?.id || '')
+  const session = school.academicSessions?.find((s) => s.id === sessionId)
+  const latest = session && session.endDate < today ? session.endDate : today
   const [group, setGroup] = useState(school.students.length ? 'students' : 'teachers')
   const people = group === 'students' ? school.students : school.teachers
   return (
@@ -341,7 +352,7 @@ function IssueCertificate({
         <div className="publication-fields">
           <label>
             Recipient type
-            <select value={group} onChange={(e) => setGroup(e.target.value)}>
+            <select disabled={completion} value={group} onChange={(e) => setGroup(e.target.value)}>
               <option value="students">Student</option>
               <option value="teachers">Teacher</option>
             </select>
@@ -362,7 +373,14 @@ function IssueCertificate({
         </div>
         <label>
           Template
-          <select value={templateIndex} onChange={(e) => setTemplateIndex(Number(e.target.value))}>
+          <select
+            value={templateIndex}
+            onChange={(e) => {
+              const index = Number(e.target.value)
+              if (templates[index].title === 'School Completion Certificate') setGroup('students')
+              setTemplateIndex(index)
+            }}
+          >
             {templates.map((t, i) => (
               <option key={i} value={i}>
                 {t.title || 'Custom certificate'}
@@ -372,8 +390,61 @@ function IssueCertificate({
         </label>
         <label>
           Certificate title
-          <input key={templateIndex} name="title" required maxLength={80} defaultValue={template.title} />
+          <input
+            key={templateIndex}
+            name="title"
+            readOnly={completion}
+            required
+            maxLength={80}
+            defaultValue={template.title}
+          />
         </label>
+        {completion && (
+          <>
+            <input type="hidden" name="kind" value="completion" />
+            <div className="publication-fields">
+              <label>
+                Completion session
+                <select
+                  name="sessionId"
+                  required
+                  value={sessionId}
+                  onChange={(e) => selectSession(e.target.value)}
+                >
+                  {school.academicSessions?.map((s) => (
+                    <option key={s.id} value={s.id} disabled={s.startDate > today}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Completion date
+                <input
+                  key={sessionId}
+                  type="date"
+                  name="completedOn"
+                  min={session?.startDate}
+                  max={latest}
+                  defaultValue={latest}
+                  required
+                />
+              </label>
+              <label>
+                Final class (optional)
+                <input name="finalClass" placeholder="e.g. Grade 12" maxLength={120} />
+              </label>
+              <label>
+                Qualification (optional)
+                <input name="qualification" placeholder="e.g. High School Diploma" maxLength={120} />
+              </label>
+            </div>
+            <small>
+              Leave the final class blank to use the recorded graduation class or, for the active session, the
+              current class. Issuing a certificate leaves the roster unchanged.
+            </small>
+          </>
+        )}
         <label>
           Statement
           <textarea
@@ -391,8 +462,8 @@ function IssueCertificate({
           <input name="signatory" required maxLength={120} defaultValue="Principal" />
         </label>
         <small>
-          Issued today for {schoolYear(school)} with the recipient’s current details. Check the text
-          carefully. To correct a certificate, revoke it and issue a new one.
+          Issued today for {completion ? session?.name : schoolYear(school)}. Check the text carefully. To
+          correct a certificate, revoke it and issue a new one.
         </small>
       </SubmitForm>
     </Modal>
@@ -424,7 +495,7 @@ function Document({ certificate: c }: { certificate: Certificate }) {
     <article ref={sheet} className="publication-document" aria-label={'Certificate ' + c.id}>
       <div className="publication-letterhead">
         <img src={logo || '/classwell.svg'} alt="" />
-        <b>{schoolName}</b>
+        <b>{c.completion?.schoolName || schoolName}</b>
       </div>
       <h2>{c.title}</h2>
       <span>Presented to</span>
@@ -434,6 +505,12 @@ function Document({ certificate: c }: { certificate: Certificate }) {
         {c.className && ' · ' + c.className} · {c.sessionName}
       </b>
       <p>{c.statement}</p>
+      {c.completion && (
+        <b>
+          {c.completion.qualification && c.completion.qualification + ' · '}Completed on{' '}
+          {dateLabel(c.completion.completedOn)}
+        </b>
+      )}
       <footer>
         <div>
           {dateLabel(c.issuedOn)}
@@ -480,8 +557,8 @@ function CertificateRegister({
     (c) => !recipientId || c.recipientId === recipientId,
   )
   const results = certificates.filter((c) =>
-    [c.recipient, c.title, c.id, c.recipientId, c.sessionName].some((text) =>
-      text.toLowerCase().includes(query.trim().toLowerCase()),
+    [c.recipient, c.title, c.id, c.recipientId, c.sessionName, c.completion?.qualification || ''].some(
+      (text) => text.toLowerCase().includes(query.trim().toLowerCase()),
     ),
   )
   const current = results.find((c) => c.id === selected) || results[0]

@@ -1,3 +1,4 @@
+import { openFollowups } from './care-navigation'
 import { BranchField, branchName } from './office-branch'
 import { useState, type ReactNode } from 'react'
 import {
@@ -1055,7 +1056,7 @@ export function Recruitment({ school, write, open }: Actions) {
   )
 }
 
-export function Visitors({ school, write }: Actions) {
+export function Visitors({ school, write, navigate }: Actions) {
   const visitors = school.visitors || []
   const [query, search] = useState('')
   const [date, setDate] = useState('')
@@ -1120,6 +1121,11 @@ export function Visitors({ school, write }: Actions) {
     <>
       <div className="page-head">
         <h1>Visitors</h1>
+        {school.extras?.followups?.hosts && (
+          <button className="secondary" onClick={() => openFollowups(navigate, 'Visitors')}>
+            Pre-register visitors
+          </button>
+        )}
         <button className="primary" onClick={() => visitorForm()}>
           <LogIn />
           Check in visitor

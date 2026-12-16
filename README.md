@@ -2,7 +2,7 @@
 
 Administrators, teachers, students, parents and transporters each sign in with their own account.
 
-[Open Classwell](https://classwell-school-manager.vercel.app/) · [Find the 20 new features by role](server/FEATURES.md)
+[Open Classwell](https://classwell-school-manager.vercel.app/) · [Roles, certificates and new workflows](server/EXPANSION.md) · [Feature guide](server/FEATURES.md)
 
 ## School operations and role presets
 
@@ -14,7 +14,7 @@ Open **Administration → Roles & permissions → Add staff** as a full administ
 | Principal | View school summaries and student reports, and review expenses. |
 | Vice principal | Academic and attendance tools, reports and discipline records. |
 | Branch manager | Single-branch summaries, attendance, reports, timetables, exams, fees and admissions. Select a branch when adding the account. |
-| HR manager | Employee contracts, leave balances, appraisals, hiring, attendance and teacher payroll. Salary transfers remain a separate administrator permission. |
+| HR manager | Contracts, leave, appraisals, hiring, attendance and payroll for teaching and support staff. Transfers require separate authorization and a configured gateway. |
 | Admissions officer | Review applications and documents and enroll students. |
 | Exam controller | Schedule exams, review marks, arrange accommodations and decide review requests. |
 | Hostel warden | Manage rooms, bed assignments, daily roll calls and incidents. |
@@ -53,7 +53,7 @@ Use **Open transcript** to print or save a PDF. **Download original** saves a pr
 
 ### Finance and transport workflows
 
-- **Employee records** supports contracts, leave and appraisals for teachers and support staff. Eligible teacher contracts can create a pending payslip. The attendance and payroll pages also handle non-teaching hires. Confirm support salary payments manually after payment outside Classwell. **Purchasing** links suppliers, orders, stock receipts and invoice payment references. Each partial or full settlement can refer to an existing external payment, post a linked expense if allowed or request approval. The reference option leaves the ledger unchanged. Pending requests reserve the amount until a decision.
+- **Employee records** supports contracts, leave and appraisals for teachers and support staff. Eligible contracts can create a pending payslip with optional calendar-day proration. Record external payments manually or schedule net pay through [Payroll transfers](server/INTEGRATIONS.md#financial-budgets-payroll-transfers-and-the-student-wallet). **Purchasing** links suppliers, orders, stock receipts and invoice payment references. Each partial or full settlement can refer to an existing external payment, post a linked expense if allowed or request approval. The reference option leaves the ledger unchanged. Pending requests reserve the amount until a decision.
 - In **Fee carry-forward**, review eligible balances and enable automatic linking when a later session becomes active. You can also apply it to the active session after reviewing the preview. A carried balance links to the original charge. Adjustments, voids and payments update the displayed balance without duplicating the debt.
 - **Fleet & trips** covers service, mileage, fuel and document renewals. Transporters reconcile journey lists, record no-shows and review trip history. Parents can skip a particular ride. The local route assistant answers questions about the assigned route and prepares issue reports for review.
 - Pin stop coordinates for route suggestions. The suggested order is a distance-based heuristic. With the [traffic provider](server/INTEGRATIONS.md#traffic-estimates) enabled, live trips show road travel times and two minutes per intermediate stop. The labeled fallback assumes 25 km/h in a straight line or shows the timetable when GPS is unavailable. Trip days use UTC. SOS creates an in-app alert and offers a phone link when configured. In **Fleet & trips → SOS escalation**, select a backup and delay. Configure [frequent checks](server/INTEGRATIONS.md#transport-sos-escalation) for unattended monitoring. It does not call emergency services. Use the interface only while safely stopped.
@@ -61,7 +61,7 @@ Use **Open transcript** to print or save a PDF. **Download original** saves a pr
 
 ## Classwell AI
 
-Delegated staff with **Ask Classwell AI for read-only summaries** can open **Classwell AI** and choose **School only**. A librarian can ask “How many books are overdue?” A branch cashier can ask “How much is outstanding in fees?” Answers use only the current role’s permitted records and branch. New staff presets include this permission, except dedicated Super Admin and Alumni accounts. For an existing role, use **Roles & permissions → Edit** to enable it alongside the required school tools. These accounts use local questions without Gemini, action forms or record changes.
+Delegated staff with **Ask Classwell AI for read-only summaries** can open **Classwell AI** and choose **School only**. A librarian can ask “How many books are overdue?” A branch cashier can ask “How much is outstanding in fees?” Answers use only the current role’s permitted records and branch. The ten specialist presets, Super Admin and Alumni accounts omit this permission by default. For an existing role, use **Roles & permissions → Edit** to enable it alongside the required school tools. These accounts use local questions without Gemini, action forms or record changes.
 
 Administrators, teachers, students and parents can open [Classwell AI](https://classwell-school-manager.vercel.app/#assistant) below Dashboard. Pick a suggested question or write your own. Choose **School only** to look up current school records, or **Ask Gemini** for additional guidance. Use the links in a result to check the source. To make changes, choose an action or enter a command using **School only**.
 
@@ -297,7 +297,7 @@ The server keeps all sample accounts in the same local SQLite database. A fresh 
 
 ## Hosting
 
-The current Vercel project is `classwell-school-manager`. It uses a private Vercel Blob store for a shared sample school. **Use fictional information only.** All five roles require credentials. Earlier anonymous per-browser schools are separate and are never merged into this school. A six-character password is weak for real student records. Before using real records, configure longer passwords, require two-step verification and review privacy, retention and backup requirements.
+The current Vercel project is `classwell-school-manager`. It uses a private Vercel Blob store for a shared sample school. **Use fictional information only.** All account types require credentials. Earlier anonymous per-browser schools are separate and are never merged into this school. A six-character password is weak for real student records. Before using real records, configure longer passwords, require two-step verification and review privacy, retention and backup requirements.
 
 The app builds with Vite and runs its API in Node.js 24. A fresh deployment with sample data requires private Blob storage and a sensitive server variable named `CLASSWELL_BOOTSTRAP` containing the JSON from a fresh local `.data/bootstrap.json`. This file contains salted scrypt hashes for the sample accounts. Existing deployments can keep their original four hashes. Administrators can create transporter accounts in the app. Protect it as a secret. The data directory, tests and generated credential sheet are excluded from deployment.
 

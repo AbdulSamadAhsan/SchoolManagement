@@ -24,6 +24,29 @@ export const schema = `
   );
   CREATE INDEX IF NOT EXISTS coursework_by_class ON coursework(sessionId,classId);
   CREATE INDEX IF NOT EXISTS coursework_by_teacher ON coursework(sessionId,teacherId);
+  CREATE TABLE IF NOT EXISTS work_deadlines (
+    courseworkId TEXT NOT NULL REFERENCES coursework(id) ON DELETE CASCADE,
+    studentId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    sessionId TEXT NOT NULL REFERENCES academic_sessions(id) ON DELETE CASCADE,
+    dueDate TEXT NOT NULL,
+    PRIMARY KEY(courseworkId,studentId)
+  );
+  CREATE TABLE IF NOT EXISTS work_series (
+    courseworkId TEXT PRIMARY KEY REFERENCES coursework(id) ON DELETE CASCADE,
+    seriesId TEXT NOT NULL,
+    publishDate TEXT NOT NULL,
+    cadence INTEGER NOT NULL,
+    occurrence INTEGER NOT NULL,
+    total INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS work_drafts (
+    studentId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    courseworkId TEXT NOT NULL REFERENCES coursework(id) ON DELETE CASCADE,
+    details TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 1,
+    savedAt TEXT NOT NULL,
+    PRIMARY KEY (studentId,courseworkId)
+  );
   CREATE TABLE IF NOT EXISTS submissions (
     id TEXT PRIMARY KEY,
     courseworkId TEXT NOT NULL REFERENCES coursework(id) ON DELETE RESTRICT,
@@ -100,14 +123,16 @@ function visible(db, user, id = null) {
   return db
     .prepare(
       `
-    SELECT w.*, t.name AS teacherName, EXISTS(
+    SELECT w.*, seriesId,publishDate,cadence,occurrence,total,t.name AS teacherName, EXISTS(
       SELECT 1 FROM submissions s WHERE s.courseworkId=w.id
     ) AS hasSubmissions FROM coursework w
     JOIN academic_sessions a ON a.id=w.sessionId AND a.active=1
+    LEFT JOIN work_series ON courseworkId=w.id
     JOIN users t ON t.id=w.teacherId
     JOIN teacher_subjects ts ON ts.teacherId=w.teacherId AND ts.subjectId=w.subjectId
     JOIN subject_classes sc ON sc.subjectId=w.subjectId AND sc.classId=w.classId
     WHERE ${scope} AND (? IS NULL OR w.id=?)
+    ${teacher ? '' : "AND (publishDate IS NULL OR publishDate <= date('now'))"}
     ORDER BY w.createdAt DESC, w.rowid DESC
   `,
     )
@@ -139,13 +164,53 @@ function additional(db, id) {
   return extraFiles.length ? { extraFiles } : {}
 }
 
+// A parent can inspect the child's work, but never receives unfinished drafts.
+// Keep this separate from readCoursework, which is also called for linked children.
+export function privateDrafts(db, user) {
+  if (user.role !== 'student') return []
+  const accessible = new Set(visible(db, user).map((item) => item.id))
+  return db
+    .prepare('SELECT courseworkId,details,revision,savedAt FROM work_drafts WHERE studentId=?')
+    .all(user.id)
+    .filter((item) => accessible.has(item.courseworkId))
+}
+
 export function readCoursework(db, user) {
-  return visible(db, user).map(({ fileKey, fileName, fileSize, hasSubmissions, ...row }) => ({
-    ...row,
-    ...(user.role === 'teacher' && hasSubmissions ? { hasSubmissions: true } : {}),
-    file: fileKey ? { name: fileName, size: fileSize } : null,
-    ...additional(db, row.id),
-  }))
+  const deadlines = db.prepare(`SELECT d.studentId,d.dueDate FROM work_deadlines d
+    JOIN users s ON s.id=d.studentId AND s.classId=? AND s.role='student'
+    WHERE d.courseworkId=? AND (? IS NULL OR d.studentId=?)`)
+  const teacher = user.role === 'teacher'
+  return visible(db, user).map(
+    ({
+      fileKey,
+      fileName,
+      fileSize,
+      hasSubmissions,
+      seriesId,
+      publishDate,
+      cadence,
+      occurrence,
+      total,
+      ...row
+    }) => {
+      const student = teacher ? null : user.id
+      const extensions = deadlines.all(row.classId, row.id, student, student)
+      return {
+        ...row,
+        ...(teacher && hasSubmissions ? { hasSubmissions: true } : {}),
+        ...(seriesId
+          ? { schedule: { publishDate, cadence, occurrence, total, ...(teacher ? { seriesId } : {}) } }
+          : {}),
+        ...(extensions.length
+          ? teacher
+            ? { extensions }
+            : { dueDate: extensions[0].dueDate, classDueDate: row.dueDate }
+          : {}),
+        file: fileKey ? { name: fileName, size: fileSize } : null,
+        ...additional(db, row.id),
+      }
+    },
+  )
 }
 
 export async function downloadFile(db, user, id, files) {
@@ -326,6 +391,90 @@ function validate(db, user, input) {
   return [session.id, subjectId, classId, type, title, details, dueDate]
 }
 
+function setDeadline(db, current, input) {
+  if (
+    !current ||
+    current.type === 'material' ||
+    Object.keys(input).some((k) => !['revision', 'action', 'studentId', 'dueDate'].includes(k))
+  )
+    throw new RequestError('Select a homework task or assignment.')
+  const studentId = field(input.studentId, 'Student', true)
+  if (
+    !db
+      .prepare("SELECT 1 FROM users WHERE id=? AND role='student' AND classId=?")
+      .get(studentId, current.classId)
+  )
+    throw new RequestError('Choose a student enrolled in this class.', 403)
+  if (input.dueDate === null)
+    db.prepare('DELETE FROM work_deadlines WHERE courseworkId=? AND studentId=?').run(current.id, studentId)
+  else {
+    const date = schoolDate(input.dueDate, 'Extended due date')
+    if (date <= current.dueDate || date > schoolSession(db, current.sessionId).endDate)
+      throw new RequestError('Choose a later deadline within this session.')
+    db.prepare('INSERT OR REPLACE INTO work_deadlines VALUES(?,?,?,?)').run(
+      current.id,
+      studentId,
+      current.sessionId,
+      date,
+    )
+  }
+  db.prepare('UPDATE coursework SET revision=revision+1 WHERE id=?').run(current.id)
+}
+
+// Materialize dates in the same transaction, publish from the live calendar
+// on each read. This works without a scheduler or daily background process.
+function repeat(db, user, id, values, schedule) {
+  const [sessionId, subjectId, classId, type, title, details, dueDate] = values
+  const { cadence, total } = schedule || {}
+  if (
+    type !== 'homework' ||
+    ![1, 7, 14].includes(cadence) ||
+    !Number.isInteger(total) ||
+    total < 2 ||
+    total > 52
+  )
+    throw new RequestError('Repeat homework daily, weekly or fortnightly for 2 to 52 occurrences.')
+  const plusDays = (days) => new Date(Date.parse(dueDate) + 86400000 * days).toISOString().slice(0, 10)
+  const last = plusDays((total - 1) * cadence)
+  if (last < dueDate || last > schoolSession(db, sessionId).endDate)
+    throw new RequestError('All homework dates must fit within this session.')
+  const seriesId = randomUUID()
+  const today = new Date().toISOString().slice(0, 10)
+  const add =
+    db.prepare(`INSERT INTO coursework(id,teacherId,sessionId,subjectId,classId,type,title,details,dueDate,createdAt)
+    VALUES(?,?,?,?,?,?,?,?,?,?)`)
+  const track = db.prepare('INSERT INTO work_series VALUES(?,?,?,?,?,?)')
+  for (let i = 0; i < total; i++) {
+    const publishDate = i ? plusDays((i - 1) * cadence + 1) : today
+    if (i) {
+      id = nextId(db, 'coursework')
+      add.run(
+        id,
+        user.id,
+        sessionId,
+        subjectId,
+        classId,
+        type,
+        title,
+        details,
+        plusDays(i * cadence),
+        publishDate + 'T00:00:00.000Z',
+      )
+    }
+    track.run(id, seriesId, publishDate, cadence, i + 1, total)
+  }
+}
+
+function removePost(db, current, files) {
+  if (files)
+    for (const { fileKey } of db
+      .prepare('SELECT fileKey FROM work_attachments WHERE courseworkId=?')
+      .iterate(current.id))
+      files.replace(fileKey, null)
+  db.prepare('DELETE FROM coursework WHERE id=?').run(current.id)
+  if (current.fileKey) files?.replace(current.fileKey, null)
+}
+
 export function editCoursework(db, user, method, id, input, files) {
   if (user.role !== 'teacher') throw new RequestError('Teacher access required.', 403)
   return transaction(db, () => {
@@ -344,14 +493,15 @@ export function editCoursework(db, user, method, id, input, files) {
         )
       }
     }
-    if (method === 'DELETE') {
-      if (files)
-        for (const { fileKey } of db
-          .prepare('SELECT fileKey FROM work_attachments WHERE courseworkId=?')
-          .iterate(id))
-          files.replace(fileKey, null)
-      db.prepare('DELETE FROM coursework WHERE id=?').run(id)
-      if (current.fileKey) files?.replace(current.fileKey, null)
+    if (method === 'DELETE') return removePost(db, current, files)
+    if (input.action === 'deadline') return setDeadline(db, current, input)
+    if (input.action === 'stopSeries' && current?.seriesId) {
+      const future = visible(db, user).filter(
+        (w) => w.seriesId === current.seriesId && w.publishDate > new Date().toISOString().slice(0, 10),
+      )
+      if (!future.length || future.some((w) => w.hasSubmissions))
+        throw new RequestError('No remaining scheduled posts to cancel.', 409)
+      for (const item of future) removePost(db, item, files)
       return
     }
     const allowed = [
@@ -366,14 +516,29 @@ export function editCoursework(db, user, method, id, input, files) {
       'files',
     ]
     if (current) allowed.push('revision')
+    else allowed.push('schedule')
     if (Object.keys(input).some((k) => !allowed.includes(k)))
       throw new RequestError('Unexpected publication fields.')
     const values = validate(db, user, { ...current, ...input })
     const plan = planFiles(db, current, input, values[3] === 'material')
     const { file, replacing } = plan
+    if (input.schedule !== undefined && plan.hasFiles)
+      throw new RequestError('Attach files to individual occurrences after publishing the schedule.')
     if (!values[5] && !plan.hasFiles) throw new RequestError('Add instructions or a file.')
     values.push(file?.fileKey ?? null, file?.fileName ?? null, file?.fileSize ?? null)
     if (current) {
+      const reassigned =
+        values[1] !== current.subjectId || values[2] !== current.classId || values[3] !== current.type
+      if (current.seriesId && (reassigned || (current.occurrence > 1 && values[6] < current.publishDate)))
+        throw new RequestError(
+          'Keep the scheduled class and subject, with a deadline on or after publication.',
+        )
+      if (reassigned) {
+        db.prepare('DELETE FROM work_deadlines WHERE courseworkId=?').run(id)
+        db.prepare('DELETE FROM work_drafts WHERE courseworkId=?').run(id)
+      } else {
+        db.prepare('DELETE FROM work_deadlines WHERE courseworkId=? AND dueDate<=?').run(id, values[6])
+      }
       db.prepare(
         `
         UPDATE coursework SET sessionId=?,subjectId=?,classId=?,type=?,title=?,details=?,dueDate=?,
@@ -389,6 +554,7 @@ export function editCoursework(db, user, method, id, input, files) {
       `,
       ).run(...values, id, user.id, new Date().toISOString())
     }
+    if (input.schedule !== undefined) repeat(db, user, id, values, input.schedule)
     if (replacing) saveFile(db, files, 'local_attachments', id, current?.fileKey, file)
     saveExtras(db, files, id, plan)
   })
@@ -409,10 +575,11 @@ function visibleSubmissions(db, user, id = null) {
   return db
     .prepare(
       `
-    SELECT s.*,u.name AS studentName,w.dueDate,g.score,g.comment,g.reviewedAt,gr.assessment FROM submissions s
+    SELECT s.*,u.name AS studentName,coalesce(d.dueDate,w.dueDate) AS dueDate,g.score,g.comment,g.reviewedAt,gr.assessment FROM submissions s
     LEFT JOIN submission_feedback g ON g.submissionId=s.id
     LEFT JOIN graded_rubrics gr ON gr.submissionId=s.id
     JOIN coursework w ON w.id=s.courseworkId
+    LEFT JOIN work_deadlines d ON d.courseworkId=w.id AND d.studentId=s.studentId
     JOIN users u ON u.id=s.studentId AND u.classId=w.classId
     JOIN academic_sessions a ON a.id=w.sessionId AND a.active=1
     JOIN teacher_subjects ts ON ts.teacherId=w.teacherId AND ts.subjectId=w.subjectId
@@ -490,7 +657,13 @@ export function editSubmission(db, user, method, id, input, files) {
   if (user.role !== 'student') throw new RequestError('Student access required.', 403)
   if (method !== 'POST' && method !== 'PATCH') throw new RequestError('Method not allowed.', 405)
   return transaction(db, () => {
-    const allowed = ['details', 'file', 'files', id ? 'revision' : 'courseworkId']
+    const saving = input.action === 'save'
+    const allowed = [
+      'details',
+      'draftRevision',
+      ...(saving ? ['action'] : ['file', 'files']),
+      id ? 'revision' : 'courseworkId',
+    ]
     if (Object.keys(input).some((k) => !allowed.includes(k)))
       throw new RequestError('Unexpected submission fields.')
     const current = id && visibleSubmissions(db, user, id)[0]
@@ -509,7 +682,20 @@ export function editSubmission(db, user, method, id, input, files) {
     ) {
       throw new RequestError('Already submitted. Edit your submission to update it.', 409)
     }
+    const draft = db
+      .prepare('SELECT revision FROM work_drafts WHERE courseworkId=? AND studentId=?')
+      .get(courseworkId, user.id)
+    if ((input.draftRevision ?? 0) !== (draft?.revision ?? 0))
+      throw new RequestError('Your draft has changed. Refresh to continue.', 409)
     const details = plainText(input.details ?? '')
+    if (saving) {
+      db.prepare(
+        `INSERT INTO work_drafts(courseworkId,studentId,details,savedAt) VALUES(?,?,?,?)
+        ON CONFLICT(courseworkId,studentId) DO UPDATE SET details=excluded.details,savedAt=excluded.savedAt,revision=revision+1`,
+      ).run(courseworkId, user.id, input.details ?? '', new Date().toISOString())
+      return
+    }
+    db.prepare('DELETE FROM work_drafts WHERE courseworkId=? AND studentId=?').run(courseworkId, user.id)
     const plan = planFiles(db, current, input)
     const { file, replacing } = plan
     if (!details && !plan.hasFiles) throw new RequestError('Enter an answer or attach a file.')

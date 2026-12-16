@@ -171,7 +171,7 @@ function saveSupplier(db, input) {
   )
 }
 
-function createOrder(db, input) {
+export function createOrder(db, input) {
   const supplier = supplierById(db, input.supplierId)
   if (supplier.archived) conflict('Restore the supplier before placing an order.')
   const date = completedDate(input.date, 'Order date')
@@ -205,6 +205,7 @@ function createOrder(db, input) {
     'INSERT INTO purchase_lines(orderId,itemId,name,location,quantity,unitMinor) VALUES(?,?,?,?,?,?)',
   )
   for (const line of lines) insert.run(id, ...line)
+  return id
 }
 
 function receive(db, order, input) {

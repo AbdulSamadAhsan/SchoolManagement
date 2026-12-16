@@ -60,7 +60,7 @@ export function read(db, user) {
     .prepare(
       `SELECT u.id,u.name,'' email,NULL classId FROM users u
    JOIN riders b ON b.studentId=u.id JOIN stops s ON s.id=b.stopId
-   JOIN transporter_routes tr ON tr.routeId=s.routeId
+   JOIN active_transporters tr ON tr.routeId=s.routeId
    WHERE tr.userId=? AND u.role='student' ORDER BY u.name,u.id`,
     )
     .all(user.id)
@@ -125,7 +125,7 @@ export function edit(db, user, method, collection, id, input) {
           db.prepare('DELETE FROM login_failures WHERE userId=?').run(id)
         }
         db.prepare(
-          'DELETE FROM bus_positions WHERE routeId IN(SELECT routeId FROM transporter_routes WHERE userId=?)',
+          'DELETE FROM bus_positions WHERE routeId IN(SELECT routeId FROM active_transporters WHERE userId=?)',
         ).run(id)
       }
       for (const route of previous)

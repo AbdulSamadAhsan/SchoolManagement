@@ -594,7 +594,7 @@ export function Dispatch({ school, write }: Actions) {
               </h2>
               {data.deadlines.length ? (
                 data.deadlines.map((r) => (
-                  <div className="dispatch-line" key={r.workId + '-' + r.studentId}>
+                  <div className="dispatch-line" key={r.workId + '-' + r.studentId + '-' + r.dueDate}>
                     {r.detail}
                   </div>
                 ))

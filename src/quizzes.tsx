@@ -6,10 +6,21 @@ import { type Actions, type School, type Write } from './model'
 import { Empty, Modal } from './ui'
 import './quizzes.css'
 
+type Answer = number | string | number[]
+const isSelected = (value: Answer | null | undefined, index: number) =>
+  Array.isArray(value) ? value.includes(index) : value === index
+function toggle(value: Answer | null | undefined, index: number) {
+  const choices = Array.isArray(value) ? value : []
+  return choices.includes(index) ? choices.filter((i) => i !== index) : [...choices, index]
+}
+const complete = (value: Answer | null) =>
+  typeof value === 'number' || !!(typeof value === 'string' ? value.trim() : value?.length)
+
 interface Question {
+  type?: 'single' | 'multiple' | 'short'
   prompt: string
   choices: string[]
-  correct?: number
+  correct?: Answer
   points: number
 }
 interface Attempt {
@@ -18,7 +29,8 @@ interface Attempt {
   number: number
   counts?: boolean
   score?: number
-  answers?: number[]
+  answers?: Answer[]
+  earned?: number[]
   submittedAt: string
 }
 interface Quiz {
@@ -36,7 +48,7 @@ interface Quiz {
   closed: boolean
   shuffle?: boolean
   maxAttempts: number
-  draft?: { answers: (number | null)[]; revision: number; savedAt: string }
+  draft?: { answers: (Answer | null)[]; revision: number; savedAt: string }
   count: number
   total: number
   attempts: Attempt[]
@@ -147,12 +159,13 @@ function QuizEditor({ school, write, close, quiz }: Controls & { quiz?: Quiz }) 
           </label>
         </div>
         {questions.map((question, i) => {
-          const { choices, correct, points } = question
+          const { choices, correct, points, type = 'single' } = question
           function removeChoice(index: number) {
             update(i, {
               choices: choices.filter((_, j) => j !== index),
-              correct:
-                correct === undefined || correct === index
+              correct: Array.isArray(correct)
+                ? correct.filter((j) => j !== index).map((j) => (j > index ? j - 1 : j))
+                : typeof correct !== 'number' || correct === index
                   ? undefined
                   : correct > index
                     ? correct - 1
@@ -162,6 +175,30 @@ function QuizEditor({ school, write, close, quiz }: Controls & { quiz?: Quiz }) 
           return (
             <fieldset className="qz-question" key={i}>
               <legend>Question {i + 1}</legend>
+              <label>
+                Question type
+                <select
+                  aria-label="Question type"
+                  value={type}
+                  onChange={(event) => {
+                    const next = event.target.value as Question['type']
+                    update(i, {
+                      type: next,
+                      correct: undefined,
+                      choices: next === 'short' ? [] : choices.length ? choices : ['', ''],
+                    })
+                  }}
+                >
+                  <option value="single">Single choice</option>
+                  <option value="multiple">Multiple selection</option>
+                  <option value="short">Short answer</option>
+                </select>
+              </label>
+              {type === 'multiple' && (
+                <small>
+                  Tick at least two correct choices. Students must select the exact set to earn points.
+                </small>
+              )}
               <label>
                 Question text
                 <input
@@ -173,6 +210,15 @@ function QuizEditor({ school, write, close, quiz }: Controls & { quiz?: Quiz }) 
               </label>
               {choices.map((choice, j) => (
                 <div className="qz-choice" key={j}>
+                  {type === 'multiple' && (
+                    <input
+                      className="qz-tick"
+                      type="checkbox"
+                      aria-label={'Mark choice ' + (j + 1) + ' correct'}
+                      checked={isSelected(correct, j)}
+                      onChange={() => update(i, { correct: toggle(correct, j) })}
+                    />
+                  )}
                   <input
                     aria-label={'Choice ' + (j + 1)}
                     placeholder={'Choice ' + (j + 1)}
@@ -198,7 +244,7 @@ function QuizEditor({ school, write, close, quiz }: Controls & { quiz?: Quiz }) 
                 </div>
               ))}
               <div className="qz-actions">
-                {choices.length < 6 && (
+                {type !== 'short' && choices.length < 6 && (
                   <button type="button" onClick={() => update(i, { choices: [...choices, ''] })}>
                     <Plus size={15} />
                     Add choice
@@ -216,23 +262,38 @@ function QuizEditor({ school, write, close, quiz }: Controls & { quiz?: Quiz }) 
                 )}
               </div>
               <div className="qz-pair">
-                <label>
-                  Correct answer
-                  <select
-                    required
-                    value={correct ?? ''}
-                    onChange={(e) =>
-                      update(i, { correct: e.target.value === '' ? undefined : Number(e.target.value) })
-                    }
-                  >
-                    <option value="">Select choice</option>
-                    {choices.map((_, index) => (
-                      <option key={index} value={index}>
-                        Choice {index + 1}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                {type === 'short' && (
+                  <label>
+                    Expected answer
+                    <input
+                      aria-label="Expected answer"
+                      required
+                      maxLength={300}
+                      value={typeof correct === 'string' ? correct : ''}
+                      onChange={(event) => update(i, { correct: event.target.value })}
+                    />
+                    <small>Exact wording, ignoring capitalization and extra spaces.</small>
+                  </label>
+                )}
+                {type === 'single' && (
+                  <label>
+                    Correct answer
+                    <select
+                      required
+                      value={typeof correct === 'number' ? correct : ''}
+                      onChange={(e) =>
+                        update(i, { correct: e.target.value === '' ? undefined : Number(e.target.value) })
+                      }
+                    >
+                      <option value="">Select choice</option>
+                      {choices.map((_, index) => (
+                        <option key={index} value={index}>
+                          Choice {index + 1}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <label>
                   Points
                   <input
@@ -271,7 +332,9 @@ function TakeQuiz({ quiz, write, close }: Controls & { quiz: Quiz }) {
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(false)
   const saving = useRef(false)
-  const answered = answers.filter((value) => value !== null).length
+  const answered = answers.filter(complete).length
+  const changeAnswer = (i: number, answer: Answer) =>
+    setAnswers(answers.map((value, index) => (index === i ? answer : value)))
   const changed = answers.some((value, i) => value !== (saved?.answers[i] ?? null))
   const finishing = !!busy && busy !== 'auto'
   function cancel(event?: { preventDefault(): void }) {
@@ -372,7 +435,7 @@ function TakeQuiz({ quiz, write, close }: Controls & { quiz: Quiz }) {
             </p>
             <small>Submitting locks your answers for this attempt.</small>
           </div>
-          {quiz.questions.map(({ prompt, choices, points }, i) => (
+          {quiz.questions.map(({ prompt, choices, points, type }, i) => (
             <fieldset key={i} className="qz-question">
               <legend>
                 {i + 1}. {prompt}
@@ -380,16 +443,33 @@ function TakeQuiz({ quiz, write, close }: Controls & { quiz: Quiz }) {
               <small>
                 {points} {points === 1 ? 'point' : 'points'}
               </small>
+              {type === 'short' && (
+                <label>
+                  Short answer
+                  <input
+                    aria-label="Short answer"
+                    required
+                    disabled={finishing}
+                    maxLength={300}
+                    value={String(answers[i] ?? '')}
+                    onChange={(event) => changeAnswer(i, event.target.value)}
+                  />
+                  <small>Capitalization and extra spaces do not affect your score.</small>
+                </label>
+              )}
+              {type === 'multiple' && (
+                <small>Select all that apply. You need the exact set to earn points.</small>
+              )}
               {choices.map((option, j) => (
                 <label className="qz-option" key={j}>
                   <input
-                    required
-                    type="radio"
+                    required={type !== 'multiple'}
+                    type={type === 'multiple' ? 'checkbox' : 'radio'}
                     name={'answer' + i}
                     value={j}
-                    checked={answers[i] === j}
+                    checked={isSelected(answers[i], j)}
                     disabled={finishing}
-                    onChange={() => setAnswers(answers.map((value, index) => (index === i ? j : value)))}
+                    onChange={() => changeAnswer(i, type === 'multiple' ? toggle(answers[i], j) : j)}
                   />
                   <span>{option}</span>
                 </label>
@@ -490,14 +570,23 @@ function Review({ quiz, close, teacher }: { quiz: Quiz; close: () => void; teach
               </h3>
               {attempt && (
                 <small>
-                  {answer === correct ? points : 0} of {points} points
+                  {attempt.earned?.[i]} of {points} points
                 </small>
               )}
+              {typeof correct === 'string' && (
+                <>
+                  <p className="qz-correct">Expected answer · {correct}</p>
+                  {attempt && <p>Submitted answer · {answer}</p>}
+                </>
+              )}
               {choices.map((text, j) => (
-                <p key={j} className={j === correct ? 'qz-correct' : j === answer ? 'danger' : ''}>
+                <p
+                  key={j}
+                  className={isSelected(correct, j) ? 'qz-correct' : isSelected(answer, j) ? 'danger' : ''}
+                >
                   {text}
-                  {j === correct && <strong> · Correct</strong>}
-                  {j === answer && <strong> · Selected</strong>}
+                  {isSelected(correct, j) && <strong> · Correct</strong>}
+                  {isSelected(answer, j) && <strong> · Selected</strong>}
                 </p>
               ))}
             </div>
@@ -658,7 +747,7 @@ export function Quizzes({ school, write }: Actions) {
                 {quiz.draft && (
                   <p>
                     Saved {new Date(quiz.draft.savedAt).toLocaleString()} ·{' '}
-                    {quiz.draft.answers.filter((v) => v !== null).length} of {quiz.count} answered
+                    {quiz.draft.answers.filter(complete).length} of {quiz.count} answered
                   </p>
                 )}
                 {released &&

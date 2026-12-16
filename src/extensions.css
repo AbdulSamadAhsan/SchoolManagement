@@ -1,0 +1,140 @@
+.plus-page,
+.cw-growth,
+.cw-growth > * {
+  min-width: 0;
+}
+.cw-growth {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.cw-growth h1,
+.cw-growth h2,
+.cw-growth p {
+  margin: 0;
+}
+.cw-growth p,
+.cw-growth small,
+.gr-tabs {
+  font-size: 14px;
+  color: #536677;
+  line-height: 1.55;
+}
+.cw-growth h2 {
+  font-size: 18px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.cw-growth h2 svg {
+  color: var(--primary, #087762);
+  width: 20px;
+  flex-shrink: 0;
+}
+.cw-growth .gr-columns {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+}
+.gr-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.gr-tabs button,
+.gr-tabs select,
+.gr-tabs input {
+  width: auto;
+  max-width: 100%;
+}
+.cw-growth .gr-panel {
+  padding: clamp(15px, 2vw, 28px);
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+}
+.cw-growth .gr-block {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 9px;
+  padding: 15px;
+  background: #f6f9fa;
+  border: 1px solid #e0ebec;
+  border-radius: 13px;
+  min-width: 0;
+}
+.cw-growth .gr-block progress {
+  accent-color: #087762;
+  width: 100%;
+  height: 10px;
+}
+.cw-growth .gr-scroll {
+  overflow: auto;
+  max-width: 100%;
+}
+.cw-growth .gr-scroll table {
+  width: 100%;
+  min-width: 550px;
+  font-size: 14px;
+}
+.cw-growth .gr-scroll td,
+.cw-growth .gr-scroll th {
+  padding: 12px 10px;
+  text-align: left;
+}
+.cw-growth .gr-scroll tr + tr,
+.cw-growth .gr-scroll tbody {
+  border-top: 1px solid #e5edee;
+}
+.cw-growth label {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  font-weight: 600;
+  font-size: 14px;
+}
+.cw-growth label:has(input[type='checkbox']) {
+  display: flex;
+  align-items: flex-start;
+  font-weight: 500;
+}
+.cw-growth input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+}
+.cw-growth select,
+.cw-growth input,
+.cw-growth textarea {
+  width: 100%;
+  min-width: 0;
+}
+.cw-growth .form-body,
+.cw-growth .form-footer {
+  padding: 8px 0;
+}
+.cw-growth [role='alert'] {
+  color: #a12631;
+}
+.cw-growth .gr-tag {
+  color: #096350;
+  background: #e1f5ec;
+  padding: 6px 10px;
+  border-radius: 8px;
+  align-self: flex-start;
+  font-weight: 600;
+  font-size: 13px;
+}
+@media print {
+  .cw-growth button,
+  .cw-growth form,
+  .cw-growth .gr-tabs {
+    display: none;
+  }
+  .cw-growth .gr-scroll {
+    overflow: visible;
+  }
+}

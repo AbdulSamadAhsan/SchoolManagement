@@ -71,7 +71,7 @@ export function checkFeeChange(db, method, collection, id, input) {
       LEFT JOIN installments i ON i.requestId=o.id
       LEFT JOIN installment_plans p ON p.id=i.planId
       WHERE o.paymentId=? AND o.method='card' AND o.status='Approved'
-        AND (o.checkoutId IS NOT NULL OR p.simulated=0)
+        AND (o.checkoutId IS NOT NULL OR EXISTS(SELECT 1 FROM checkout_allocations a WHERE a.requestId=o.id) OR p.simulated=0)
         AND NOT EXISTS(SELECT 1 FROM online_refunds r WHERE r.requestId=o.id AND r.status='Refunded')
     `)
     if (corrections.some((receipt) => typeof receipt === 'string' && captured.get(receipt)))
@@ -182,17 +182,21 @@ export function read(db, user) {
   const requests = db
     .prepare(
       `
-    SELECT o.id,o.feeId,o.method,o.currency,o.amountMinor,o.reference,o.createdAt,o.resolvedAt,o.note,
-      o.paymentId,CASE WHEN r.status='Refunded' THEN 'Refunded' WHEN p.voided=1 THEN 'Voided' ELSE o.status END AS status,
+    SELECT (SELECT d.status FROM stripe_disputes d WHERE d.paymentIntent=o.reference AND o.method='card'
+      AND d.status NOT IN ('won','warning_closed','prevented') ORDER BY d.updated DESC LIMIT 1) disputeStatus,
+      o.id,o.feeId,o.method,o.currency,o.amountMinor,o.reference,o.createdAt,o.resolvedAt,o.note,
+      o.paymentId,a.checkoutRequest,CASE WHEN r.remoteId LIKE 'Chargeback %' THEN 'Chargeback' WHEN r.status='Refunded' THEN 'Refunded' WHEN p.voided=1 THEN 'Voided' ELSE o.status END AS status,
       r.status AS refundStatus,r.reason AS refundReason,i.cycle,
       (coalesce(plan.simulated,0) OR EXISTS(SELECT 1 FROM demo_checkouts d WHERE d.requestId=o.id)) AS simulated,
       CASE WHEN p.voided=0 THEN p.amountMinor ELSE 0 END AS refundableMinor,
       CASE WHEN r.status IS NOT NULL THEN coalesce(q.amountMinor,p.amountMinor) END AS refundMinor,
       f.studentId,f.name,f.sessionId,s.name AS sessionName,
-      CASE WHEN o.payerId=? AND o.status='Pending' THEN o.checkoutUrl END AS checkoutUrl,
+      CASE WHEN o.payerId=? AND o.status='Pending' THEN coalesce(head.checkoutUrl,o.checkoutUrl) END AS checkoutUrl,
       CASE WHEN o.payerId=? AND o.status='Pending' THEN o.returnToken END AS returnToken,
       CASE WHEN ? THEN u.name END AS payer,CASE WHEN ? THEN r.remoteId END AS refundReference
     FROM online_requests o
+    LEFT JOIN checkout_allocations a ON a.requestId=o.id
+    LEFT JOIN online_requests head ON head.id=a.checkoutRequest
     JOIN fees f ON f.id=o.feeId
     JOIN academic_sessions s ON s.id=f.sessionId
     LEFT JOIN payments p ON p.id=o.paymentId
@@ -209,8 +213,24 @@ export function read(db, user) {
   // Keep the original charged amount visible. Like the online request itself,
   // refund reasons are restricted to the payer and the school.
   const byId = new Map(requests.map((r) => [r.id, r]))
+  // Do not expose an open Stripe link covering a child who is no longer linked.
+  const countLines = db.prepare('SELECT count(*) n FROM checkout_allocations WHERE checkoutRequest=?')
+  const groups = new Map()
+  for (const row of requests)
+    if (row.checkoutRequest) {
+      if (!groups.has(row.checkoutRequest)) groups.set(row.checkoutRequest, [])
+      groups.get(row.checkoutRequest).push(row)
+    }
+  for (const [id, lines] of groups) {
+    if (countLines.get(id).n !== lines.length) {
+      for (const row of lines) row.checkoutUrl = row.checkoutRequest = row.returnToken = null
+    } else {
+      const total = lines.reduce((sum, r) => sum + r.amountMinor, 0)
+      for (const row of lines) row.checkoutTotal = total
+    }
+  }
   const history = db.prepare(`
-    SELECT q.requestId,q.paymentId,q.replacementId,q.completed,q.amountMinor,q.reason,
+    SELECT q.requestId,q.paymentId,q.replacementId,q.completed,q.amountMinor,q.reason, q.remoteId LIKE 'Chargeback %' chargeback,
       CASE WHEN ? THEN q.remoteId END AS reference
     FROM partial_refunds q JOIN online_requests o ON o.id=q.requestId JOIN fees f ON f.id=o.feeId
     WHERE q.completed IS NOT NULL AND ${clause} AND (? OR o.payerId=?)
@@ -284,6 +304,13 @@ function configure(db, input) {
   if (!currencies.has(currency)) {
     throw new RequestError('Choose a currency for all school fees.')
   }
+  if (
+    (!card || currency !== before.currency) &&
+    db.prepare("SELECT 1 FROM sqlite_schema WHERE name='application_fee_settings'").get() &&
+    (db.prepare('SELECT 1 FROM application_fee_settings WHERE amountMinor>0').get() ||
+      db.prepare("SELECT 1 FROM application_payments WHERE status IN ('Due','Pending','Expired')").get())
+  )
+    throw new RequestError('Disable the application fee and settle open applications first.', 409)
   if (before.currency && currency !== before.currency && currencyLocked(db)) {
     throw new RequestError('Currency cannot change after payments have started.', 409)
   }
@@ -375,69 +402,107 @@ function validateIntent(db, user, input) {
       throw new RequestError('This reference has already been submitted.', 409)
     }
   }
-  return { feeId, amountMinor, currency: config.currency, reference, simulate, sessionId: fee.sessionId }
+  return {
+    feeId,
+    amountMinor,
+    currency: config.currency,
+    reference,
+    simulate,
+    sessionId: fee.sessionId,
+  }
 }
 
+function validateCart(db, user, input) {
+  if (input.allocations === undefined) return [validateIntent(db, user, input)]
+  if (user.role !== 'parent') throw new RequestError('Parent access required for a combined checkout.', 403)
+  const lines = input.allocations
+  if (input.method !== 'card' || !Array.isArray(lines) || lines.length < 2 || lines.length > 30)
+    throw new RequestError('Select 2 to 30 fees for one card payment.')
+  const intents = lines.map((line) =>
+    validateIntent(db, user, {
+      method: 'card',
+      simulate: input.simulate,
+      revision: input.revision,
+      feeId: line?.feeId,
+      amountMinor: line?.amountMinor,
+      expectedBalanceMinor: line?.expectedBalanceMinor,
+    }),
+  )
+  if (new Set(intents.map((i) => i.feeId)).size !== intents.length)
+    throw new RequestError('Choose each fee only once.')
+  if (input.amountMinor !== intents.reduce((sum, i) => sum + i.amountMinor, 0))
+    throw new RequestError('Review the checkout total.', 409)
+  return intents
+}
 async function initiate(db, user, input) {
-  const intent = validateIntent(db, user, input)
-  if (intent.simulate) {
-    // Simulation has no Stripe path. Mode and configuration are checked
-    // again when validating the amount and payer inside this transaction.
-    return transaction(db, () => {
-      validateIntent(db, user, input)
-      const id = nextId(db, 'online')
-      const now = new Date().toISOString()
-      const receipt = editFee(db, 'POST', 'payments', null, {
-        feeId: intent.feeId,
-        sessionId: intent.sessionId,
-        date: now.slice(0, 10),
-        amountMinor: intent.amountMinor,
-        reference: 'Simulated card payment ' + id,
+  const lines = validateCart(db, user, input)
+  const first = lines[0]
+  const returnToken = input.method === 'card' && !first.simulate ? randomUUID() : null
+  const provider = returnToken
+    ? await checkout(db, {
+        ...first,
+        amountMinor: input.amountMinor,
+        allocations: lines,
+        returnToken,
       })
-      db.prepare(
-        `INSERT INTO online_requests(id,feeId,payerId,method,currency,amountMinor,reference,
-        createdAt,status,resolvedAt,paymentId,note) VALUES(?,?,?,'card',?,?,?,?,'Approved',?,?,'Simulated card payment')`,
-      ).run(
-        id,
-        intent.feeId,
-        user.id,
-        intent.currency,
-        intent.amountMinor,
-        'SIM-' + id,
-        now,
-        now,
-        receipt.name,
-      )
-      db.prepare('INSERT INTO demo_checkouts VALUES(?)').run(id)
-      log(db, id, 'was simulated for ' + intent.feeId + ' · ' + receipt.name)
-    })
-  }
-  const returnToken = input.method === 'card' ? randomUUID() : null
-  const provider = returnToken ? await checkout(db, { ...intent, returnToken }) : null
+    : null
   transaction(db, () => {
     // Repeat authorization and the balance check after any network round trip.
-    validateIntent(db, user, input)
-    const id = nextId(db, 'online')
-    db.prepare(
-      `
-      INSERT INTO online_requests(id,feeId,payerId,method,currency,amountMinor,reference,
-        checkoutId,checkoutUrl,returnToken,createdAt,status)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,'Pending')
-    `,
-    ).run(
-      id,
-      intent.feeId,
-      user.id,
-      input.method,
-      intent.currency,
-      intent.amountMinor,
-      intent.reference,
-      provider?.checkoutId ?? null,
-      provider?.checkoutUrl ?? null,
-      returnToken,
-      new Date().toISOString(),
-    )
-    log(db, id, 'was submitted for ' + intent.feeId)
+    validateCart(db, user, input)
+    const now = new Date().toISOString()
+    let head
+    for (const intent of lines) {
+      const id = nextId(db, 'online')
+      head ||= id
+      if (intent.simulate) {
+        const receipt = editFee(db, 'POST', 'payments', null, {
+          feeId: intent.feeId,
+          sessionId: intent.sessionId,
+          date: now.slice(0, 10),
+          amountMinor: intent.amountMinor,
+          reference: 'Simulated card payment ' + id,
+        })
+        db.prepare(
+          `INSERT INTO online_requests(id,feeId,payerId,method,currency,amountMinor,reference,
+          createdAt,status,resolvedAt,paymentId,note) VALUES(?,?,?,'card',?,?,?,?,'Approved',?,?,'Simulated card payment')`,
+        ).run(
+          id,
+          intent.feeId,
+          user.id,
+          intent.currency,
+          intent.amountMinor,
+          'SIM-' + head,
+          now,
+          now,
+          receipt.name,
+        )
+        db.prepare('INSERT INTO demo_checkouts VALUES(?)').run(id)
+        log(db, id, 'was simulated for ' + intent.feeId + ' · ' + receipt.name)
+      } else {
+        // Keep the provider session and return token unique on the first allocation.
+        db.prepare(
+          `
+          INSERT INTO online_requests(id,feeId,payerId,method,currency,amountMinor,reference,
+            checkoutId,checkoutUrl,returnToken,createdAt,status)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,'Pending')
+        `,
+        ).run(
+          id,
+          intent.feeId,
+          user.id,
+          input.method,
+          intent.currency,
+          intent.amountMinor,
+          intent.reference,
+          id === head ? (provider?.checkoutId ?? null) : null,
+          id === head ? (provider?.checkoutUrl ?? null) : null,
+          id === head ? returnToken : null,
+          now,
+        )
+        log(db, id, 'was submitted for ' + intent.feeId)
+      }
+      if (lines.length > 1) db.prepare('INSERT INTO checkout_allocations VALUES(?,?)').run(id, head)
+    }
   })
 }
 
@@ -466,8 +531,31 @@ export async function reconcile(db, user, id, input) {
   let status,
     reference = row.reference,
     note = ''
+  const group = db.prepare('SELECT checkoutRequest FROM checkout_allocations WHERE requestId=?').get(row.id)
+  const lines = group
+    ? db
+        .prepare('SELECT requestId FROM checkout_allocations WHERE checkoutRequest=?')
+        .all(group.checkoutRequest)
+        .map(({ requestId }) => find(db, user, requestId))
+    : [row]
   if (card) {
-    const result = await checkoutResult(db, row, input.action)
+    const head = lines.find((line) => line.checkoutId)
+    if (
+      !head ||
+      lines.some(
+        (line) =>
+          line.currency !== head.currency || line.payerId !== head.payerId || line.status !== 'Pending',
+      )
+    )
+      throw new RequestError('Review the checkout allocations.', 409)
+    const result = await checkoutResult(
+      db,
+      {
+        ...head,
+        amountMinor: lines.reduce((sum, line) => sum + line.amountMinor, 0),
+      },
+      input.action,
+    )
     status = result.status
     reference = result.reference
   } else {
@@ -478,28 +566,43 @@ export async function reconcile(db, user, id, input) {
   transaction(db, () => {
     const latest = find(db, user, id)
     if (latest.status !== 'Pending') return
+    if (
+      card &&
+      status === 'Approved' &&
+      (db
+        .prepare("SELECT 1 FROM online_requests WHERE reference=? AND method='card' AND status='Approved'")
+        .get(reference) ||
+        db.prepare('SELECT 1 FROM wallet_checkouts WHERE reference=?').get(reference))
+    )
+      throw new RequestError('This card payment has already been posted.', 409)
     const now = new Date().toISOString()
-    db.prepare(
-      'UPDATE online_requests SET status=?,resolvedAt=?,reference=?,note=?,checkoutUrl=NULL WHERE id=?',
-    ).run(status, now, reference, note, row.id)
-    let action = 'was ' + status.toLowerCase()
-    if (status === 'Approved') {
-      const receipt = editFee(db, 'POST', 'payments', null, {
-        sessionId: row.sessionId,
-        feeId: row.feeId,
-        date: now.slice(0, 10),
-        amountMinor: row.amountMinor,
-        reference: (card ? 'Stripe ' : 'Transfer ') + reference,
-      })
-      db.prepare('UPDATE online_requests SET paymentId=? WHERE id=?').run(receipt.name, id)
-      action += ' · ' + receipt.name + ' ' + receipt.action
+    for (const line of lines) {
+      const row = find(db, user, line.id)
+      if (row.status !== 'Pending') throw new RequestError('This checkout has already changed.', 409)
+      db.prepare(
+        'UPDATE online_requests SET status=?,resolvedAt=?,reference=?,note=?,checkoutUrl=NULL WHERE id=?',
+      ).run(status, now, reference, note, row.id)
+      let action = 'was ' + status.toLowerCase()
+      if (status === 'Approved') {
+        const receipt = editFee(db, 'POST', 'payments', null, {
+          sessionId: row.sessionId,
+          feeId: row.feeId,
+          date: now.slice(0, 10),
+          amountMinor: row.amountMinor,
+          reference: (card ? 'Stripe ' : 'Transfer ') + reference,
+        })
+        db.prepare('UPDATE online_requests SET paymentId=? WHERE id=?').run(receipt.name, row.id)
+        action += ' · ' + receipt.name + ' ' + receipt.action
+      }
+      log(db, row.id, action)
     }
-    log(db, id, action)
   })
 }
 
 export async function edit(db, user, method, collection, id, input) {
   if (collection !== 'online') throw new RequestError('Unknown endpoint.', 404)
+  if (user?.role === 'admin' && user.id?.startsWith('OFC-'))
+    throw new RequestError('Administrator access required.', 403)
   if (method === 'POST' && !id) {
     if (input.action === 'configure') {
       if (user?.role !== 'admin') throw new RequestError('Administrator access required.', 403)

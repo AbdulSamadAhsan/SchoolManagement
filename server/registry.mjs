@@ -1,3 +1,5 @@
+import { checkSeats } from './enrollment-rules.mjs'
+import { feeSettings } from './application-fees.mjs'
 import { saveDocument } from './intake.mjs'
 import { createHash, randomBytes } from 'node:crypto'
 import { schoolDate, schoolSession } from './academics.mjs'
@@ -93,8 +95,11 @@ export function publicSite(db) {
     content = { ...copy, classes: classes.filter((c) => valid.get(c.id)) }
   }
   // Only public changes should require an in-progress application to reload.
-  const revision = content ? parseInt(digest(JSON.stringify(content)).slice(0, 12), 16) : 0
-  return { content, open: !paused && available, revision }
+  const { amountMinor, currency } = feeSettings(db)
+  const fee = amountMinor ? { amountMinor, currency } : undefined
+  const revision =
+    content || fee ? parseInt(digest(JSON.stringify(fee ? [content, fee] : content)).slice(0, 12), 16) : 0
+  return { content, open: !paused && available, revision, ...(fee && { fee }) }
 }
 
 const day = 86400000
@@ -137,7 +142,7 @@ export function applyPublic(db, input, req, files) {
   if (Object.keys(input).some((key) => !allowed.includes(key)) || input.website || input.consent !== true)
     throw new RequestError('Please complete the application form and confirm consent.')
   return transaction(db, () => {
-    const { content, open, revision } = publicSite(db)
+    const { content, open, revision, fee } = publicSite(db)
     if (!open) conflict('Applications are closed. Contact the school for assistance.')
     if (input.revision !== revision)
       conflict('Application options changed. Reload the application and review the details.')
@@ -168,6 +173,10 @@ export function applyPublic(db, input, req, files) {
       throw error
     }
     db.prepare('INSERT INTO web_applications VALUES (?,?,?)').run(record.id, receipt, guardianEmail)
+    if (fee)
+      db.prepare(
+        "INSERT INTO application_payments(admissionId,amountMinor,currency,status) VALUES (?,?,?,'Due')",
+      ).run(record.id, fee.amountMinor, fee.currency)
     if (input.document != null) saveDocument(db, record.id, input.document, files)
     db.prepare("INSERT INTO activity(kind,name,action,time) VALUES ('student',?,?,?)").run(
       record.name,
@@ -355,6 +364,7 @@ function move(db, input) {
   const reason = field(input.reason, 'Reason', false, 350)
   const destination = kind === 'outgoing' ? field(input.destination, 'Destination school', true) : ''
   const next = kind === 'transfer' || kind === 'rejoin' ? classFor(db, input.classId) : null
+  if (next && student.classId !== next.id) checkSeats(db, next.id)
   if (next && student.classId === next.id) throw new RequestError('Choose a different class.')
   const now = new Date().toISOString()
   const session = schoolSession(db, input.sessionId)

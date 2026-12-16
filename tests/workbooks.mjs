@@ -80,6 +80,18 @@ try {
   await button('Students').click()
   await upload([headings, [{ type: 'Formula', value: '1+1' }, '', '']])
   await main.getByText(/Replace formulas/).waitFor()
+  const [editable] = await readExcel(await download('Download edit workbook'))
+  assert.deepEqual(editable.data[0], ['ID', ...headings, 'Version'])
+  editable.data[1][1] = 'Sam Green'
+  await button('Review edits').click()
+  await upload(editable.data)
+  await main.getByText('Name · Sam → Sam Green').waitFor()
+  await button('Update students').click()
+  await main.getByText('1 record updated').waitFor()
+  await checkWidth()
+  const latest = await (await page.request.get('/api/state')).json()
+  assert.equal(latest.students.find((s) => s.id === 'STU-001').name, 'Sam Green')
+  assert.equal(latest.students.length, 2)
   assert.deepEqual(errors, [])
   console.log('Excel template, row validation, import, safe exports and mobile layout passed.')
 } finally {

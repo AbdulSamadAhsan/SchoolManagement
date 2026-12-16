@@ -230,6 +230,7 @@ function ApplicationReview({
   applicant,
 }: DialogProps & { applicant: Applicant }) {
   const a = school.admissions?.find((row) => row.id === applicant.id) || applicant
+  const planning = school.extras?.enrollplus?.applications.find((item: { id: string }) => a.id === item.id)
   const pending = a.status === 'pending'
   const unverified = a.documents?.some((doc) => doc.status !== 'verified')
   const [decision, setDecision] = useState(a.status === 'declined' ? 'reopen' : '')
@@ -245,6 +246,22 @@ function ApplicationReview({
         {a.id} · Applied {displayTime(a.appliedAt)} · {sessionName(school, a.sessionId)}
       </small>
       <dl>
+        {planning?.offer && (
+          <>
+            <dt>Place</dt>
+            <dd>
+              {planning.offer.stage} {planning.offer.position || planning.offer.expires}
+            </dd>
+          </>
+        )}
+        {planning?.fee && (
+          <>
+            <dt>Application fee</dt>
+            <dd>
+              {planning.fee.currency} {(planning.fee.amountMinor / 100).toFixed(2)} · {planning.fee.status}
+            </dd>
+          </>
+        )}
         {a.receipt && (
           <>
             <dt>Online reference</dt>
@@ -464,6 +481,11 @@ export function Admissions(actions: Actions) {
             {pending} pending · {enrolled} enrolled · {entries.length - pending - enrolled} declined
           </small>
         </div>
+        {school.extras?.enrollplus && (
+          <button className="secondary" onClick={() => actions.navigate('enrollplus')}>
+            Enrollment planning
+          </button>
+        )}
         {canEdit && (
           <button className="primary" onClick={() => setDialog({ kind: 'add' })}>
             <Plus size={18} />

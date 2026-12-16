@@ -1,10 +1,59 @@
+import { Security } from './security'
 import { Offline } from './offline'
 import { Mobile } from './mobile'
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, type ComponentType } from 'react'
 import type { Actions, OfficePage } from './model'
 import { Leave } from './leave'
 import { Diary } from './coursework'
+import './extensions.css'
+function tool(load: () => Promise<{ default: ComponentType<Actions & { page: string; data: any }> }>) {
+  const View = lazy(load)
+  return (page: string) =>
+    function Section(props: Actions) {
+      const data = props.school.extras?.[page]
+      if (!data)
+        return (
+          <section className="panel empty">
+            <strong>Unavailable for this account</strong>
+          </section>
+        )
+      return (
+        <div className="plus-page">
+          <View key={page} {...props} data={data} page={page} />
+        </div>
+      )
+    }
+}
+const businessplus = tool(() => import('./businessplus'))
+const campusplus = tool(() => import('./campusplus'))
+const classplus = tool(() => import('./classplus'))
+const enrollplus = tool(() => import('./enrollplus'))
+const growth = tool(() => import('./growth'))
+const safetyplus = tool(() => import('./safetyplus'))
 const views = {
+  gate: safetyplus('gate'),
+  safeguarding: safetyplus('safeguarding'),
+  followups: safetyplus('followups'),
+  shifts: safetyplus('shifts'),
+  helpdesk: campusplus('helpdesk'),
+  sports: campusplus('sports'),
+  labs: campusplus('labs'),
+  canteen: campusplus('canteen'),
+  facilities: campusplus('facilities'),
+  eventsplus: campusplus('eventsplus'),
+  lostfound: campusplus('lostfound'),
+  departments: classplus('departments'),
+  learningplans: classplus('learningplans'),
+  enrollplus: enrollplus('enrollplus'),
+  seating: enrollplus('seating'),
+  insights: growth('insights'),
+  renewals: growth('renewals'),
+  bankmatch: businessplus('bankmatch'),
+  tills: businessplus('tills'),
+  stocks: businessplus('stocks'),
+  quotes: businessplus('quotes'),
+  paytools: businessplus('paytools'),
+
   fleet: lazy(() => import('./fleet').then((m) => ({ default: m.Fleet }))),
   assessment: lazy(() => import('./assessment').then((m) => ({ default: m.Assessment }))),
   wellbeing: lazy(() => import('./wellbeing').then((m) => ({ default: m.Wellbeing }))),
@@ -22,7 +71,7 @@ const views = {
   payouts: lazy(() => import('./treasury').then((m) => ({ default: m.Payouts }))),
   wallet: lazy(() => import('./treasury').then((m) => ({ default: m.Wallet }))),
   dispatch: lazy(() => import('./dispatch').then((m) => ({ default: m.Dispatch }))),
-  security: lazy(() => import('./security').then((m) => ({ default: m.Security }))),
+  security: Security,
   offline: Offline,
   mobile: Mobile,
 

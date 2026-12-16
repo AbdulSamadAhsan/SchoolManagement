@@ -21,6 +21,8 @@ type Result = {
   appliedAt: string
   decidedAt: string | null
   documents: Summary[]
+  fee?: { amountMinor: number; currency: string; status: string; paidAt: string | null }
+  offer?: { stage: string; expires: string; position?: number; revision: number }
 }
 function date(value: string) {
   return new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
@@ -71,7 +73,31 @@ export async function readDocument(form: FormData) {
 export function Tracker({ receipt, demo, back }: { receipt: string; demo: boolean; back: () => void }) {
   const [lookup, setLookup] = useState<Lookup>()
   const [result, setResult] = useState<Result>()
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
   const [uploaded, setUploaded] = useState('')
+  async function act(action: string) {
+    if (pending || !lookup) return
+    setPending(true)
+    setError('')
+    try {
+      if (action === 'pay') {
+        const next = await request<{ checkoutUrl: string }>('intake', { ...lookup, action }, 'POST')
+        window.location.assign(next.checkoutUrl)
+      } else {
+        const next = await request<Result>(
+          'intake',
+          { ...lookup, action, revision: result?.offer?.revision, expires: result?.offer?.expires },
+          'POST',
+        )
+        setResult(next)
+      }
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setPending(false)
+    }
+  }
   const options = categories.filter(
     (category) => !result?.documents.some((doc) => doc.category === category && doc.status !== 'rejected'),
   )
@@ -134,6 +160,71 @@ export function Tracker({ receipt, demo, back }: { receipt: string; demo: boolea
                 </span>
               )}
             </div>
+            {result.offer && (
+              <section className="intake-status">
+                <strong>
+                  {result.offer.stage === 'Waiting'
+                    ? 'Waiting list · Position ' + result.offer.position
+                    : 'Offer · ' + result.offer.stage}
+                </strong>
+                {result.offer.stage === 'Offered' && (
+                  <>
+                    <small>
+                      Respond by the end of {result.offer.expires} UTC. Acceptance reserves a seat until the
+                      school confirms enrollment.
+                    </small>
+                    <div className="intake-row">
+                      <button className="primary" disabled={pending} onClick={() => act('accept')}>
+                        Accept offer
+                      </button>
+                      <button
+                        className="secondary"
+                        disabled={pending}
+                        onClick={() => {
+                          if (window.confirm('Decline this offer and release the seat?')) act('refuse')
+                        }}
+                      >
+                        Decline offer
+                      </button>
+                    </div>
+                  </>
+                )}
+              </section>
+            )}
+            {result.fee && (
+              <section className="intake-status">
+                <strong>
+                  Application fee · {result.fee.currency} {(result.fee.amountMinor / 100).toFixed(2)}
+                </strong>
+                <span>
+                  {result.fee.status === 'Approved' ? 'Paid' : result.fee.status}
+                  {result.fee.paidAt && ' · ' + date(result.fee.paidAt)}
+                </span>
+                {result.status === 'pending' && !['Approved', 'Waived'].includes(result.fee.status) && (
+                  <>
+                    <small>
+                      Keep your reference before opening Stripe. Return to Track application to verify your
+                      payment.
+                    </small>
+                    <div className="intake-row">
+                      {result.fee.status === 'Pending' && (
+                        <button className="primary" disabled={pending} onClick={() => act('verify')}>
+                          Verify payment
+                        </button>
+                      )}
+                      <button className="secondary" disabled={pending} onClick={() => act('pay')}>
+                        {result.fee.status === 'Pending' ? 'Resume checkout' : 'Pay by card'}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </section>
+            )}
+            {error && (
+              <div role="alert" className="error">
+                {error}
+              </div>
+            )}
             {!!result.documents.length && (
               <div className="intake-list">
                 <h3>Documents</h3>
@@ -149,6 +240,7 @@ export function Tracker({ receipt, demo, back }: { receipt: string; demo: boolea
             <button
               className="text-btn"
               onClick={() => {
+                setError('')
                 setResult(undefined)
                 setLookup(undefined)
               }}

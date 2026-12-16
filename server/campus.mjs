@@ -177,6 +177,8 @@ function stay(db, method, id, input, now) {
     if (input.release !== true) throw new RequestError('Confirm the bed release.')
     const current = lookup(db, 'hostel_stays', id, 'Stay')
     if (current.departure) conflict('This bed was already released.')
+    if (db.prepare('SELECT 1 FROM outing_passes WHERE stayId=? AND returned IS NULL').get(id))
+      conflict('Record the resident’s return before releasing this bed.')
     db.prepare('UPDATE hostel_stays SET departure=? WHERE id=?').run(now, id)
     return [
       db.prepare('SELECT name FROM users WHERE id=?').get(current.studentId).name,
@@ -341,8 +343,9 @@ function visitor(db, method, id, input, now) {
     )
     return [name, 'had their visit details updated']
   }
+  const visitId = nextId(db, 'visitor')
   db.prepare('INSERT INTO campus_visits(id,name,phone,host,purpose,badge,arrival) VALUES(?,?,?,?,?,?,?)').run(
-    nextId(db, 'visitor'),
+    visitId,
     name,
     phone,
     host,
@@ -350,7 +353,11 @@ function visitor(db, method, id, input, now) {
     badge,
     now,
   )
-  return [name, 'checked in as a visitor']
+  return [name, 'checked in as a visitor', visitId]
+}
+
+export function receiveVisitor(db, input, now) {
+  return visitor(db, 'POST', null, input, now)[2]
 }
 
 const handlers = {

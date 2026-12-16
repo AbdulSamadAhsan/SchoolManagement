@@ -1,3 +1,4 @@
+import { Targets, Comparison, Deliveries } from './growth-panels'
 import { TranscriptActions, type TranscriptRecord } from './transcripts'
 import { useState } from 'react'
 import {
@@ -95,6 +96,7 @@ export function Network({ school, write }: Actions) {
           </p>
         </div>
       </div>
+      <Comparison />
       {!list.length && (
         <div className="panel op-blank">
           <h2>No additional schools</h2>
@@ -434,6 +436,7 @@ export function Graduates({ school, write, navigate }: Actions) {
           </button>
         ) : null}
       </div>
+      <Deliveries school={school} write={write} />
       {accounts ? (
         <section className="panel op-card">
           <h2>
@@ -613,7 +616,7 @@ function money(minor: number) {
 function ratio(n: number, total: number) {
   return total ? Math.round((n / total) * 100) + '%' : '—'
 }
-export function Oversight({ school }: Actions) {
+export function Oversight({ school, write }: Actions) {
   const o = school.oversight
   const [search, set] = useState('')
   if (!o) return null
@@ -651,6 +654,7 @@ export function Oversight({ school }: Actions) {
           </section>
         ))}
       </div>
+      <Targets school={school} write={write} />
       <section className="panel op-card">
         <div className="op-row">
           <h2>Class performance</h2>

@@ -16,7 +16,21 @@ School-wide staff with the appropriate permission can select a branch when addin
 1. In **Recruitment**, open a **Support** vacancy, add an applicant and choose **Hired**. No teacher record or school login is created.
 2. Open **Teacher attendance → Support staff**. If this branch has only support hires, the register opens directly. Choose a day in the session, mark attendance and save. Review previous entries in **History**.
 3. In **Employee records**, add a contract and select **Prepare payslip** for an eligible month. Alternatively, open **Payroll → Support staff** and create a payslip directly. A support employee can have one payslip per month, even across overlapping sessions.
-4. Check the attendance totals. A contract draft uses the monthly base salary. Adjust partial months, allowances and deductions before payment. Pay the employee outside Classwell and use **Mark paid** to record the date and reference. The school records a locked attendance snapshot and the net salary in the session ledger. Scheduled bank transfers still cover teacher payroll only.
+4. Check the attendance totals. For a partial contract month, choose calendar-day proration when preparing the payslip. Review allowances, deductions and net pay before payment.
+5. For an external payment, use **Mark paid** to record its date and reference. For a scheduled transfer, open **Payroll transfers**, review the employee ID, month and net amount, and confirm the date. A confirmed payment records the attendance snapshot and net salary in the session ledger.
+
+Transfers require payroll preparation, payment approval and salary transfer permissions. Give existing HR roles the separate salary transfer permission only if they may authorize payments. Configure [the payroll gateway](INTEGRATIONS.md#financial-budgets-payroll-transfers-and-the-student-wallet) with the correct school currency and a verified destination for each employee. Use the hired applicant ID for support staff and the teacher ID for teaching staff. An unconfirmed transfer stays in **Review** and reserves the payslip until the gateway reports a final outcome.
+
+## Reconcile bank and cash receipts
+
+- In **Bank reconciliation**, import a CSV of up to 500 entries for one account and branch. Include Date (YYYY-MM-DD), Reference and Amount, with negative amounts for withdrawals. Separate Debit and Credit columns are also supported. Description is optional. Check the preview before importing. A duplicate blocks the full import.
+- Choose **Find match** to review unassigned ledger entries with the same amount and direction. Match one receipt, salary or transaction per bank line. **Undo match** releases the association while keeping the source record. Check any matched source that later changes.
+- In **Cash handover**, open a shift with its float and business date. Record fees in **Fees**, then choose **Balance shift** and select the manual receipts you collected in cash. Count the drawer including the opening float. Explain any difference and sign with your account name. A second authorized account checks and signs for the cash. The register preserves the signed amount and flags later receipt voids.
+
+## Count stock and compare offers
+
+- Use **Stock counts → New stocktake** to enter counted quantities. Leave uncounted items blank. A second inventory officer can approve the count and post stock movements for the differences. Reject and repeat a count if stock has moved since submission.
+- In **Compare quotations**, request a quantity of one inventory item. Record at least two current quotations from different active suppliers in that branch, including the full unit price, delivery date and terms. Select **Award**, record the reason and confirm. The resulting order appears in **Purchasing** for delivery and invoicing.
 
 ## Record a supplier payment
 

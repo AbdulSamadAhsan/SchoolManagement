@@ -63,15 +63,19 @@ function fingerprint(config, recipient) {
     .update(JSON.stringify([config.url, config.currency, recipient]))
     .digest('hex')
 }
-export function readPayouts(db) {
+function inScope(scope, id) {
+  return !scope || scope.teachers.has(id) || scope.support.has(id)
+}
+export function readPayouts(db, scope = null) {
   const config = provider(db)
   const ready = db
-    .prepare("SELECT id FROM users WHERE role='teacher'")
+    .prepare('SELECT id FROM employee_candidates')
     .all()
-    .filter((t) => destination(config, t.id))
+    .filter((t) => inScope(scope, t.id) && destination(config, t.id))
     .map((t) => t.id)
   return {
     mode: config.mode,
+    currency: config.currency,
     today: date(),
     ready,
     scheduler: schedulerEnabled(db),
@@ -80,12 +84,14 @@ export function readPayouts(db) {
         `SELECT id,slipId,teacherId,sessionId,month,amountMinor,mode,currency,due,approvedBy,created,checked,reference,status
  FROM payroll_payouts ORDER BY status IN ('Scheduled','Review') DESC,rowid DESC`,
       )
-      .all(),
+      .all()
+      .filter((row) => inScope(scope, row.teacherId)),
   }
 }
-export function schedule(db, user, method, id, input) {
+export function schedule(db, user, method, id, input, scope = null) {
   if (method === 'PATCH' && id && input.action === 'cancel') {
     const p = db.prepare('SELECT * FROM payroll_payouts WHERE id=?').get(id)
+    if (!inScope(scope, p?.teacherId)) throw new RequestError('Transfer outside your branch.', 403)
     if (!p || p.status !== 'Scheduled' || (p.mode === 'Live' && p.due <= date()))
       conflict('Only future transfers or unprocessed simulated transfers can be cancelled.')
     db.prepare("UPDATE payroll_payouts SET status='Cancelled',checked=? WHERE id=?").run(
@@ -111,9 +117,15 @@ export function schedule(db, user, method, id, input) {
     throw new RequestError('Confirm between one and 50 payslips.')
   for (const record of input.records) {
     const slipId = field(record?.id, 'Payslip', true)
+    if (!inScope(scope, record.teacherId)) throw new RequestError('Employee outside your branch.', 403)
+    // The slip and recipient must both agree with the server roster. Support
+    // hires retain their applicant IDs throughout payroll and settlement.
+    const table = field(record.teacherId, 'Employee', true).startsWith('APL-') ? 'support_payroll' : 'payroll'
     const slip = db
       .prepare(
-        'SELECT *,baseMinor+allowancesMinor-deductionsMinor AS net FROM payroll WHERE id=? AND sessionId=?',
+        'SELECT *,baseMinor+allowancesMinor-deductionsMinor AS net FROM ' +
+          table +
+          ' WHERE id=? AND sessionId=?',
       )
       .get(slipId, session.id)
     if (
@@ -131,7 +143,7 @@ export function schedule(db, user, method, id, input) {
         'A payslip changed, has no positive net pay or already has a transfer. Refresh and review the batch.',
       )
     const recipient = destination(config, slip.teacherId)
-    if (!recipient) conflict('A selected teacher has no payout destination configured.')
+    if (!recipient) conflict('A selected employee has no payout destination configured.')
     db.prepare(
       `INSERT INTO payroll_payouts(id,slipId,teacherId,sessionId,month,amountMinor,revision,mode,currency,fingerprint,requestKey,due,approvedBy,created,status)
  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'Scheduled')`,
@@ -157,7 +169,7 @@ export function schedule(db, user, method, id, input) {
 // Never send inside the transaction that creates a job. Its durable key survives
 // retries and simultaneous Vercel snapshots. The gateway must deduplicate forever.
 async function transfer(config, job, send) {
-  if (job.mode === 'Demo') return { status: 'Paid', reference: 'Demo transfer · ' + job.id }
+  if (job.mode === 'Demo') return { status: 'Paid', reference: 'Simulated transfer · ' + job.id }
   const recipient = destination(config, job.teacherId)
   if (!recipient || config.mode !== 'Live' || fingerprint(config, recipient) !== job.fingerprint)
     return { status: 'Review' }
@@ -231,14 +243,21 @@ function finalize(db, job, result) {
       ).run(time, job.id + ', ' + job.slipId, result.status)
   })
 }
-export async function runDue(db, send = fetch) {
+export async function runDue(db, send = fetch, scope = null) {
   const config = provider(db)
   if (config.mode === 'Disabled') return
   const jobs = db
     .prepare(
-      `SELECT * FROM payroll_payouts WHERE mode=? AND status IN ('Scheduled','Review') AND due<=? ORDER BY checked IS NULL DESC,checked,due,rowid LIMIT 50`,
+      `SELECT * FROM payroll_payouts WHERE mode=? AND status IN ('Scheduled','Review') AND due<=?
+      AND (? IS NULL OR teacherId IN (SELECT value FROM json_each(?)))
+      ORDER BY checked IS NULL DESC,checked,due,rowid LIMIT 50`,
     )
-    .all(config.mode, date())
+    .all(
+      config.mode,
+      date(),
+      scope?.id ?? null,
+      scope ? JSON.stringify([...scope.teachers, ...scope.support]) : null,
+    )
   for (let index = 0; index < jobs.length; index += 10) {
     await Promise.all(
       jobs.slice(index, index + 10).map(async (job) => finalize(db, job, await transfer(config, job, send))),

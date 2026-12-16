@@ -313,19 +313,22 @@ function due(db, user, p, now) {
     before = date(now + p.lead * day)
   const work = db
     .prepare(
-      `SELECT w.id, w.dueDate,w.title,w.classId,c.name className,s.id studentId,s.name studentName
+      `SELECT w.id, coalesce(x.dueDate,w.dueDate) AS dueDate,w.title,w.classId,c.name className,s.id studentId,s.name studentName
  FROM coursework w JOIN users s ON s.classId=w.classId AND s.role='student' JOIN classes c ON c.id=w.classId
  JOIN academic_sessions a ON a.id=w.sessionId AND a.active=1
  JOIN teacher_subjects t ON t.teacherId=w.teacherId AND t.subjectId=w.subjectId
  JOIN subject_classes sc ON sc.subjectId=w.subjectId AND sc.classId=w.classId
- WHERE ${filter} AND w.type IN ('assignment','homework') AND w.dueDate BETWEEN ? AND ?
+ LEFT JOIN work_deadlines x ON x.courseworkId=w.id AND x.studentId=s.id
+ LEFT JOIN work_series r ON r.courseworkId=w.id
+ WHERE ${filter} AND w.type IN ('assignment','homework') AND (r.publishDate IS NULL OR r.publishDate<=?)
+ AND coalesce(x.dueDate,w.dueDate) BETWEEN ? AND ?
  AND NOT EXISTS(SELECT 1 FROM submissions a WHERE a.studentId=s.id AND a.courseworkId=w.id)
- ORDER BY w.dueDate,w.title`,
+ ORDER BY coalesce(x.dueDate,w.dueDate),w.title`,
     )
-    .all(user.id, today, before)
+    .all(user.id, today, today, before)
   const counts = new Map()
   for (const r of work) {
-    const key = r.id + (isTeacher ? '' : '-' + r.studentId)
+    const key = r.id + '-' + (isTeacher ? r.dueDate : r.studentId)
     if (!counts.has(key)) counts.set(key, { ...r, count: 0 })
     counts.get(key).count++
   }
@@ -483,7 +486,7 @@ function track(db, trip, stop, event, studentId = '', manual = false) {
 function activeTrip(db, routeId) {
   const now = Date.now()
   return db
-    .prepare('SELECT * FROM bus_positions WHERE routeId=? AND updatedAt>? AND startedAt>?')
+    .prepare('SELECT * FROM current_bus_positions WHERE routeId=? AND updatedAt>? AND startedAt>?')
     .get(routeId, now - 75000, now - 7200000)
 }
 // Trigger once per stop and trip. Ignore imprecise fixes rather than
@@ -699,7 +702,7 @@ export function read(db, user) {
     const events = db
       .prepare(
         `SELECT t.* FROM dispatch_trips t
-         JOIN bus_positions b ON b.id=t.tripId
+         JOIN current_bus_positions b ON b.id=t.tripId
          JOIN stops s ON s.id=t.stopId AND s.routeId=b.routeId
          WHERE b.updatedAt>? AND b.startedAt>? AND b.routeId IN (${transporterRouteIds})
          AND (t.studentId='' OR EXISTS (
@@ -747,7 +750,7 @@ export function read(db, user) {
       .all()
     dispatch.events = db
       .prepare(
-        'SELECT t.* FROM dispatch_trips t JOIN bus_positions b ON b.id=t.tripId WHERE b.updatedAt>? AND b.startedAt>?',
+        'SELECT t.* FROM dispatch_trips t JOIN current_bus_positions b ON b.id=t.tripId WHERE b.updatedAt>? AND b.startedAt>?',
       )
       .all(now - 75000, now - 7200000)
     dispatch.automatized = schedulerEnabled(db)

@@ -43,6 +43,18 @@ export const schema = `
 // Delegated accounts have distinct IDs and only receive the data needed by
 // each selected tool. An unlinked office account never inherits full access.
 const grants = {
+  lostfound: ['Manage lost and found', 'lostfound', '', ''],
+  gate: ['Manage gate arrivals and confirmed pickups', 'gate', '', ''],
+  helpdesk: ['Manage support tickets, devices and repairs', 'helpdesk', '', ''],
+  sports: ['Manage teams, sports registration and results', 'sports', '', ''],
+  labs: ['Manage laboratory equipment and practicals', 'labs', '', ''],
+  canteen: ['Manage school meals, stock and orders', 'canteen', '', ''],
+  departments: ['Manage academic departments and reviews', 'departments', '', ''],
+  facilities: ['Manage maintenance, contractors and inspections', 'facilities', '', ''],
+  learningplans: ['Manage individual learning plans', 'learningplans', '', ''],
+  safeguarding: ['Manage confidential safeguarding referrals', 'safeguarding', '', ''],
+  eventsplus: ['Manage events, volunteers and budgets', 'eventsplus', '', ''],
+
   assistant: ['Ask Classwell AI for read-only summaries', 'assistant', 'assistant', 'assistant'],
   oversight: ['View attendance, exam and fee summaries', 'oversight', '', ''],
   reports: [
@@ -111,6 +123,7 @@ const grants = {
     'payroll',
     'teachers teacherAttendance payroll supportStaff supportAttendance supportPayroll',
   ],
+  salaryTransfer: ['Authorize salary transfers with payroll preparation and payment approval', '', '', ''],
   salaryReview: [
     'Confirm manual salary payments',
     'payroll',
@@ -193,7 +206,7 @@ const presets = [
   ['Principal', 'oversight reports approve'],
   ['Vice principal', 'oversight reports academic attendance discipline'],
   ['Branch manager', 'oversight reports attendance staff academic billing admissions documents enroll', true],
-  ['HR manager', 'personnel staff recruitment payroll salaryReview'],
+  ['HR manager', 'personnel staff recruitment payroll salaryReview salaryTransfer'],
   ['Admissions officer', 'admissions documents enroll'],
   ['Exam controller', 'exam assessment'],
   ['Hostel warden', 'beds residence'],
@@ -208,10 +221,35 @@ const presets = [
   ['Purchasing officer', 'purchasing stores expenses'],
   ['Auditor', 'audit'],
   ['Alumni member', 'graduates'],
+  ['Security Guard', 'gate lostfound'],
+  ['IT Support Technician', 'helpdesk'],
+  ['Sports Coordinator', 'sports'],
+  ['Laboratory Manager', 'labs'],
+  ['Canteen Manager', 'canteen'],
+  ['Department Head', 'departments'],
+  ['Facilities Manager', 'facilities'],
+  ['Special Education Coordinator', 'learningplans'],
+  ['Safeguarding Officer', 'safeguarding'],
+  ['Event Coordinator', 'eventsplus'],
 ].map(([name, keys, branchRequired = false]) => ({
   id: 'preset:' + name.toLowerCase().replaceAll(' ', '-'),
   name,
-  grants: ['graduates', 'network'].includes(keys) ? [keys] : [...keys.split(' '), 'assistant'],
+  grants: [
+    'graduates',
+    'network',
+    'gate',
+    'helpdesk',
+    'sports',
+    'labs',
+    'canteen',
+    'departments',
+    'facilities',
+    'learningplans',
+    'safeguarding',
+    'eventsplus',
+  ].includes(keys.split(' ')[0])
+    ? keys.split(' ')
+    : [...keys.split(' '), 'assistant'],
   branchRequired,
 }))
 
@@ -235,6 +273,7 @@ const branchGrants = new Set([
   'payrollView',
   'payroll',
   'salaryReview',
+  'salaryTransfer',
   'finance',
   'expenses',
   'approve',
@@ -667,6 +706,11 @@ function role(db, method, id, input) {
     throw new RequestError('Select valid permissions.')
   if ((input.grants.includes('graduates') || input.grants.includes('network')) && input.grants.length !== 1)
     throw new RequestError('Use a dedicated role for Super Admin or alumni portal access.')
+  if (
+    input.grants.includes('salaryTransfer') &&
+    (!input.grants.includes('salaryReview') || !input.grants.includes('payroll'))
+  )
+    throw new RequestError('Transfers require both payslip preparation and salary payment approval.')
   if (input.grants.every((grant) => grant === 'assistant'))
     throw new RequestError('Select at least one school tool for assistant summaries.')
   if (

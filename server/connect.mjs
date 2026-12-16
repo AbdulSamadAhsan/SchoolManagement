@@ -1,3 +1,4 @@
+import { requireDeparture } from './shift-safety.mjs'
 import { changeVideo, videoForLesson } from './studio-video.mjs'
 import { randomUUID } from 'node:crypto'
 import { nextId, transaction } from './database.mjs'
@@ -130,7 +131,7 @@ function readClasses(db, user) {
 // Check the current assignment on every request, including updates from an
 // already sharing device. Dispatch uses the same scope for events and delivery.
 export const transporterRouteIds = `
-  SELECT t.routeId FROM transporter_routes t
+  SELECT t.routeId FROM active_transporters t
   JOIN transporter_accounts a ON a.userId=t.userId
   WHERE t.userId=? AND a.enabled=1
 `
@@ -200,7 +201,7 @@ function requireRoute(db, user, id) {
 const stale = 75000
 const tripLimit = 2 * 60 * 60 * 1000
 function position(db, id) {
-  const row = db.prepare('SELECT * FROM bus_positions WHERE routeId=?').get(id)
+  const row = db.prepare('SELECT * FROM current_bus_positions WHERE routeId=?').get(id)
   const now = Date.now()
   if (row && now - row.updatedAt < stale && now - row.startedAt < tripLimit) return row
   return null
@@ -255,6 +256,8 @@ function track(db, user, method, id, input) {
     if (current) throw new RequestError('A trip is already sharing this route.', 409)
     if (input.leg !== undefined && !['pickup', 'dropoff'].includes(input.leg))
       throw new RequestError('Choose pickup or drop-off.')
+    requireDeparture(db, route.id, route.vehicleId, input.leg)
+    db.prepare('DELETE FROM bus_positions WHERE routeId=?').run(id)
     const tripId = nextId(db, 'trip')
     db.prepare('INSERT OR REPLACE INTO bus_positions VALUES (?,?,?,?,?,?,?,?)').run(
       tripId,

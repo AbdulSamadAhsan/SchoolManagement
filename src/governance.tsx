@@ -834,6 +834,25 @@ function download(events: AuditEvent[]) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
 export function Audit() {
+  const [exporting, exportCount] = useState<number | null>(null)
+  async function exportAll() {
+    exportCount(0)
+    const rows: AuditEvent[] = []
+    try {
+      let before: number | undefined
+      do {
+        const page: AuditPage = await request<AuditPage>('audit', { ...filters, before }, 'POST')
+        rows.push(...page.events)
+        before = page.more ? page.events.at(-1)?.number : undefined
+        exportCount(rows.length)
+      } while (before)
+      if (rows.length) download(rows)
+    } catch (e) {
+      report((e as Error).message)
+    } finally {
+      exportCount(null)
+    }
+  }
   const [filters, apply] = useState<Record<string, FormDataEntryValue>>({})
   const [history, move] = useState<number[]>([])
   const [result, set] = useState<AuditPage>()
@@ -864,14 +883,24 @@ export function Audit() {
           <h1>Audit logs</h1>
           <p className="date">Account activity and school changes in UTC</p>
         </div>
-        <button
-          className="secondary"
-          disabled={busy || !!error || !result?.events.length}
-          onClick={() => download(result!.events)}
-        >
-          <Download />
-          Export page
-        </button>
+        <div className="gov-buttons">
+          <button
+            className="primary"
+            disabled={busy || !!error || !result?.events.length || exporting !== null}
+            onClick={exportAll}
+          >
+            <Download />
+            {exporting === null ? 'Export all results' : 'Exporting ' + exporting + '…'}
+          </button>
+          <button
+            className="secondary"
+            disabled={busy || !!error || !result?.events.length}
+            onClick={() => download(result!.events)}
+          >
+            <Download />
+            Export page
+          </button>
+        </div>
       </div>
       <section className="panel gov-list">
         <form

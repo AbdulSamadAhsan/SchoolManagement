@@ -42,7 +42,7 @@ function sheet(sheet: string, columns: string[], rows: string[][] = []): Sheet<F
   }
 }
 
-function exportSheet(school: School, kind: Collection) {
+function directoryRows(school: School, kind: Collection) {
   const links = new Map<string, string[]>()
   if (kind === 'classes') {
     for (const subject of school.subjects) {
@@ -60,17 +60,40 @@ function exportSheet(school: School, kind: Collection) {
     else ids = links.get(item.id) ?? []
     return [item.id, item.name, detail, ids.join(', '), ids.map((id) => targets.get(id)).join(', ')]
   })
+  return rows
+}
+
+function exportSheet(school: School, kind: Collection) {
+  const rows = directoryRows(school, kind)
   const target = kind === 'students' ? 'Class' : types[formats[kind].target].title
   return sheet(types[kind].title, ['ID', ...headers(kind), target], rows)
 }
 
-async function download(school: School, kind: Collection, action: 'template' | 'export' | 'all') {
+const editHeaders = (kind: Collection) => ['ID', ...headers(kind), 'Version']
+async function versions(school: School, kind: Collection) {
+  return Promise.all(
+    directoryRows(school, kind).map(async ([id, name, value, links]) => {
+      const ids = links ? links.split(', ').sort() : []
+      const digest = await crypto.subtle.digest(
+        'SHA-256',
+        new TextEncoder().encode(JSON.stringify([id, name, value, ids])),
+      )
+      const version = Array.from(new Uint8Array(digest), (n) => n.toString(16).padStart(2, '0')).join('')
+      return [id, name, value, links, version]
+    }),
+  )
+}
+
+type ExportType = 'template' | 'export' | 'all' | 'edit'
+async function download(school: School, kind: Collection, action: ExportType) {
   const { default: writeExcel } = await import('write-excel-file/browser')
   const lookup = formats[kind].target
   const pages =
-    action === 'template'
+    action === 'template' || action === 'edit'
       ? [
-          sheet(types[kind].title, headers(kind)),
+          action === 'edit'
+            ? sheet(types[kind].title, editHeaders(kind), await versions(school, kind))
+            : sheet(types[kind].title, headers(kind)),
           sheet(
             'Reference',
             ['ID', 'Name'],
@@ -78,7 +101,14 @@ async function download(school: School, kind: Collection, action: 'template' | '
           ),
         ]
       : (action === 'all' ? collections : [kind]).map((key) => exportSheet(school, key))
-  const file = action === 'template' ? kind + '-template' : action === 'all' ? 'directory' : kind
+  const file =
+    action === 'edit'
+      ? kind + '-edit'
+      : action === 'template'
+        ? kind + '-template'
+        : action === 'all'
+          ? 'directory'
+          : kind
   await writeExcel(pages, { worker: false }).toFile('classwell-' + file + '.xlsx')
 }
 
@@ -125,12 +155,16 @@ async function readFile(file: File, kind: Collection) {
   return first.data
 }
 
-function previewRows(school: School, kind: Collection, data: SheetData) {
+async function previewRows(school: School, kind: Collection, data: SheetData, editing: boolean) {
   const [titles = [], ...body] = data
-  const expected = headers(kind)
+  const expected = [...headers(kind), ...(editing ? ['ID', 'Version'] : [])]
+  const current = new Map((editing ? await versions(school, kind) : []).map((row) => [row[0], row]))
+  const seen = new Set<string>()
   const fields = titles.map((value) =>
     expected.findIndex((label) => label.toLowerCase() === String(value).trim().toLowerCase()),
   )
+  if (editing && (fields.length !== 5 || fields.includes(-1) || new Set(fields).size !== 5))
+    throw new Error('Keep all five edit headers, including ID and Version.')
   if (!fields.includes(0) || fields.includes(-1) || new Set(fields).size !== fields.length) {
     throw new Error('Use the template headers in the first row. Only Name is required.')
   }
@@ -145,9 +179,10 @@ function previewRows(school: School, kind: Collection, data: SheetData) {
   const references = new Map(school[target].map((item) => [item.id, item.name]))
   let assignments = 0
   const rows = body.flatMap((cells, index) => {
-    const values = [0, 1, 2].map((field) => String(cells[fields.indexOf(field)] ?? '').trim())
+    const values = expected.map((_, field) => String(cells[fields.indexOf(field)] ?? '').trim())
     if (!values.some(Boolean)) return []
-    const [name, value, linked] = values
+    const [name, value, linked, id, version] = values
+    const original = current.get(id)
     const ids = linked
       ? linked
           .toUpperCase()
@@ -155,43 +190,76 @@ function previewRows(school: School, kind: Collection, data: SheetData) {
           .map((id) => id.trim())
       : []
     const issues: string[] = []
+    if (editing) {
+      if (!original) issues.push('Unknown record ID')
+      else if (original[4] !== version) issues.push('Record changed. Download a fresh edit workbook')
+      if (seen.has(id)) issues.push('Duplicate ID')
+      seen.add(id)
+    }
     if (cells.some((cell) => cell instanceof Date || typeof cell === 'boolean'))
       issues.push('Use text or numbers')
     if (values.some((text) => /[\u0000-\u001f\u007f]/u.test(text))) issues.push('Remove line breaks or tabs')
     if (!name || name.length > 120) issues.push('Enter a name of 1–120 characters')
-    else if (names.has(name.toLowerCase()) && !(detail === 'email' && value)) {
+    else if (
+      names.has(name.toLowerCase()) &&
+      original?.[1].toLowerCase() !== name.toLowerCase() &&
+      !(detail === 'email' && value)
+    ) {
       issues.push(detail === 'email' ? 'Add a unique email for this repeated name' : 'Duplicate name')
     }
     names.add(name.toLowerCase())
     if (detail === 'email' && value) {
       if (value.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) issues.push('Invalid email')
-      else if (emails.has(value.toLowerCase())) issues.push('Duplicate email')
+      else if (emails.has(value.toLowerCase()) && original?.[2].toLowerCase() !== value.toLowerCase())
+        issues.push('Duplicate email')
       emails.add(value.toLowerCase())
     } else if (value.length > 120) issues.push('Use up to 120 characters')
     if (detail === 'code' && value) {
-      if (codes.has(value.toLowerCase())) issues.push('Duplicate code')
+      if (codes.has(value.toLowerCase()) && original?.[2].toLowerCase() !== value.toLowerCase())
+        issues.push('Duplicate code')
       codes.add(value.toLowerCase())
     }
     if (kind === 'students' && ids.length > 1) issues.push('Use only one class ID')
     if (new Set(ids).size !== ids.length) issues.push('Repeated IDs')
     if (ids.some((id) => !references.has(id))) issues.push('Check ' + types[target].label + ' IDs')
-    assignments += ids.length
-    if (assignments > 5000) throw new Error('Import at most 5,000 assignments at a time.')
-    const row = { row: index + 2, name, [detail]: value, [link]: kind === 'students' ? (ids[0] ?? '') : ids }
+    const row = {
+      row: index + 2,
+      name,
+      ...(editing ? { id, version } : {}),
+      [detail]: value,
+      [link]: kind === 'students' ? (ids[0] ?? '') : ids,
+    }
     const connections = ids.map((id) => references.get(id) || id).join(', ')
-    return [{ row, value, connections, issues }]
+    const changes: string[] = []
+    if (original) {
+      if (name !== original[1]) changes.push('Name · ' + original[1] + ' → ' + name)
+      if (value !== original[2])
+        changes.push(formats[kind].label + ' · ' + (original[2] || '—') + ' → ' + (value || 'Clear'))
+      if ([...ids].sort().join(', ') !== original[3].split(', ').sort().join(', '))
+        changes.push('Links · ' + (original[3] || '—') + ' → ' + (linked || 'Clear'))
+    }
+    if (!editing || changes.length) assignments += ids.length
+    if (assignments > 5000) throw new Error('Import at most 5,000 assignments at a time.')
+    return [{ row, value, connections, issues, changes }]
   })
+  if (editing) {
+    const changed = rows.filter((r) => r.issues.length || r.changes.length)
+    if (!changed.length) throw new Error('No changes found. Edit the directory values first.')
+    if (changed.length > 500) throw new Error('Update up to 500 records at a time.')
+    return changed
+  }
   if (!rows.length || rows.length > 500) throw new Error('Enter 1 to 500 records below the header row.')
   return rows
 }
 
-type Preview = { filename: string; rows: ReturnType<typeof previewRows> }
+type Preview = { filename: string; rows: Awaited<ReturnType<typeof previewRows>> }
 
 export function Workbooks({ school, write, navigate }: Actions) {
   const [kind, select] = useState<Collection>('students')
   const [preview, setPreview] = useState<Preview | null>(null)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
+  const [editing, setEditing] = useState(false)
   const [added, setAdded] = useState(0)
   const input = useRef<HTMLInputElement>(null)
   const { label, target, detail } = formats[kind]
@@ -213,20 +281,24 @@ export function Workbooks({ school, write, navigate }: Actions) {
     setAdded(0)
     run('Checking rows…', async () => {
       const data = await readFile(file, kind)
-      setPreview({ filename: file.name, rows: previewRows(school, kind, data) })
+      setPreview({ filename: file.name, rows: await previewRows(school, kind, data, editing) })
     })
   }
   function save() {
     if (!preview || issues || busy) return
     const rows = preview.rows.map((item) => item.row)
     run('Importing…', async () => {
-      await write('workbooks', { kind, rows }, 'POST', 'Import complete')
+      await write(
+        'workbooks',
+        { kind, rows, ...(editing ? { action: 'update' } : {}) },
+        'POST',
+        editing ? 'Update complete' : 'Import complete',
+      )
       setAdded(rows.length)
       setPreview(null)
     })
   }
-  const exportFile = (action: 'template' | 'export' | 'all') =>
-    run('Preparing workbook…', () => download(school, kind, action))
+  const exportFile = (action: ExportType) => run('Preparing workbook…', () => download(school, kind, action))
 
   return (
     <div className="workbooks">
@@ -275,7 +347,7 @@ export function Workbooks({ school, write, navigate }: Actions) {
         {added > 0 && (
           <div className="wb-success">
             <CheckCircle2 size={18} />
-            {added} {added === 1 ? 'record' : 'records'} added
+            {added} {added === 1 ? 'record' : 'records'} {editing ? 'updated' : 'added'}
             <button onClick={() => navigate(kind)}>
               View {kind} <ArrowRight size={16} />
             </button>
@@ -303,7 +375,7 @@ export function Workbooks({ school, write, navigate }: Actions) {
                 Cancel
               </button>
               <button className="primary" disabled={!!busy || !!issues} onClick={save}>
-                Import {kind}
+                {editing ? 'Update' : 'Import'} {kind}
               </button>
             </div>
           </div>
@@ -324,16 +396,27 @@ export function Workbooks({ school, write, navigate }: Actions) {
                   <th>Name</th>
                   <th>{label}</th>
                   <th>{kind === 'students' ? 'Class' : types[target].title}</th>
+                  {editing && <th>Changes</th>}
                   <th>Check</th>
                 </tr>
               </thead>
               <tbody>
-                {preview.rows.map(({ row, value, connections, issues }) => (
+                {preview.rows.map(({ row, value, connections, issues, changes }) => (
                   <tr key={row.row} className={issues.length ? 'wb-invalid' : ''}>
                     <td>{row.row}</td>
-                    <td>{row.name || '—'}</td>
+                    <td>
+                      {row.name || '—'}
+                      {editing && <small>{row.id}</small>}
+                    </td>
                     <td>{value || '—'}</td>
                     <td>{connections || '—'}</td>
+                    {editing && (
+                      <td>
+                        {changes.map((c) => (
+                          <div key={c}>{c}</div>
+                        ))}
+                      </td>
+                    )}
                     <td>{issues.join(' · ') || 'Ready'}</td>
                   </tr>
                 ))}
@@ -360,12 +443,51 @@ export function Workbooks({ school, write, navigate }: Actions) {
                 <Download size={17} />
                 Download template
               </button>
-              <button className="primary" disabled={!!busy} onClick={() => input.current?.click()}>
+              <button
+                className="primary"
+                disabled={!!busy}
+                onClick={() => {
+                  setEditing(false)
+                  input.current?.click()
+                }}
+              >
                 <Upload size={17} />
                 Choose file
               </button>
             </div>
             <small>.xlsx · Up to 2 MB · Review rows before saving</small>
+          </section>
+          <section className="panel">
+            <h2>Update existing {kind}</h2>
+            <p>
+              Download a current copy, edit the values and upload it to review changes. Keep ID and Version
+              unchanged. Blank cells clear existing values. Omitted rows stay unchanged.
+            </p>
+            {detail === 'email' && (
+              <p>Changing an email signs the user out and updates their sign-in address.</p>
+            )}
+            <div className="wb-actions">
+              <button
+                className="secondary"
+                disabled={!!busy || !school[kind].length}
+                onClick={() => exportFile('edit')}
+              >
+                <Download size={17} />
+                Download edit workbook
+              </button>
+              <button
+                className="primary"
+                disabled={!!busy || !school[kind].length}
+                onClick={() => {
+                  setEditing(true)
+                  input.current?.click()
+                }}
+              >
+                <Upload size={17} />
+                Review edits
+              </button>
+            </div>
+            <small>Up to 500 changes · All rows must pass validation</small>
           </section>
           <section className="panel">
             <h2>Export {kind}</h2>

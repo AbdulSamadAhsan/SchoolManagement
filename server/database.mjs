@@ -1,3 +1,4 @@
+import { modules as extensionModules } from './extension-list.mjs'
 import * as fleet from './fleet.mjs'
 import * as assessment from './assessment.mjs'
 import * as wellbeing from './wellbeing.mjs'
@@ -371,6 +372,7 @@ export function openDatabase({ dbPath, demo, admin, onMigrate, bootstrap }) {
         graduates,
         network,
         policy,
+        ...extensionModules.map((entry) => entry.tools),
       ])
         db.exec(module.schema)
       academics.initialize(db)

@@ -239,6 +239,9 @@ test('Stripe setup blocks live cards in demo mode and allows verified expiration
   session.livemode = false
   await post(admin, { ...config, card: true })
   const card = { action: 'submit', feeId: fee.feeId, amountMinor: 12500, method: 'card', revision: 1 }
+  // Reject a live session ID even when the response claims sandbox mode.
+  await assert.rejects(post(student, card), { status: 409 })
+  session.id = 'cs_test_mock123'
   session.url = 'https://checkout.stripe.com.example/'
   await assert.rejects(post(student, card), { status: 502 })
   assert.equal(view(admin).requests.length, 0)

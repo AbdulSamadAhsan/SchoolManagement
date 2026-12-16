@@ -19,6 +19,15 @@ import type { FacultyState } from './faculty'
 import type { CareState } from './care'
 import type { GovernanceState } from './governance'
 import {
+  Laptop,
+  Trophy,
+  FlaskConical,
+  Utensils,
+  Wrench,
+  TicketCheck,
+  SearchCheck,
+  LayoutGrid,
+  Landmark,
   BotMessageSquare,
   ArrowRightLeft,
   WalletCards,
@@ -159,6 +168,129 @@ export const portalPages = {
 export type PortalPage = keyof typeof portalPages
 export const isPortalPage = (page: string): page is PortalPage => Object.hasOwn(portalPages, page)
 export const officePages = {
+  gate: {
+    title: 'Gate & pickup',
+    icon: ScanLine,
+    roles: ['admin', 'parent'],
+    keywords: 'entry pickup handover visitor guard',
+  },
+  safeguarding: {
+    title: 'Safeguarding',
+    icon: ShieldCheck,
+    roles: ['admin'],
+    keywords: 'confidential referrals protection escalation',
+  },
+  followups: {
+    title: 'Care & follow-up',
+    icon: ListChecks,
+    roles: ['admin', 'teacher'],
+    keywords: 'medication discipline counseling outing hostel visitor approval',
+  },
+  shifts: {
+    title: 'Shifts & inspections',
+    icon: BusFront,
+    roles: ['admin', 'transporter'],
+    keywords: 'drivers defects substitute clearance pre-trip',
+  },
+  helpdesk: {
+    title: 'IT support',
+    icon: Laptop,
+    roles: ['admin', 'student', 'teacher', 'parent'],
+    keywords: 'devices repairs tickets',
+  },
+  sports: {
+    title: 'Sports teams',
+    icon: Trophy,
+    roles: ['admin', 'student', 'parent'],
+    keywords: 'teams tournaments performance',
+  },
+  labs: {
+    title: 'Laboratories',
+    icon: FlaskConical,
+    roles: ['admin', 'student', 'teacher'],
+    keywords: 'practical equipment experiments lab',
+  },
+  canteen: {
+    title: 'Canteen',
+    icon: Utensils,
+    roles: ['admin', 'student', 'parent'],
+    keywords: 'meals menu orders stock food spending',
+  },
+  facilities: {
+    title: 'Facilities',
+    icon: Wrench,
+    roles: ['admin', 'student', 'teacher', 'parent'],
+    keywords: 'building maintenance repairs inspections',
+  },
+  eventsplus: {
+    title: 'Event planning',
+    icon: TicketCheck,
+    roles: ['admin', 'student', 'teacher', 'parent'],
+    keywords: 'volunteers registration budgets events',
+  },
+  lostfound: {
+    title: 'Lost & found',
+    icon: SearchCheck,
+    roles: ['admin', 'student'],
+    keywords: 'lost found item claim',
+  },
+  departments: {
+    title: 'Departments',
+    icon: Building2,
+    roles: ['admin', 'teacher'],
+    keywords: 'teacher collaboration reviews department head',
+  },
+  learningplans: {
+    title: 'Learning plans',
+    icon: FolderHeart,
+    roles: ['admin', 'student', 'teacher', 'parent'],
+    keywords: 'individual assistance special education progress goals accommodations',
+  },
+  enrollplus: {
+    title: 'Enrollment planning',
+    icon: UserRoundPlus,
+    roles: ['admin'],
+    keywords: 'waiting list waitlist promotions roll numbers seats capacity admission fees',
+  },
+  seating: { title: 'Exam seating', icon: LayoutGrid, roles: ['admin'], keywords: 'invigilators exam rooms' },
+  insights: {
+    title: 'Insights & planning',
+    icon: Sparkles,
+    roles: ['admin', 'student', 'teacher', 'parent', 'transporter'],
+    keywords: 'AI review patterns risk attendance forecasts optimize route planning textbooks grading',
+  },
+  renewals: {
+    title: 'Book renewals',
+    icon: BookMarked,
+    roles: ['admin', 'student'],
+    keywords: 'loan extension renew library',
+  },
+  bankmatch: {
+    title: 'Bank reconciliation',
+    icon: Landmark,
+    roles: ['admin'],
+    keywords: 'statement matching',
+  },
+  tills: { title: 'Cash handover', icon: Banknote, roles: ['admin'], keywords: 'cashier shift balancing' },
+  stocks: {
+    title: 'Stock counts',
+    icon: Boxes,
+    roles: ['admin'],
+    keywords: 'discrepancies physical stocktake inventory',
+  },
+  quotes: {
+    title: 'Compare quotations',
+    icon: ReceiptText,
+    roles: ['admin'],
+    keywords: 'supplier bidding award quotes',
+  },
+  paytools: {
+    title: 'Payroll transfers',
+    icon: WalletCards,
+    roles: ['admin'],
+    keywords: 'prorate payroll staff transfers',
+  },
+
   fleet: {
     title: 'Fleet & trips',
     icon: BusFront,
@@ -474,7 +606,7 @@ export const officePages = {
     title: 'Certificates',
     icon: Award,
     roles: ['admin'],
-    keywords: 'generate print issue awards',
+    keywords: 'generate print issue awards school completion certificate graduation',
   },
   excel: {
     title: 'Excel import & export',
@@ -582,6 +714,11 @@ export const adminGroups: { title: string; pages: Exclude<Page, 'activity'>[] }[
       'generate',
       'assessment',
       'checkin',
+      'labs',
+      'departments',
+      'learningplans',
+      'seating',
+      'insights',
     ],
   },
   {
@@ -597,11 +734,21 @@ export const adminGroups: { title: string; pages: Exclude<Page, 'activity'>[] }[
       'graduates',
       'idcards',
       'certificates',
+      'enrollplus',
     ],
   },
   {
     title: 'Staff',
-    pages: ['staffattendance', 'personnel', 'payroll', 'payouts', 'leave', 'recruitment', 'substitutes'],
+    pages: [
+      'staffattendance',
+      'personnel',
+      'payroll',
+      'payouts',
+      'leave',
+      'recruitment',
+      'substitutes',
+      'paytools',
+    ],
   },
   {
     title: 'Finance',
@@ -615,6 +762,9 @@ export const adminGroups: { title: string; pages: Exclude<Page, 'activity'>[] }[
       'approvals',
       'budgets',
       'wallet',
+      'bankmatch',
+      'tills',
+      'quotes',
     ],
   },
   {
@@ -631,9 +781,22 @@ export const adminGroups: { title: string; pages: Exclude<Page, 'activity'>[] }[
       'hostel',
       'visitors',
       'studentlife',
+      'gate',
+      'shifts',
+      'helpdesk',
+      'sports',
+      'canteen',
+      'facilities',
+      'eventsplus',
+      'lostfound',
+      'renewals',
+      'stocks',
     ],
   },
-  { title: 'Family support', pages: ['wellbeing', 'concerns', 'consents', 'alerts', 'safety'] },
+  {
+    title: 'Family support',
+    pages: ['wellbeing', 'concerns', 'consents', 'alerts', 'safety', 'safeguarding', 'followups'],
+  },
   {
     title: 'Administration',
     pages: [
@@ -789,6 +952,7 @@ export interface State
   }
   branding?: Branding
   familyWork?: { studentId: string; coursework: Coursework[]; submissions: Submission[] }[]
+  extras?: Record<string, any>
   demo: boolean
   sessionExpiresAt?: number
   user: User | null
@@ -905,6 +1069,7 @@ export function accessible(user: User, kind: Page) {
   if (user.role === 'transporter')
     return kind === 'dashboard' || (isOfficePage(kind) && officePages[kind].roles.includes(user.role))
   if (user.pages) return ['security', 'mobile', 'dashboard'].includes(kind) || user.pages.includes(kind)
+  if (kind === 'paytools') return false
   if (isOfficePage(kind)) return officePages[kind].roles.includes(user.role)
   if (isPortalPage(kind)) return portalPages[kind].roles.includes(user.role)
   if (isManagementPage(kind) || kind === 'activity' || kind === 'parents' || kind === 'teachers')

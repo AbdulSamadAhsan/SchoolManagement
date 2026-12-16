@@ -25,6 +25,7 @@ interface Published extends Content {
   publishedAt: string
 }
 interface PublicData {
+  fee?: { amountMinor: number; currency: string }
   content: Published | null
   open: boolean
   revision: number
@@ -113,6 +114,12 @@ function Application({ data, demo }: { data: PublicData; demo: boolean }) {
             documents.
           </p>
           <strong>{receipt}</strong>
+          {data.fee && (
+            <p>
+              Open Track application to pay your application fee of {data.fee.currency}{' '}
+              {(data.fee.amountMinor / 100).toFixed(2)} by card.
+            </p>
+          )}
           {tracker}
           <a href="#website" className="text-btn">
             Back to school website
@@ -139,6 +146,14 @@ function Application({ data, demo }: { data: PublicData; demo: boolean }) {
               {data.content?.instructions ||
                 'Submit one application per student. A parent or guardian should complete this form.'}
             </p>
+            {data.fee && (
+              <p>
+                <b>
+                  Application fee · {data.fee.currency} {(data.fee.amountMinor / 100).toFixed(2)}
+                </b>{' '}
+                — Pay by card after submitting, before enrollment.
+              </p>
+            )}
             {tracker}
           </header>
           <SubmitForm

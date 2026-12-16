@@ -1,0 +1,200 @@
+.clp {
+  --clp-pad: clamp(16px, 2vw, 26px);
+  overflow-wrap: anywhere;
+}
+.clp .page-head,
+.clp-bar,
+.clp-line,
+.clp-title,
+.clp-actions,
+.clp-tabs,
+.clp-progress,
+.clp-progress > div:last-child,
+.clp-history summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.clp .page-head,
+.clp-bar,
+.clp-line,
+.clp-progress {
+  justify-content: space-between;
+}
+.clp-bar,
+.clp-section {
+  padding: var(--clp-pad);
+}
+.clp-section {
+  border-top: 1px solid var(--line);
+}
+.clp-bar select {
+  width: auto;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+.clp-bar .filter-search {
+  display: flex;
+  max-width: 100%;
+}
+.clp-section small {
+  display: block;
+  color: var(--sub);
+  margin-top: 4px;
+}
+.clp-section p {
+  margin: 8px 0;
+  white-space: pre-wrap;
+  line-height: 1.6;
+  color: var(--text);
+  font-size: 14px;
+}
+.clp-tag {
+  padding: 5px 10px;
+  font-weight: 650;
+  font-size: 12px;
+  border-radius: 8px;
+}
+.clp-title {
+  flex-wrap: nowrap;
+}
+.clp-title .entry-icon {
+  width: 40px;
+  height: 40px;
+  flex: none;
+}
+.clp-actions button,
+.clp-section .secondary {
+  min-height: 36px;
+  padding: 7px 12px;
+  font-size: 13px;
+}
+.clp-actions:not(:empty),
+.clp-tabs,
+.clp-history {
+  margin-top: 16px;
+}
+.clp-bar .clp-actions:not(:empty) {
+  margin: 0;
+}
+.clp-tabs button {
+  padding: 9px 12px;
+  border-radius: 9px;
+  gap: 7px;
+  font-weight: 600;
+  color: var(--sub);
+  font-size: 14px;
+}
+.clp-tabs button[aria-pressed='true'],
+.clp-tabs button:hover {
+  color: var(--green);
+  background: #e5f6ed;
+}
+.clp-timeline > div {
+  border-left: 3px solid #b1dfd1;
+  padding: 3px 14px;
+  margin: 15px 0;
+  font-size: 14px;
+}
+.clp-timeline p {
+  margin-bottom: 0;
+}
+.clp-history summary {
+  color: var(--green);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  width: fit-content;
+}
+.clp-history[open] summary {
+  text-decoration: underline;
+}
+.clp-progress {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+}
+.clp-progress progress {
+  width: 108px;
+  height: 9px;
+  accent-color: var(--green);
+}
+.clp-progress small {
+  margin-top: 0;
+}
+.clp-support,
+.clp-pair {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.clp-support {
+  margin-top: 16px;
+  padding: 16px;
+  background: var(--faint);
+  border-radius: 12px;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+}
+.clp-support p {
+  margin-bottom: 0;
+}
+.clp-writing {
+  width: 100%;
+  background: white;
+  color: var(--text);
+  font: inherit;
+  font-weight: 430;
+  border: 1px solid #dae1e1;
+  border-radius: 10px;
+  margin-top: 7px;
+  padding: 10px 12px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.clp-people {
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 14px;
+  min-width: 0;
+  max-height: 190px;
+  overflow: auto;
+}
+.clp-people legend {
+  font-size: 14px;
+  font-weight: 650;
+  padding: 0 4px;
+}
+.form-body .clp-people label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  font-weight: 450;
+  padding: 5px 0;
+}
+.form-body .clp-people label input {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--green);
+}
+@media (max-width: 620px) {
+  .clp-support,
+  .clp-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .clp-tabs {
+    gap: 4px;
+  }
+  .clp-tabs button {
+    padding: 8px;
+    font-size: 13px;
+  }
+  .clp-tabs svg {
+    display: none;
+  }
+}

@@ -60,6 +60,9 @@ async function pdf(bytes: Uint8Array) {
 export async function extract(id: string) {
   const { name, data } = await request<{ name: string; data: string }>('files/' + id)
   const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
+  return extractBytes(name, bytes)
+}
+export async function extractBytes(name: string, bytes: Uint8Array) {
   const text = /\.(txt|csv)$/i.test(name)
     ? new TextDecoder().decode(bytes)
     : /\.pdf$/i.test(name)

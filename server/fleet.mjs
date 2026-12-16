@@ -1,3 +1,4 @@
+import { requireDeparture } from './shift-safety.mjs'
 import * as traffic from './traffic.mjs'
 import { delegation } from './control.mjs'
 import { transporterRouteIds } from './connect.mjs'
@@ -224,7 +225,7 @@ function routeView(db, user, route, alerts) {
     .all(route.id, days(-90))
   const row = db
     .prepare(
-      'SELECT b.id,b.latitude lat,b.longitude lon,b.updatedAt,b.startedAt,b.accuracy,f.leg FROM bus_positions b LEFT JOIN fleet_sessions f ON f.tripId=b.id WHERE b.routeId=?',
+      'SELECT b.id,b.latitude lat,b.longitude lon,b.updatedAt,b.startedAt,b.accuracy,f.leg FROM current_bus_positions b LEFT JOIN fleet_sessions f ON f.tripId=b.id WHERE b.routeId=?',
     )
     .get(route.id)
   const expires = row ? Math.min(row.startedAt + 7200000, row.updatedAt + 75000) : 0
@@ -287,7 +288,7 @@ function routeView(db, user, route, alerts) {
     : db
         .prepare(
           `SELECT f.tripId,f.leg,f.started,coalesce(b.updatedAt,f.lastFix) lastFix,f.arrivals,f.pickups,f.dropoffs
-    FROM fleet_sessions f LEFT JOIN bus_positions b ON b.id=f.tripId WHERE f.routeId=? AND f.started>=? ORDER BY f.started DESC`,
+    FROM fleet_sessions f LEFT JOIN current_bus_positions b ON b.id=f.tripId WHERE f.routeId=? AND f.started>=? ORDER BY f.started DESC`,
         )
         .all(route.id, Date.parse(days(-90)))
   return {
@@ -314,7 +315,9 @@ function routeView(db, user, route, alerts) {
 export async function updateTraffic(db, id, send) {
   if (!traffic.trafficEnabled(db)) return
   const leg = db
-    .prepare('SELECT f.leg FROM bus_positions b JOIN fleet_sessions f ON b.id=f.tripId WHERE b.routeId=?')
+    .prepare(
+      'SELECT f.leg FROM current_bus_positions b JOIN fleet_sessions f ON b.id=f.tripId WHERE b.routeId=?',
+    )
     .get(id)?.leg
   if (!leg) return
   const route = routeView(db, { role: 'admin' }, { id }, [])
@@ -484,6 +487,12 @@ function record(db, user, { routeId, day, leg, studentId, stopId }, status) {
 
 // Called in dispatch's transaction after assignment, trip and event validation.
 export function confirmDispatch(db, user, routeId, leg, studentId, stopId) {
+  requireDeparture(
+    db,
+    routeId,
+    db.prepare('SELECT vehicleId FROM routes WHERE id=?').get(routeId)?.vehicleId,
+    leg,
+  )
   record(db, user, { routeId, leg, studentId, stopId, day: date() }, 'confirmed')
 }
 
@@ -629,6 +638,11 @@ export function edit(db, user, method, collection, id, input) {
     check(validDate(day) >= date() && (parent || day === date()), 'Choose a valid trip date.')
     if (!parent)
       check(input.vehicleId === route.vehicleId && route.vehicleId, 'Check the current vehicle.', 409)
+    if (user.role === 'transporter') {
+      const shift = db.prepare('SELECT leg FROM active_shifts WHERE routeId=?').get(route.id)
+      check(!shift || shift.leg === leg, 'This trip is outside your shift.', 403)
+    }
+    if (action === 'confirm') requireDeparture(db, route.id, route.vehicleId, leg)
     if (action === 'close') return closeTrip(db, user, route, day, leg)
     check(
       (parent ? ['cancel', 'restore'] : ['confirm', 'no-show', 'restore']).includes(action),

@@ -38,6 +38,10 @@ export const schema = `
       CHECK(status IN ('Requested','Scheduled','Completed','Cancelled')),
     revision INTEGER NOT NULL DEFAULT 1
   );
+  CREATE TABLE IF NOT EXISTS counselor_duration(
+    appointmentId INTEGER PRIMARY KEY REFERENCES counselor_appointments(id) ON DELETE CASCADE,
+    minutes INTEGER NOT NULL CHECK(minutes BETWEEN 15 AND 120)
+  );
   CREATE INDEX IF NOT EXISTS appointments_student ON counselor_appointments(studentId);
   CREATE INDEX IF NOT EXISTS appointments_schedule ON counselor_appointments(startsAt) WHERE status='Scheduled';
   CREATE TABLE IF NOT EXISTS counselor_notes (
@@ -94,8 +98,8 @@ function counseling(db, user, staff) {
   const appointments = db
     .prepare(
       `
-    SELECT a.id,a.studentId,a.requested,a.topic,a.startsAt,a.place,a.status,a.revision,c.name AS counselor
-    FROM counselor_appointments a LEFT JOIN users c ON a.counselorId=c.id
+    SELECT a.id,a.studentId,a.requested,a.topic,a.startsAt,a.place,a.status,a.revision,c.name AS counselor,coalesce(d.minutes,30) duration
+    FROM counselor_appointments a LEFT JOIN users c ON a.counselorId=c.id LEFT JOIN counselor_duration d ON d.appointmentId=a.id
     WHERE ${staff ? "a.status='Requested' OR a.counselorId=?" : 'a.studentId=?'}
     ORDER BY a.startsAt,a.requested`,
     )
@@ -148,7 +152,7 @@ function student(db, input) {
   check(db.prepare("SELECT 1 FROM users WHERE role='student' AND id=?").get(id), 'Student unavailable.', 404)
   return id
 }
-function medication(db, user, input, now, author) {
+export function medication(db, user, input, now, author, slotId) {
   const { action, id } = input
   const plan = db.prepare('SELECT * FROM clinic_medications WHERE id=?').get(id)
   if (user.role === 'parent') {
@@ -179,12 +183,29 @@ function medication(db, user, input, now, author) {
       'Current parental approval is required.',
       409,
     )
-    db.prepare('INSERT INTO clinic_doses(medicationId,time,author,detail) VALUES(?,?,?,?)').run(
-      id,
-      now,
-      author,
-      field(input.detail, 'Dose given', true, 250),
-    )
+    if (!slotId)
+      check(
+        !db
+          .prepare(
+            'SELECT 1 FROM clinic_schedule WHERE medicationId=? AND doseId IS NULL AND skipped IS NULL',
+          )
+          .get(id),
+        'Use the medication schedule to record this dose.',
+        409,
+      )
+    const dose = db
+      .prepare('INSERT INTO clinic_doses(medicationId,time,author,detail) VALUES(?,?,?,?)')
+      .run(id, now, author, field(input.detail, 'Dose given', true, 250))
+    if (slotId)
+      check(
+        db
+          .prepare(
+            'UPDATE clinic_schedule SET doseId=? WHERE id=? AND medicationId=? AND doseId IS NULL AND skipped IS NULL AND due<=?',
+          )
+          .run(dose.lastInsertRowid, slotId, id, now).changes,
+        'Scheduled dose unavailable.',
+        409,
+      )
     db.prepare('UPDATE clinic_medications SET revision=revision+1 WHERE id=?').run(id)
   } else {
     const stop = action === 'stop'
@@ -201,7 +222,7 @@ function medication(db, user, input, now, author) {
   }
 }
 
-function appointment(db, user, input, now) {
+export function appointment(db, user, input, now) {
   const { action, id } = input
   const studentView = user.role === 'student'
   if (action === 'request') {
@@ -249,25 +270,39 @@ function appointment(db, user, input, now) {
       Number.isFinite(ms) && start.length === 24 && new Date(ms).toISOString() === start && start > now,
       'Choose a future appointment time.',
     )
-    const offset = (n) => new Date(ms + n * 60000).toISOString()
+    const duration =
+      input.duration ??
+      (id
+        ? db.prepare('SELECT minutes FROM counselor_duration WHERE appointmentId=?').get(id)?.minutes
+        : undefined) ??
+      30
+    check(
+      Number.isInteger(duration) && duration >= 15 && duration <= 120 && duration % 5 === 0,
+      'Choose 15–120 minutes in steps of 5.',
+    )
     check(
       !db
         .prepare(
-          `SELECT 1 FROM counselor_appointments WHERE status='Scheduled' AND id<>?
-      AND (studentId=? OR counselorId=?) AND startsAt>? AND startsAt<?`,
+          `SELECT 1 FROM counselor_appointments a LEFT JOIN counselor_duration d ON d.appointmentId=a.id
+      WHERE a.status='Scheduled' AND a.id<>? AND (a.studentId=? OR a.counselorId=?)
+      AND round(unixepoch(a.startsAt,'subsec')*1000)+coalesce(d.minutes,30)*60000>? AND a.startsAt<?`,
         )
-        .get(id ?? 0, studentId, user.id, offset(-30), offset(30)),
-      'The student or counselor has another appointment during this half hour.',
+        .get(id ?? 0, studentId, user.id, ms, new Date(ms + duration * 60000).toISOString()),
+      'The student or counselor has another appointment during this time.',
       409,
     )
+    let savedId = id
     if (current)
       db.prepare(
         "UPDATE counselor_appointments SET counselorId=?,startsAt=?,place=?,status='Scheduled',revision=revision+1 WHERE id=?",
       ).run(user.id, start, place, id)
     else
-      db.prepare(
-        "INSERT INTO counselor_appointments(studentId,requested,topic,counselorId,startsAt,place,status) VALUES(?,?,'',?,?,?,'Scheduled')",
-      ).run(studentId, now, user.id, start, place)
+      savedId = db
+        .prepare(
+          "INSERT INTO counselor_appointments(studentId,requested,topic,counselorId,startsAt,place,status) VALUES(?,?,'',?,?,?,'Scheduled')",
+        )
+        .run(studentId, now, user.id, start, place).lastInsertRowid
+    db.prepare('INSERT OR REPLACE INTO counselor_duration VALUES(?,?)').run(savedId, duration)
   } else {
     if (action === 'complete')
       check(

@@ -186,6 +186,11 @@ export async function edit(db, user, method, collection, id, input) {
   if (collection === 'transferspay') {
     if (method === 'POST' && !id && input.action === 'run') {
       if (input.confirmed !== true) throw new RequestError('Confirm the scheduled transfers first.')
+      if (input.mode !== undefined) {
+        const config = readPayouts(db)
+        if (config.mode !== input.mode || config.currency !== input.currency)
+          conflict('Check the payout configuration before processing transfers.')
+      }
       return runDue(db)
     }
     return transaction(db, () => schedule(db, user, method, id, input))

@@ -252,3 +252,46 @@ test('retakes are opt-in, capped and immutable, retain attempt history and relea
   assert.equal(family[0].answers, undefined)
   assert.throws(() => submit([0, 1], 'STU-002', { attemptNumber: 2 }), { status: 409 })
 })
+
+test('mixed questions preserve private shuffled drafts, match text and require exact selections', (t) => {
+  const { read, create, update, submit } = setup(t)
+  const multi = {
+    type: 'multiple',
+    prompt: 'Even numbers?',
+    choices: ['1', '2', '4'],
+    correct: [1, 2],
+    points: 3,
+  }
+  const short = { type: 'short', prompt: 'Capital of India?', correct: 'New Delhi', points: 2 }
+  for (const correct of [[1], [1, 1], [1, 3], ['1', 2]])
+    assert.throws(() => create({ questions: [{ ...multi, correct }] }), { status: 400 })
+  assert.throws(() => create({ questions: [{ ...short, correct: ' ' }] }), { status: 400 })
+  create({ questions: [multi, short], status: 'open', shuffle: true })
+  const student = 'STU-001'
+  const questions = read(student)[0].questions
+  assert.doesNotMatch(JSON.stringify(questions), /correct|Delhi/)
+  const answers = (id, choice, text) => read(id)[0].questions.map((q) => (q.type === 'short' ? text : choice))
+  for (const invalid of [[1, 1], [1, 4], [], 1, '1'])
+    assert.throws(() => submit(answers(student, invalid, 'ok')), { status: 400 })
+  assert.throws(() => submit(answers(student, [1], '   ')), { status: 400 })
+  const partial = answers(student, [2], null)
+  submit(partial, student, { action: 'save' })
+  assert.deepEqual(read(student)[0].draft.answers, partial)
+  const correct = answers(student, [2, 1], ' new   DELHI ')
+  submit(correct, student, { draftRevision: 1 })
+  submit(answers('STU-002', [0, 1, 2], 'Delhi'), 'STU-002')
+  assert.deepEqual(
+    read()[0]
+      .attempts.map((a) => a.score)
+      .sort(),
+    [0, 5],
+  )
+  assert.equal(read(student)[0].attempts[0].earned, undefined)
+  update({ status: 'released', revision: 1 })
+  assert.deepEqual(read(student)[0].attempts[0].answers, correct)
+  assert.deepEqual(
+    read(student)[0].attempts[0].earned,
+    questions.map((q) => q.points),
+  )
+  assert.equal(read('PAR-001')[0].attempts[0].earned, undefined)
+})

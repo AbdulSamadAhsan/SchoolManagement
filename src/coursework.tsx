@@ -1,7 +1,7 @@
 import { FileLink, useUpload, workFiles, type WorkItem } from './work-files'
 import { Rubrics, RubricManager, RubricResult, RubricScore, rubricInput, type Assessment } from './studio'
 import { SimilarityCheck } from './faculty-similarity'
-import { createContext, useContext, useState } from 'react'
+import { createContext, useContext, useState, useRef, useEffect } from 'react'
 import {
   BookOpen,
   CalendarDays,
@@ -24,6 +24,9 @@ export interface Coursework extends WorkItem {
   teacherId: string
   teacherName: string
   hasSubmissions?: boolean
+  classDueDate?: string
+  extensions?: { studentId: string; dueDate: string }[]
+  schedule?: { seriesId?: string; publishDate: string; cadence: number; occurrence: number; total: number }
   type: 'homework' | 'assignment' | 'material'
   sessionId: string
   subjectId: string
@@ -71,7 +74,7 @@ const kinds = {
 type Kind = keyof typeof kinds
 type Dialog =
   | { view: 'editor'; type: Kind; entry?: Coursework }
-  | { view: 'read' | 'delete' | 'submissions'; entry: Coursework }
+  | { view: 'read' | 'delete' | 'submissions' | 'deadline' | 'stopSeries'; entry: Coursework }
   | { view: 'submit'; entry: Coursework; response?: Submission }
 
 function Attachment({ entry }: { entry: WorkItem }) {
@@ -118,7 +121,14 @@ function Editor({
   )
   const instructions = type !== 'material'
   const { attachment, fileError, encodeFiles, field } = useUpload(entry, instructions)
-  const locked = !!entry?.hasSubmissions
+  const locked = !!entry?.hasSubmissions || !!entry?.schedule
+  const [cadence, setCadence] = useState(0)
+  const [total, setTotal] = useState(4)
+  const [due, setDue] = useState(entry?.dueDate || '')
+  const last =
+    due && cadence && total >= 2 && total <= 52
+      ? new Date(Date.parse(due) + 86400000 * cadence * (total - 1)).toISOString().slice(0, 10)
+      : ''
   async function save(data: FormData) {
     const details = String(data.get('details')).trim()
     if (!details && !attachment) throw new Error('Add written details or attach a file.')
@@ -132,7 +142,8 @@ function Editor({
         title: data.get('title'),
         details,
         dueDate: data.get('dueDate'),
-        files: await encodeFiles(),
+        files: cadence ? [] : await encodeFiles(),
+        schedule: cadence ? { cadence, total } : undefined,
         revision: entry?.revision,
       },
       entry ? 'PATCH' : 'POST',
@@ -146,7 +157,7 @@ function Editor({
         submit={entry ? 'Save changes' : 'Publish'}
         close={close}
         onSave={save}
-        disabled={!!fileError}
+        disabled={!!fileError || (!!last && last > session.endDate)}
       >
         <label>
           Title
@@ -198,7 +209,11 @@ function Editor({
             </select>
           </label>
         </div>
-        {locked && <small>Class and subject are locked because students have submitted work.</small>}
+        {entry?.schedule ? (
+          <small>Changes apply to this occurrence only.</small>
+        ) : (
+          locked && <small>Class and subject are locked because students have submitted work.</small>
+        )}
         {instructions && (
           <label>
             Due date
@@ -206,11 +221,62 @@ function Editor({
               type="date"
               name="dueDate"
               required
-              min={session.startDate}
+              min={
+                entry?.schedule && entry.schedule.occurrence > 1
+                  ? entry.schedule.publishDate
+                  : session.startDate
+              }
               max={session.endDate}
-              defaultValue={entry?.dueDate || ''}
+              value={due}
+              onChange={(e) => setDue(e.target.value)}
             />
           </label>
+        )}
+        {!entry && type === 'homework' && (
+          <>
+            <div className="cw-pair">
+              <label>
+                Repeat homework
+                <select
+                  aria-label="Repeat homework"
+                  value={cadence}
+                  disabled={attachment}
+                  onChange={(e) => setCadence(Number(e.target.value))}
+                >
+                  <option value={0}>Once</option>
+                  <option value={1}>Daily</option>
+                  <option value={7}>Weekly</option>
+                  <option value={14}>Every two weeks</option>
+                </select>
+              </label>
+              {!!cadence && (
+                <label>
+                  Total occurrences
+                  <input
+                    type="number"
+                    min={2}
+                    max={52}
+                    required
+                    value={total || ''}
+                    onChange={(e) => setTotal(Number(e.target.value))}
+                  />
+                </label>
+              )}
+            </div>
+            {!!cadence && (
+              <small>
+                First post publishes now. Each following post opens the day after the previous deadline, at
+                midnight UTC. {last && 'Last deadline · ' + displayDate(last) + '. '}Add files to individual
+                posts after scheduling.
+              </small>
+            )}
+            {!!last && last > session.endDate && (
+              <small className="danger" role="alert">
+                The last deadline must be on or before {displayDate(session.endDate)}.
+              </small>
+            )}
+            {attachment && <small>Remove attachments to set a repeating schedule.</small>}
+          </>
         )}
         <label>
           {instructions ? 'Instructions' : 'Details'}
@@ -226,9 +292,9 @@ function Editor({
             }
           />
         </label>
-        {field}
+        {!cadence && field}
         <small>
-          Add written details or a file for{' '}
+          {cadence ? 'Schedule homework' : 'Add written details or a file'} for{' '}
           {linked.find((c) => c.id === classId)?.name || 'the selected class'}.
         </small>
       </SubmitForm>
@@ -455,47 +521,232 @@ function Review({
   )
 }
 
+function Deadline({
+  school,
+  entry,
+  write,
+  close,
+}: {
+  school: School
+  entry: Coursework
+  write: Write
+  close: () => void
+}) {
+  const { students, session } = school.teaching!
+  const roster = students.filter((s) => s.classId === entry.classId).sort(compare)
+  const [studentId, choose] = useState('')
+  const [reset, setReset] = useState(false)
+  const deadline = entry.extensions?.find((x) => x.studentId === studentId)
+  const first = new Date(Date.parse(entry.dueDate!) + 86400000).toISOString().slice(0, 10)
+  return (
+    <Modal title="Individual deadlines" close={close}>
+      <SubmitForm
+        close={close}
+        submit={reset ? 'Remove extension' : 'Save deadline'}
+        disabled={!roster.length || (first > session.endDate && !reset)}
+        onSave={async (form) => {
+          await write(
+            'coursework/' + entry.id,
+            {
+              revision: entry.revision,
+              action: 'deadline',
+              studentId,
+              dueDate: reset ? null : form.get('dueDate'),
+            },
+            'PATCH',
+            reset ? 'Extension removed' : 'Deadline saved',
+          )
+          close()
+        }}
+      >
+        <h3>{entry.title}</h3>
+        <small>
+          Class deadline · {displayDate(entry.dueDate!)}. An extension changes this student's reminders and
+          late status.
+        </small>
+        {roster.length ? (
+          <label>
+            Student
+            <select
+              aria-label="Student"
+              required
+              value={studentId}
+              onChange={(e) => {
+                choose(e.target.value)
+                setReset(false)
+              }}
+            >
+              <option value="">Choose a student</option>
+              {roster.map((person) => {
+                const extension = entry.extensions?.find((x) => x.studentId === person.id)
+                return (
+                  <option key={person.id} value={person.id}>
+                    {person.name} · {person.id}
+                    {extension && ' · ' + displayDate(extension.dueDate)}
+                  </option>
+                )
+              })}
+            </select>
+          </label>
+        ) : (
+          <p>No students are enrolled in this class.</p>
+        )}
+        {first > session.endDate ? (
+          <small>There are no later dates in this session.</small>
+        ) : (
+          !reset && (
+            <label>
+              Extended due date
+              <input
+                type="date"
+                required
+                name="dueDate"
+                min={first}
+                max={session.endDate}
+                key={studentId}
+                defaultValue={deadline?.dueDate}
+              />
+            </label>
+          )
+        )}
+        {deadline && (
+          <button className="text-btn" type="button" onClick={() => setReset(!reset)}>
+            {reset ? 'Keep extension' : 'Restore class deadline'}
+          </button>
+        )}
+      </SubmitForm>
+    </Modal>
+  )
+}
+
+interface WorkDraft {
+  courseworkId: string
+  details: string
+  revision: number
+  savedAt: string
+}
 function SubmitWork({
   entry,
   response,
   write,
   close,
+  draft,
 }: {
   entry: Coursework
   response?: Submission
   write: Write
   close: () => void
+  draft?: WorkDraft
 }) {
   const { attachment, fileError, encodeFiles, field } = useUpload(response)
   const late = entry.dueDate && currentDay() > entry.dueDate
+  const [saved, setSaved] = useState(draft)
+  const previous = saved?.details ?? response?.details ?? ''
+  const [answer, setAnswer] = useState(previous)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [retry, setRetry] = useState(false)
+  const inFlight = useRef(false)
+  const changed = answer !== previous
+  const draftRevision = saved?.revision ?? 0
+  async function saveDraft(exit = false) {
+    if (inFlight.current) return
+    if (!changed) {
+      if (exit) close()
+      return
+    }
+    inFlight.current = true
+    setBusy(true)
+    setRetry(false)
+    setError('')
+    try {
+      const target = response ? { revision: response.revision } : { courseworkId: entry.id }
+      await write(
+        response ? 'submissions/' + response.id : 'submissions',
+        { ...target, details: answer, action: 'save', draftRevision },
+        response ? 'PATCH' : 'POST',
+      )
+      setSaved({
+        courseworkId: entry.id,
+        details: answer,
+        revision: draftRevision + 1,
+        savedAt: new Date().toISOString(),
+      })
+      if (exit) close()
+    } catch (err) {
+      const failure = err as Error & { status?: number }
+      const again =
+        !failure.status || failure.status >= 500 || failure.message.startsWith('A record changed while')
+      setError(again ? 'Autosave interrupted. Keep this page open while we retry.' : failure.message)
+      setRetry(again)
+    } finally {
+      setBusy(false)
+      inFlight.current = false
+    }
+  }
+  useEffect(() => {
+    if (!changed && !busy) return
+    function warn(event: BeforeUnloadEvent) {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [changed, busy])
+  useEffect(() => {
+    if (!changed || busy || (error && !retry)) return
+    const flush = () => void saveDraft()
+    const hidden = () => {
+      if (document.hidden) flush()
+    }
+    const timer = window.setTimeout(flush, retry ? 5000 : 700)
+    document.addEventListener('visibilitychange', hidden)
+    window.addEventListener('online', flush)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', hidden)
+      window.removeEventListener('online', flush)
+    }
+  }, [answer, saved, busy, error, retry, changed])
+  function cancel() {
+    if (!inFlight.current && (!changed || window.confirm('Discard unsaved changes?'))) close()
+  }
   async function submit(data: FormData) {
     const details = String(data.get('details')).trim()
     if (!details && !attachment) throw new Error('Write your answer or attach a file.')
-    const body = { details, files: await encodeFiles() }
-    if (response) {
-      await write(
-        'submissions/' + response.id,
-        { ...body, revision: response.revision },
-        'PATCH',
-        'Submission updated',
-      )
-    } else {
-      await write(
-        'submissions',
-        { ...body, courseworkId: entry.id },
-        'POST',
-        kinds[entry.type].label + ' submitted',
-      )
+    if (inFlight.current) return
+    inFlight.current = true
+    setBusy(true)
+    try {
+      const body = { details, files: await encodeFiles(), draftRevision }
+      if (response) {
+        await write(
+          'submissions/' + response.id,
+          { ...body, revision: response.revision },
+          'PATCH',
+          'Submission updated',
+        )
+      } else {
+        await write(
+          'submissions',
+          { ...body, courseworkId: entry.id },
+          'POST',
+          kinds[entry.type].label + ' submitted',
+        )
+      }
+      close()
+    } finally {
+      inFlight.current = false
+      setBusy(false)
     }
-    close()
   }
   return (
-    <Modal title={response ? 'Edit submission' : 'Submit ' + entry.type} close={close} wide>
+    <Modal title={response ? 'Edit submission' : 'Submit ' + entry.type} close={cancel} wide>
       <SubmitForm
         submit={response ? 'Update submission' : 'Submit work'}
         onSave={submit}
-        close={close}
-        disabled={!!fileError}
+        close={cancel}
+        disabled={!!fileError || busy}
       >
         <div className="cw-read">
           <h2>{entry.title}</h2>
@@ -520,10 +771,39 @@ function SubmitWork({
             className="cw-notes"
             rows={5}
             maxLength={5000}
-            defaultValue={response?.details}
+            value={answer}
+            onChange={(e) => setAnswer(e.target.value)}
             placeholder="Write your answer or attach a file below."
           />
         </label>
+        <div>
+          <small aria-live="polite">
+            {busy
+              ? 'Saving…'
+              : changed
+                ? 'Unsaved changes'
+                : saved
+                  ? 'Draft saved · ' + new Date(saved.savedAt).toLocaleTimeString()
+                  : 'Autosave is on'}
+          </small>
+          <small>
+            Only you can see draft text. Attachments are sent when you submit and must be selected again if
+            you leave.
+          </small>
+          {error && (
+            <small className="danger" role="alert">
+              {error}
+            </small>
+          )}
+          <button
+            type="button"
+            className="text-btn"
+            disabled={busy || (!changed && !saved)}
+            onClick={() => saveDraft(true)}
+          >
+            Save draft and exit
+          </button>
+        </div>
         {field}
         {response && (
           <small>Updating replaces your previous submission and changes its submission time.</small>
@@ -537,6 +817,9 @@ function Feed({ school, write, materials }: Actions & { materials: boolean }) {
   const teacher = school.user.role === 'teacher'
   const student = school.user.role === 'student'
   const child = useContext(ChildContext)
+  const drafts: WorkDraft[] = school.extras?.classplus?.drafts || []
+  const draftOf = (entry: Coursework) => drafts.find((d) => d.courseworkId === entry.id)
+  const scheduled = (entry: Coursework) => !!entry.schedule && entry.schedule.publishDate > currentDay()
   const byEntry = new Map<string, Submission[]>()
   for (const response of school.submissions || []) {
     if (!teacher && response.studentId !== (child || school.user.id)) continue
@@ -569,7 +852,7 @@ function Feed({ school, write, materials }: Actions & { materials: boolean }) {
           className={response ? 'secondary' : 'primary'}
           onClick={() => show({ view: 'submit', entry, response })}
         >
-          {response ? 'Edit submission' : 'Submit ' + entry.type}
+          {draftOf(entry) ? 'Resume draft' : response ? 'Edit submission' : 'Submit ' + entry.type}
         </button>
       )
     }
@@ -607,7 +890,11 @@ function Feed({ school, write, materials }: Actions & { materials: boolean }) {
           .toLowerCase()
           .includes(query.trim().toLowerCase()),
     )
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .sort(
+      (a, b) =>
+        Number(scheduled(a)) - Number(scheduled(b)) ||
+        (scheduled(a) ? a.createdAt.localeCompare(b.createdAt) : b.createdAt.localeCompare(a.createdAt)),
+    )
   const canCreate = teacher && !!school.teaching && !!subjects.length && !!classes.length
   const filtered = !!(subject || group || query)
   const newTypes: Kind[] = materials ? ['material'] : ['homework', 'assignment']
@@ -717,19 +1004,38 @@ function Feed({ school, write, materials }: Actions & { materials: boolean }) {
               <div className="cw-tags">
                 <span className={'tone ' + tone}>{label}</span>
                 {describe(entry)}
+                {entry.schedule && (
+                  <span className="tone blue">
+                    {entry.schedule.cadence === 1
+                      ? 'Daily'
+                      : entry.schedule.cadence === 7
+                        ? 'Weekly'
+                        : 'Every two weeks'}{' '}
+                    · {entry.schedule.occurrence} of {entry.schedule.total}
+                  </span>
+                )}
               </div>
               <button className="cw-title" onClick={read}>
                 {entry.title}
               </button>
               <small>
-                {!teacher && entry.teacherName + ' · '}Published{' '}
+                {!teacher && entry.teacherName + ' · '}
+                {scheduled(entry) ? 'Scheduled for' : 'Published'}{' '}
                 {new Date(entry.createdAt).toLocaleDateString('en-GB', {
                   day: 'numeric',
                   month: 'short',
                   year: 'numeric',
+                  timeZone: 'UTC',
                 })}
               </small>
               {entry.dueDate && <Due date={entry.dueDate} />}
+              {entry.classDueDate && <small>Extended from {displayDate(entry.classDueDate)}</small>}
+              {!!entry.extensions?.length && <small>Individual deadlines · {entry.extensions.length}</small>}
+              {student && draftOf(entry) && !submissions(entry)[0]?.feedback && (
+                <small>
+                  Private draft · <Timestamp value={draftOf(entry)!.savedAt} />
+                </small>
+              )}
               {entry.details && <p>{entry.details}</p>}
               <Attachment entry={entry} />
               {(student || child) && submissions(entry)[0] && (
@@ -756,6 +1062,19 @@ function Feed({ school, write, materials }: Actions & { materials: boolean }) {
                   <Pencil />
                   Edit {entry.type}
                 </button>
+                {entry.dueDate && (
+                  <button onClick={() => show({ view: 'deadline', entry })}>
+                    <CalendarDays />
+                    Individual deadlines
+                  </button>
+                )}
+                {entry.schedule &&
+                  rows.some((w) => w.schedule?.seriesId === entry.schedule?.seriesId && scheduled(w)) && (
+                    <button onClick={() => show({ view: 'stopSeries', entry })}>
+                      <Trash2 />
+                      Cancel future posts
+                    </button>
+                  )}
                 <button
                   disabled={!!entry.hasSubmissions}
                   className="danger"
@@ -785,7 +1104,13 @@ function Feed({ school, write, materials }: Actions & { materials: boolean }) {
         />
       )}
       {dialog?.view === 'submit' && student && (
-        <SubmitWork entry={dialog.entry} response={dialog.response} write={write} close={close} />
+        <SubmitWork
+          draft={draftOf(dialog.entry)}
+          entry={dialog.entry}
+          response={dialog.response}
+          write={write}
+          close={close}
+        />
       )}
       {dialog?.view === 'submissions' && teacher && (
         <Review
@@ -819,6 +1144,32 @@ function Feed({ school, write, materials }: Actions & { materials: boolean }) {
               Done
             </button>
           </div>
+        </Modal>
+      )}
+      {dialog?.view === 'deadline' && teacher && (
+        <Deadline entry={dialog.entry} school={school} write={write} close={close} />
+      )}
+      {dialog?.view === 'stopSeries' && teacher && (
+        <Modal title="Cancel future posts?" close={close}>
+          <SubmitForm
+            close={close}
+            danger
+            submit="Cancel future posts"
+            onSave={async () => {
+              await write(
+                'coursework/' + dialog.entry.id,
+                { action: 'stopSeries', revision: dialog.entry.revision },
+                'PATCH',
+                'Future posts canceled',
+              )
+              close()
+            }}
+          >
+            <p>
+              Remove all unpublished posts and attachments in the {dialog.entry.title} series? Published work
+              and submissions stay available.
+            </p>
+          </SubmitForm>
         </Modal>
       )}
       {dialog?.view === 'delete' && teacher && (

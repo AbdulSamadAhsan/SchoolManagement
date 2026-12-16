@@ -297,6 +297,14 @@ test('GET adds missing teacher subject links once without requiring a legacy cla
   const expected = {
     ...before,
     teachers: before.teachers.map((teacher) => ({ ...teacher, subjectIds: [] })),
+    extras: {
+      ...before.extras,
+      departments: {
+        ...before.extras.departments,
+        teachers: before.extras.departments.teachers.map((teacher) => ({ ...teacher, subjectIds: [] })),
+      },
+      learningplans: { ...before.extras.learningplans, teachers: [] },
+    },
   }
   const writes = storage.writes
   assert.deepEqual(await visit(), expected)

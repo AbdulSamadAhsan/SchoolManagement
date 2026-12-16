@@ -22,6 +22,7 @@ import { colors, defaultDate, RegisterHistory, statuses, Totals } from './attend
 import { SubmitForm } from './forms'
 import { accessible, compare, firstLetter, matches, type ManagementProps, type Teacher } from './model'
 import { Avatar, Empty, Modal, Popup } from './ui'
+import type { TransferState } from './treasury'
 import './fees.css'
 import './staff.css'
 
@@ -434,7 +435,7 @@ export function Payroll(props: ManagementProps) {
 }
 
 function MonthlyPayroll({ school, session, write, open, navigate }: ManagementProps) {
-  const transfers = school.treasury?.payouts
+  const transfers: TransferState | undefined = school.treasury?.payouts ?? school.extras?.paytools
   const prepare = !school.officeAccess || school.officeAccess.grants.includes('payroll')
   const confirmPayment = !school.officeAccess || school.officeAccess.grants.includes('salaryReview')
   const reserved = new Set(
@@ -515,8 +516,11 @@ function MonthlyPayroll({ school, session, write, open, navigate }: ManagementPr
             {slips.length} of {teachers.length} payslips created
           </span>
         )}
-        {transfers && !support && (
-          <button className="secondary" onClick={() => navigate('payouts')}>
+        {transfers && (
+          <button
+            className="secondary"
+            onClick={() => navigate(school.treasury?.payouts ? 'payouts' : 'paytools')}
+          >
             Payroll transfers
           </button>
         )}

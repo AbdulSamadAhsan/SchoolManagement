@@ -16,7 +16,7 @@ export function readTransport(db, transporterId) {
             sql +
               ' WHERE ' +
               column +
-              ' IN (SELECT routeId FROM transporter_routes WHERE userId=?) ORDER BY ' +
+              ' IN (SELECT routeId FROM active_transporters WHERE userId=?) ORDER BY ' +
               order,
           )
           .all(transporterId)
@@ -26,7 +26,7 @@ export function readTransport(db, transporterId) {
     ? db
         .prepare(
           `SELECT v.id,v.name,v.plate,v.capacity,v.driver,v.phone FROM vehicles v
-    JOIN routes r ON r.vehicleId=v.id JOIN transporter_routes t ON t.routeId=r.id WHERE t.userId=? ORDER BY v.rowid`,
+    JOIN routes r ON r.vehicleId=v.id JOIN active_transporters t ON t.routeId=r.id WHERE t.userId=? ORDER BY v.rowid`,
         )
         .all(transporterId)
     : db.prepare('SELECT id,name,plate,capacity,driver,phone FROM vehicles ORDER BY rowid').all()

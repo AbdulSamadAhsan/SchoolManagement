@@ -191,6 +191,8 @@ function Sidebar({
               {link('tracking')}
               {link('fleet')}
               {link('transportReports')}
+              {link('shifts')}
+              {link('insights')}
               <h3>Account</h3>
               {link('mobile')}
               {link('security')}
@@ -213,6 +215,11 @@ function Sidebar({
               {link('family')}
               {link('comparison')}
               {link('diary')}
+              {link('labs')}
+              {link('departments')}
+              {link('learningplans')}
+              {link('insights')}
+
               {school.user.role === 'teacher' && <h3>Teaching</h3>}
               {school.user.role === 'student' && <h3>Learning</h3>}
               {link('register')}
@@ -248,6 +255,16 @@ function Sidebar({
               {link('wellbeing')}
               {link('fleet')}
               {link('studentlife')}
+              {link('gate')}
+              {link('followups')}
+              {link('helpdesk')}
+              {link('sports')}
+              {link('canteen')}
+              {link('facilities')}
+              {link('eventsplus')}
+              {link('lostfound')}
+              {link('renewals')}
+
               {link('approvals')}
               {link('tracking')}
               {link('consents')}
@@ -314,7 +331,9 @@ function Header({
         </kbd>
       </button>
       <div className="spacer" />
-      {user.role !== 'admin' && user.role !== 'transporter' && <Alerts school={school} navigate={navigate} />}
+      {(user.role !== 'admin' || user.pages) && user.role !== 'transporter' && (
+        <Alerts school={school} navigate={navigate} />
+      )}
       {user.role === 'admin' && !user.pages && (
         <div
           className="notifications"
@@ -614,6 +633,27 @@ function App() {
         'oversight',
         'graduates',
         'transporters',
+        'gate',
+        'shifts',
+        'safeguarding',
+        'followups',
+        'canteen',
+        'helpdesk',
+        'labs',
+        'facilities',
+        'eventsplus',
+        'sports',
+        'lostfound',
+        'departments',
+        'learningplans',
+        'renewals',
+        'enrollplus',
+        'seating',
+        'bankmatch',
+        'stocks',
+        'tills',
+        'quotes',
+        'paytools',
         'transportReports',
         'tracking',
         'wallet',
@@ -654,6 +694,10 @@ function App() {
       'transportReports',
       'fleet',
       'tracking',
+      'gate',
+      'shifts',
+      'safeguarding',
+      'followups',
       'dispatch',
     ].includes(page)
       ? window.setInterval(update, 60000)

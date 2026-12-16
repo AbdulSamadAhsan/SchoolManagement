@@ -1,0 +1,21 @@
+.stripe-reports details p {
+  margin: 10px 0;
+  font-size: 14px;
+}
+.stripe-reports li span {
+  min-width: 0;
+}
+.stripe-reports li small {
+  display: block;
+  margin-top: 5px;
+}
+.stripe-buttons {
+  display: flex;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+}
+.online-toolbar .text-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

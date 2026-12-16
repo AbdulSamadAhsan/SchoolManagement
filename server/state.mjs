@@ -1,3 +1,4 @@
+import { attach } from './extensions.mjs'
 import * as fleet from './fleet.mjs'
 import * as assessment from './assessment.mjs'
 import * as wellbeing from './wellbeing.mjs'
@@ -85,13 +86,17 @@ export function readState(db, demo, userId, feeSessionId, staffRoleId) {
   if (user.role === 'transporter') {
     Object.assign(result, fleet.read(db, user))
     // Avoid the academic, finance, family, notifications and directory projections.
-    return Object.assign(
-      result,
-      transporters.read(db, user),
-      transportReports.read(db, user),
-      connect.read(db, user),
-      dispatch.read(db, user),
-      { activeSessionName: db.prepare('SELECT name FROM academic_sessions WHERE active=1').get().name },
+    return attach(
+      db,
+      user,
+      Object.assign(
+        result,
+        transporters.read(db, user),
+        transportReports.read(db, user),
+        connect.read(db, user),
+        dispatch.read(db, user),
+        { activeSessionName: db.prepare('SELECT name FROM academic_sessions WHERE active=1').get().name },
+      ),
     )
   }
   const admin = user.role === 'admin'
@@ -219,5 +224,5 @@ export function readState(db, demo, userId, feeSessionId, staffRoleId) {
   } else {
     result.activeSessionName = db.prepare('SELECT name FROM academic_sessions WHERE active=1').get().name
   }
-  return control.project(result, control.delegation(db, user))
+  return attach(db, user, control.project(result, control.delegation(db, user)))
 }

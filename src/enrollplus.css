@@ -1,0 +1,212 @@
+.ep-view,
+.ep-card,
+.ep-block {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ep-view .page-head {
+  margin: 0;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.ep-view .ep-card {
+  padding: clamp(16px, 2vw, 26px);
+  align-content: start;
+}
+.ep-view p {
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--sub);
+}
+.ep-view label {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  min-width: 0;
+}
+.ep-view label > select,
+.ep-view label > input {
+  margin-top: 0;
+}
+.ep-view small {
+  display: block;
+  line-height: 1.6;
+}
+.ep-line,
+.ep-actions,
+.ep-tabs,
+.ep-room,
+.ep-card h2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.ep-line {
+  justify-content: space-between;
+  font-size: 14px;
+}
+.ep-line + .ep-line,
+.ep-room + .ep-room {
+  border-top: 1px solid var(--line);
+  padding-top: 15px;
+}
+.ep-tabs {
+  gap: 6px;
+}
+.ep-tabs button {
+  padding: 10px 15px;
+  border-radius: 10px;
+  background: white;
+  border: 1px solid var(--line);
+  font-size: 14px;
+  font-weight: 650;
+}
+.ep-tabs button[aria-pressed='true'] {
+  background: var(--green);
+  color: white;
+  border-color: var(--green);
+}
+.ep-grid,
+.ep-fields,
+.ep-seats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 195px), 1fr));
+  gap: 14px;
+  min-width: 0;
+}
+.ep-fields {
+  align-items: end;
+}
+.ep-room > .ep-fields {
+  flex: 1 1 520px;
+}
+.ep-grid button,
+.ep-seats > div {
+  display: grid;
+  justify-items: start;
+  align-content: start;
+  gap: 8px;
+  text-align: left;
+  padding: 16px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  font-size: 14px;
+}
+.ep-grid button[aria-pressed='true'] {
+  background: #f2fbf8;
+  border-color: var(--green);
+}
+.ep-grid button > b {
+  font-size: 16px;
+}
+.ep-grid progress {
+  width: 100%;
+  height: 10px;
+  accent-color: var(--green);
+}
+.ep-grid .ep-warning + progress {
+  accent-color: #ae5a00;
+}
+.ep-view .ep-warning {
+  color: #8b4711;
+  background: #fff4df;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-weight: 600;
+}
+.ep-view .form-body {
+  overflow: visible;
+  padding: 0;
+}
+.ep-view .modal-actions {
+  margin-top: 18px;
+  padding: 15px 0 0;
+  flex-wrap: wrap;
+  position: static;
+}
+.ep-scroll {
+  max-height: 350px;
+  overflow: auto;
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.ep-scroll .ep-line,
+.ep-view .ep-check {
+  padding: 10px 0;
+}
+.ep-view .ep-check {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  cursor: pointer;
+}
+.ep-view .ep-check input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--green);
+}
+.ep-room {
+  align-items: end;
+}
+.ep-seats {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 159px), 1fr));
+  gap: 8px;
+}
+.ep-seats > div {
+  padding: 12px;
+  background: var(--faint);
+  gap: 3px;
+}
+.ep-error {
+  position: sticky;
+  top: 10px;
+  z-index: 3;
+}
+@media (max-width: 560px) {
+  .ep-view .page-head {
+    align-items: start;
+  }
+  .ep-view .ep-card {
+    gap: 14px;
+  }
+  .ep-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ep-actions > button {
+    white-space: normal;
+  }
+}
+@media print {
+  body:has(.ep-view) {
+    background: white;
+    overflow: visible;
+  }
+  body:has(.ep-view) :is(aside, .top, .toast, .ep-controls, .ep-error) {
+    display: none !important;
+  }
+  body:has(.ep-view) :is(.workspace, main, .content, .ep-view, .ep-card, .ep-block) {
+    display: block !important;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    padding: 0;
+    margin: 0;
+    border: 0;
+  }
+  .ep-seats > div,
+  .ep-line {
+    break-inside: avoid;
+  }
+  .ep-seats,
+  .ep-card p,
+  .ep-line {
+    margin: 12px 0;
+  }
+}

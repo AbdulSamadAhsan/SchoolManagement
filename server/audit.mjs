@@ -87,6 +87,8 @@ function log(db, actor, path, method, input, created, outcome) {
         .filter((k) => keys.has(k))
         .map((k) => (Array.isArray(input[k]) ? k + ' (' + input[k].length + ')' : k))
         .join(', ')
+  // Restricted referrals must not associate a student with the safeguarding team in a general audit.
+  if (resource === 'safeguarding') ids.clear()
   const idsText = [...ids].slice(0, 12).join(', ') + (ids.size > 12 ? ' +' + (ids.size - 12) + ' more' : '')
   db.prepare(
     'INSERT INTO audit_events(time,actorId,actor,role,resource,operation,target,changes,outcome) VALUES(?,?,?,?,?,?,?,?,?)',
@@ -108,6 +110,7 @@ export async function trace(db, actor, path, method, input, run) {
     method === 'GET' ||
     path === '/api/audit' ||
     path === '/api/assistant' ||
+    path === '/api/insights' ||
     (path === '/api/security' && input.action === 'status') ||
     (path === '/api/showcase' && input.action === 'list') ||
     (path === '/api/lectures' && ['read', 'part', 'list'].includes(input.action))
@@ -126,6 +129,8 @@ export async function trace(db, actor, path, method, input, run) {
         error.status === 401
       )
         log(db, actor, path, method, input, [], 'Rejected')
+      if (error?.errcode === 787)
+        throw new RequestError('This record is referenced by another school record.', 409)
       throw error
     }
     if (path === '/api/login') actor = result.user
