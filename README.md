@@ -184,7 +184,8 @@ The [school website](https://classwell-school-manager.vercel.app/#website) and [
 - In **View submissions**, choose **Grade submission** for a score out of 100 and comments. Grading locks the answer. **Reopen work** removes the grade and permits corrections. These scores are separate from exam marks.
 - **Class updates** supports lesson plans, announcements and individual behavior remarks. Check the audience before publishing. Students and linked parents can read published items relating to them.
 - Use **Online quizzes** to draft up to 30 weighted multiple-choice questions. Publish for the class, optionally close early, and release scores when ready. The default is one attempt. Teachers may allow up to five. Optional deadlines use UTC.
-- Review **Performance** for classes and subjects you teach. Open **Attendance & payslips** to check your attendance by session and print payslips.
+- Review **Performance** for classes and subjects you teach. Open **Attendance & payslips** to check attendance by session and preview or print payslips.
+- Open **Salary payment history** to review your own paid and pending salary slips across academic sessions. Filter by session and status. Use **Download salary slip** to save a PDF to your device. Pending slips can change until payment is recorded. Keep salary files private on shared devices.
 - Use **Student chat** for a private student conversation. Use **Parent meetings** to propose, reschedule, accept, decline or cancel meetings. Times display in the browser’s time zone.
 
 ## Student guide

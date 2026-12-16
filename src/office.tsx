@@ -115,6 +115,7 @@ const views = {
   childleave: Leave,
   diary: Diary,
   progress: lazy(() => import('./progress').then((m) => ({ default: m.Progress }))),
+  salaryhistory: lazy(() => import('./teacher-salary')),
   mystaff: lazy(() => import('./progress').then((m) => ({ default: m.MyStaff }))),
   services: lazy(() => import('./services').then((m) => ({ default: m.Services }))),
   updates: lazy(() => import('./planner').then((m) => ({ default: m.Planner }))),

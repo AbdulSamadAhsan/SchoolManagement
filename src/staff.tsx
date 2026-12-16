@@ -45,6 +45,7 @@ export const salaryMethods = {
 
 export interface PayrollRecord {
   paymentMethod?: keyof typeof salaryMethods
+  paymentSource?: 'transfer' | 'simulated'
   paymentReserved?: boolean
   id: string
   teacherId: string
@@ -978,13 +979,22 @@ export function PayDetails({
   return <Payslip session={session} slip={slip} close={close} pay={pay} salary={salary} />
 }
 
+export function salaryMethodLabel(slip: Pick<PayrollRecord, 'paymentMethod' | 'paymentSource'>) {
+  if (slip.paymentMethod) return salaryMethods[slip.paymentMethod]
+  if (slip.paymentSource === 'transfer') return 'Payroll transfer'
+  if (slip.paymentSource === 'simulated') return 'Simulated transfer'
+  return ''
+}
+
 export function Payslip({
   session,
   slip,
   close,
   pay,
   salary,
+  download,
 }: Pick<DialogProps, 'session' | 'close'> & {
+  download?: React.ReactNode
   slip: Omit<PayrollRecord, 'revision'> & { teacher: { name: string }; counts: Counts }
   pay?: () => void
   salary?: boolean
@@ -1032,7 +1042,7 @@ export function Payslip({
         {slip.paidOn && (
           <div>
             <b>Paid on {slip.paidOn}</b>
-            {slip.paymentMethod && <small>Payment method · {salaryMethods[slip.paymentMethod]}</small>}
+            {salaryMethodLabel(slip) && <small>Payment method · {salaryMethodLabel(slip)}</small>}
             {slip.reference && <small>Reference · {slip.reference}</small>}
           </div>
         )}
@@ -1042,6 +1052,7 @@ export function Payslip({
           <Printer />
           Print payslip
         </button>
+        {download}
         {pay && !slip.paidOn && (
           <button className="primary" onClick={pay}>
             <Banknote />

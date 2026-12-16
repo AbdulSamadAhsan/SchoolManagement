@@ -650,6 +650,12 @@ export const officePages = {
     roles: ['teacher', 'student'],
     keywords: 'progress analytics grades marks scores reports',
   },
+  salaryhistory: {
+    title: 'Salary payment history',
+    icon: HandCoins,
+    roles: ['teacher'],
+    keywords: 'my pay salary payments payslips payroll wages paid pending download salary slip PDF',
+  },
   mystaff: {
     title: 'Attendance & payslips',
     icon: ClipboardList,

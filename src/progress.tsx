@@ -1,10 +1,11 @@
 import { useState } from 'react'
-import { CalendarRange, ReceiptText } from 'lucide-react'
+import { CalendarRange, ArrowUpRight } from 'lucide-react'
 import { Breakdown, percent, ratio, progress, Report, Summary, summarizeProgress, Trend } from './analytics'
 import { colors, Totals } from './attendance'
-import { displayAmount, displayDate } from './billing'
+import { displayDate } from './billing'
 import { compare, firstLetter, type AcademicSession, type Actions, type School } from './model'
-import { monthName, Payslip, type PayrollRecord, type TeacherAttendanceRecord } from './staff'
+import { monthName, type PayrollRecord, type TeacherAttendanceRecord } from './staff'
+import { TeacherSlips } from './teacher-salary'
 import { Empty } from './ui'
 import './progress.css'
 
@@ -54,7 +55,7 @@ function Heading({
   )
 }
 
-export function MyStaff({ school }: Actions) {
+export function MyStaff({ school, navigate }: Actions) {
   const [year, setYear] = useState('')
   const data = school.myStaff
   if (school.user.role !== 'teacher' || !data) return null
@@ -62,22 +63,18 @@ export function MyStaff({ school }: Actions) {
   return (
     <>
       <Heading title="Attendance & payslips" session={session} sessions={data.sessions} change={setYear} />
-      <StaffHistory key={session.id} school={school} session={session} />
+      <StaffHistory key={session.id} school={school} session={session} navigate={navigate} />
     </>
   )
 }
 
 type PersonalProps = { school: School; session: AcademicSession }
-function StaffHistory({ school, session }: PersonalProps) {
+function StaffHistory({ school, session, navigate }: PersonalProps & Pick<Actions, 'navigate'>) {
   const [month, setMonth] = useState('')
-  const [view, setView] = useState('')
   const records = school.myStaff!.attendance.filter((r) => r.sessionId === session.id)
   const months = [...new Set(records.map((r) => r.date.slice(0, 7)))]
   const attendance = records.filter((r) => !month || r.date.startsWith(month))
   const slips = school.myStaff!.slips.filter((r) => r.sessionId === session.id)
-  const selected = slips.find((r) => r.id === view)
-  const counts = { present: 0, late: 0, absent: 0, excused: 0 }
-  if (selected) for (const r of records) if (r.date.startsWith(selected.month)) counts[r.status]++
   return (
     <div className="staff-history">
       <article className="panel">
@@ -116,40 +113,16 @@ function StaffHistory({ school, session }: PersonalProps) {
       <article className="panel">
         <div className="panel-head">
           <h2>My payslips</h2>
+          <button className="text-btn" onClick={() => navigate('salaryhistory')}>
+            Salary payment history <ArrowUpRight size={16} />
+          </button>
         </div>
         {slips.length ? (
-          <>
-            <small>Select a payslip to view, print or save it as a PDF.</small>
-            <div className="staff-history-list">
-              {slips.map((p) => (
-                <button
-                  key={p.id}
-                  aria-label={'View payslip for ' + monthName(p.month)}
-                  onClick={() => setView(p.id)}
-                >
-                  <span>
-                    {monthName(p.month)}
-                    <small>{displayAmount(p.netMinor)} net pay</small>
-                  </span>
-                  <span className={'staff-badge tone ' + (p.paidOn ? 'mint' : 'yellow')}>
-                    {firstLetter(p.status)}
-                  </span>
-                  <ReceiptText size={18} />
-                </button>
-              ))}
-            </div>
-          </>
+          <TeacherSlips school={school} slips={slips} compact />
         ) : (
           <Empty title="No payslips yet" hint="Your monthly payslips will appear here." />
         )}
       </article>
-      {selected && (
-        <Payslip
-          session={session}
-          close={() => setView('')}
-          slip={{ ...selected, teacher: school.user, counts: selected.attendanceSnapshot || counts }}
-        />
-      )}
     </div>
   )
 }

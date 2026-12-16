@@ -184,6 +184,7 @@ export function PortalTools({ school, navigate }: Actions) {
     online: { tone: 'mint', description: 'Review outstanding fees' },
     meetings: { tone: 'yellow', description: 'Set a time to meet' },
     mystaff: { tone: 'mint', description: 'Review your staff records' },
+    salaryhistory: { tone: 'blue', description: 'Review payments and download salary slips' },
     notices: { tone: 'blue', description: 'Read school announcements' },
     services: { tone: 'lilac', description: 'Calendar, library and ID cards' },
   }
@@ -220,6 +221,7 @@ export function PortalTools({ school, navigate }: Actions) {
     'chat',
     'meetings',
     'mystaff',
+    'salaryhistory',
     'leave',
     'notices',
     'services',

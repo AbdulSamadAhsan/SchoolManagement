@@ -223,6 +223,10 @@ test('authorized demo transfer batches reserve payslips atomically, allow cancel
   assert.equal(payouts().items.find((p) => p.slipId === one.id).status, 'Paid')
   assert.equal(state().payroll.find((s) => s.id === one.id).status, 'paid')
   assert.equal(state().payroll.find((s) => s.id === two.id).status, 'pending')
+  const own = readState(db, true, one.teacherId).myStaff.slips
+  assert.equal(own.length, 1)
+  assert.equal(own[0].paymentSource, 'simulated')
+  assert.equal(readState(db, true, two.teacherId).myStaff.slips[0].paymentSource, undefined)
   const salary = state().treasury.actuals.find((r) => r.category === 'Salaries')
   assert.equal(salary.actualMinor, 10470)
   assert.equal(salary.plannedMinor, 10470)

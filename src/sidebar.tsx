@@ -119,6 +119,7 @@ function groupsFor(user: User): Group[] {
         'wallet',
         'mytransport',
         'mystaff',
+        'salaryhistory',
         'services',
         'wellbeing',
         'fleet',
