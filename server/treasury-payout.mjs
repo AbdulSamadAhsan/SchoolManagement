@@ -87,7 +87,7 @@ export function schedule(db, user, method, id, input) {
   if (method === 'PATCH' && id && input.action === 'cancel') {
     const p = db.prepare('SELECT * FROM payroll_payouts WHERE id=?').get(id)
     if (!p || p.status !== 'Scheduled' || (p.mode === 'Live' && p.due <= date()))
-      conflict('Only future or unprocessed demo transfers can be cancelled.')
+      conflict('Only future transfers or unprocessed simulated transfers can be cancelled.')
     db.prepare("UPDATE payroll_payouts SET status='Cancelled',checked=? WHERE id=?").run(
       new Date().toISOString(),
       id,

@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import {
+  canOfferCheckout,
   createTrip,
   expired,
   inPortal,
@@ -43,6 +44,30 @@ test('portal addresses contain only validated school codes and stay on the pinne
     'file:///local',
   ])
     assert.equal(inPortal(url), false)
+})
+
+test('only portal top-level Stripe Checkout sessions qualify for browser confirmation', () => {
+  const source = portalUrl('oak') + '#online'
+  const host = 'https://checkout.stripe.com'
+  const checkout = host + '/c/pay/cs_live_123ABC#opaque%2Ffragment'
+  assert.equal(canOfferCheckout(source, checkout, true), true)
+  assert.equal(canOfferCheckout(source, host + '/c/pay/cs_test_abc?prefilled=true#opaque', true), true)
+  assert.equal(inPortal(checkout), false)
+  assert.equal(canOfferCheckout(source, checkout, false), false)
+  assert.equal(canOfferCheckout('', checkout, true), false)
+  assert.equal(canOfferCheckout(origin + '.example.net', checkout, true), false)
+  for (const url of [
+    checkout.replace('https:', 'http:'),
+    checkout.replace(host, host + '.example.net'),
+    checkout.replace(host, host + '@example.net'),
+    checkout.replace(host, host + ':9000'),
+    checkout.replace('/c/pay/', '/other/'),
+    host + '/c/pay/',
+    host + '/c/pay/cs_live_abc/../../other',
+    host + '/c/pay/cs_live_abc%2fother',
+    'javascript:alert(1)',
+  ])
+    assert.equal(canOfferCheckout(source, url, true), false)
 })
 
 test('the headless protocol sends session data only as headers and trip leases only as body fields', async () => {

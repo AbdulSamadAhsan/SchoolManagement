@@ -1,10 +1,14 @@
 import * as settlement from './settlement.mjs'
-import { services, schoolPath, siteId } from './school-scope.mjs'
+import { checkout, checkoutResult, stripeConfig } from './stripe-checkout.mjs'
+import * as wallet from './stripe-wallet.mjs'
+import { siteId, schedulerEnabled } from './school-scope.mjs'
 import { settlementSchema, reservation } from './settlement-schema.mjs'
 import { randomUUID } from 'node:crypto'
 import { nextId, transaction } from './database.mjs'
 import { edit as editFee } from './fees.mjs'
 import { amount, field, RequestError } from './validation.mjs'
+
+export { stripeConfig }
 
 export const schema = `
   CREATE TABLE IF NOT EXISTS online_settings (
@@ -52,6 +56,26 @@ export function checkFeeChange(db, method, collection, id, input) {
   if (id && (collection === 'payments' || collection === 'adjustments')) {
     const table = collection === 'payments' ? 'payments' : 'fee_adjustments'
     feeId = db.prepare('SELECT feeId FROM ' + table + ' WHERE id=?').get(id)?.feeId
+  }
+  // A direct void would reopen a balance which the family has already paid.
+  // Only the confirmed refund path may reverse a provider-backed receipt.
+  const corrections =
+    collection === 'payments' && id
+      ? [id]
+      : collection === 'fees' && Array.isArray(input.voidPaymentIds)
+        ? input.voidPaymentIds
+        : []
+  if (corrections.length) {
+    const captured = db.prepare(`
+      SELECT 1 FROM online_requests o
+      LEFT JOIN installments i ON i.requestId=o.id
+      LEFT JOIN installment_plans p ON p.id=i.planId
+      WHERE o.paymentId=? AND o.method='card' AND o.status='Approved'
+        AND (o.checkoutId IS NOT NULL OR p.simulated=0)
+        AND NOT EXISTS(SELECT 1 FROM online_refunds r WHERE r.requestId=o.id AND r.status='Refunded')
+    `)
+    if (corrections.some((receipt) => typeof receipt === 'string' && captured.get(receipt)))
+      throw new RequestError('Refund the Stripe payment in Online payments before correcting this fee.', 409)
   }
   if (typeof feeId !== 'string') return
   // Match the canonical identifier used by both fee ledger insertion paths.
@@ -129,30 +153,6 @@ export function balances(db, user, feeId = null) {
     .map((b) => ({ ...b, pending: Boolean(b.pending) }))
 }
 
-export function stripeConfig(db) {
-  const code = siteId(db)
-  // Only a server-configured origin may receive checkout returns.
-  const key = services(db).STRIPE_SECRET_KEY || ''
-  const demo = db.prepare('SELECT mode FROM school').get()?.mode === 'demo'
-  if (!key.startsWith(demo ? 'sk_test_' : 'sk_live_')) return null
-  try {
-    const url = new URL(
-      process.env.SCHOOL_URL || 'https://' + (process.env.VERCEL_PROJECT_PRODUCTION_URL || ''),
-    )
-    if (url.protocol === 'https:' && !url.username && !url.password)
-      return {
-        key,
-        origin: url.origin,
-        demo,
-        landing: url.origin + schoolPath(code),
-        query: code ? '&' : '?',
-      }
-  } catch {
-    // A missing or invalid school URL leaves transfers available.
-  }
-  return null
-}
-
 export function settings(db) {
   const row = db.prepare('SELECT * FROM online_settings WHERE id=1').get()
   return {
@@ -224,6 +224,7 @@ export function read(db, user) {
   return {
     online: {
       ...config,
+      ...wallet.read(db, user),
       ...settlement.read(db, user),
       ...(admin && {
         cardAvailable: Boolean(stripeConfig(db)),
@@ -247,12 +248,32 @@ function currencyLocked(db) {
   return (
     db.prepare("SELECT 1 FROM online_requests WHERE status IN ('Pending','Approved')").get() ||
     db.prepare("SELECT 1 FROM installment_plans WHERE status IN ('Setup','Active','Paused')").get() ||
+    db.prepare("SELECT 1 FROM wallet_checkouts WHERE status='Pending'").get() ||
     (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='payroll_payouts'").get() &&
       db.prepare("SELECT 1 FROM payroll_payouts WHERE status IN ('Scheduled','Review')").get()) ||
     (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='wallet_entries'").get() &&
       db.prepare('SELECT 1 FROM wallet_entries LIMIT 1').get())
   )
 }
+const currencies = new Set([
+  'PKR',
+  'USD',
+  'EUR',
+  'GBP',
+  'INR',
+  'AED',
+  'AUD',
+  'CAD',
+  'SAR',
+  'BDT',
+  'ZAR',
+  'NGN',
+  'KES',
+  'PHP',
+  'SGD',
+  'MYR',
+  'NZD',
+])
 function configure(db, input) {
   const before = settings(db)
   if (input.revision !== before.revision)
@@ -260,27 +281,7 @@ function configure(db, input) {
   const { currency, card, transfer } = input
   if (typeof card !== 'boolean' || typeof transfer !== 'boolean')
     throw new RequestError('Choose the payment methods.')
-  if (
-    ![
-      'PKR',
-      'USD',
-      'EUR',
-      'GBP',
-      'INR',
-      'AED',
-      'AUD',
-      'CAD',
-      'SAR',
-      'BDT',
-      'ZAR',
-      'NGN',
-      'KES',
-      'PHP',
-      'SGD',
-      'MYR',
-      'NZD',
-    ].includes(currency)
-  ) {
+  if (!currencies.has(currency)) {
     throw new RequestError('Choose a currency for all school fees.')
   }
   if (before.currency && currency !== before.currency && currencyLocked(db)) {
@@ -293,7 +294,10 @@ function configure(db, input) {
     typeof simulateCards !== 'boolean' ||
     (simulateCards && (card || db.prepare('SELECT mode FROM school').get()?.mode !== 'demo'))
   )
-    throw new RequestError('Card simulation is only available in demo schools with Stripe Checkout off.', 409)
+    throw new RequestError(
+      'Card simulation is only available in sample schools with Stripe Checkout off.',
+      409,
+    )
   settlement.configure(db, input)
   const instructions = field(input.instructions, 'Transfer instructions', transfer, 500)
   db.exec(
@@ -309,67 +313,29 @@ function configure(db, input) {
   log(db, 'Online payment settings', 'were updated')
 }
 
-async function stripe(config, path, body) {
-  const headers = { Authorization: 'Bearer ' + config.key }
-  if (body) headers['Idempotency-Key'] = randomUUID()
-  try {
-    const response = await fetch('https://api.stripe.com/v1/checkout/sessions' + path, {
-      method: body ? 'POST' : 'GET',
-      headers,
-      body,
-      signal: AbortSignal.timeout(12000),
-      redirect: 'error',
-    })
-    if (response.ok) return await response.json()
-  } catch {
-    // Provider responses and configuration details do not belong in user errors.
-  }
-  throw new RequestError(
-    'Stripe could not complete the request. Check the payment status before retrying.',
-    502,
-  )
-}
-
-function checkIntent(data, config, intent) {
+// An explicit deployment opt-in activates this school's sandbox exactly once.
+// Never reset admin choices on later cold starts or enable live charges here.
+export function activateSandbox(db) {
+  const currency = process.env.CLASSWELL_STRIPE_SANDBOX_CURRENCY
   if (
-    data?.mode !== 'payment' ||
-    data.livemode !== !config.demo ||
-    data.client_reference_id !== intent.returnToken ||
-    data.amount_total !== intent.amountMinor ||
-    data.currency !== intent.currency.toLowerCase() ||
-    !/^cs_(?:test|live)_[a-zA-Z0-9]+$/.test(data.id) ||
-    (intent.checkoutId && data.id !== intent.checkoutId)
+    !currencies.has(currency) ||
+    siteId(db) ||
+    !stripeConfig(db)?.demo ||
+    db.prepare("SELECT 1 FROM sqlite_schema WHERE name='stripe_sandbox_activation'").get()
   )
-    throw new RequestError('Stripe details did not match the expected payment.', 409)
-}
-
-async function checkout(db, intent) {
-  const config = stripeConfig(db)
-  if (!config) throw new RequestError('Stripe Checkout is unavailable.', 409)
-  const data = await stripe(
-    config,
-    '',
-    new URLSearchParams({
-      mode: 'payment',
-      client_reference_id: intent.returnToken,
-      'payment_method_types[0]': 'card',
-      'line_items[0][quantity]': '1',
-      'line_items[0][price_data][currency]': intent.currency.toLowerCase(),
-      'line_items[0][price_data][unit_amount]': String(intent.amountMinor),
-      'line_items[0][price_data][product_data][name]': 'School fee ' + intent.feeId,
-      success_url: config.landing + config.query + 'payment=' + intent.returnToken + '#online',
-      cancel_url: config.landing + '#online',
-    }),
+    return false
+  const before = settings(db)
+  configure(db, {
+    ...before,
+    currency: before.currency || currency,
+    card: true,
+    simulateCards: false,
+    installments: schedulerEnabled(db) || undefined,
+  })
+  db.exec(
+    `CREATE TABLE stripe_sandbox_activation AS SELECT revision, currency, CURRENT_TIMESTAMP AS activated FROM online_settings WHERE id=1`,
   )
-  checkIntent(data, config, intent)
-  if (
-    data.status !== 'open' ||
-    typeof data.url !== 'string' ||
-    !data.url.startsWith('https://checkout.stripe.com/')
-  ) {
-    throw new RequestError('Invalid Stripe checkout link.', 502)
-  }
-  return { checkoutId: data.id, checkoutUrl: data.url }
+  return true
 }
 
 function validateIntent(db, user, input) {
@@ -501,26 +467,9 @@ export async function reconcile(db, user, id, input) {
     reference = row.reference,
     note = ''
   if (card) {
-    if (!['verify', 'expire'].includes(input.action))
-      throw new RequestError('Verify this payment with Stripe.')
-    const config = stripeConfig(db)
-    if (!config) throw new RequestError('Stripe Checkout is unavailable.', 409)
-    const path = '/' + encodeURIComponent(row.checkoutId)
-    let data = await stripe(config, path)
-    checkIntent(data, config, row)
-    if (data.status === 'open' && input.action === 'expire') {
-      data = await stripe(config, path + '/expire', new URLSearchParams())
-      checkIntent(data, config, row)
-    }
-    if (data.status === 'expired' && data.payment_status === 'unpaid') status = 'Expired'
-    else if (
-      data.status === 'complete' &&
-      data.payment_status === 'paid' &&
-      /^pi_[a-zA-Z0-9]+$/.test(data.payment_intent)
-    ) {
-      status = 'Approved'
-      reference = data.payment_intent
-    } else throw new RequestError('Payment is unconfirmed. Complete checkout or check again later.', 409)
+    const result = await checkoutResult(db, row, input.action)
+    status = result.status
+    reference = result.reference
   } else {
     if (!['approve', 'decline'].includes(input.action)) throw new RequestError('Choose a transfer decision.')
     status = input.action === 'approve' ? 'Approved' : 'Declined'
@@ -556,9 +505,11 @@ export async function edit(db, user, method, collection, id, input) {
       if (user?.role !== 'admin') throw new RequestError('Administrator access required.', 403)
       return transaction(db, () => configure(db, input))
     }
+    if (input.action === 'fundWallet') return wallet.initiate(db, user, input)
     if (input.action === 'submit') return initiate(db, user, input)
     return settlement.edit(db, user, input)
   }
+  if (method === 'PATCH' && id?.startsWith('WCO-')) return wallet.reconcile(db, user, id, input.action)
   if (method === 'PATCH' && id) return reconcile(db, user, id, input)
   throw new RequestError('Unsupported online payment action.', 405)
 }

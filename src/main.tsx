@@ -77,6 +77,7 @@ function currentRoute(): {
   if (hash === 'verify' || hash.startsWith('verify/')) return { page: 'dashboard', external: 'verify' }
   if (hash.startsWith('showcase/')) return { page: 'dashboard', external: 'showcase' }
   if (hash === 'website' || hash === 'apply') return { page: 'dashboard', external: hash }
+  if (hash.startsWith('online?')) return { page: 'online' }
   const financial = hash.match(/^(fees|finance|analytics|myfees)\/(.*)$/)
   if (financial)
     return { page: financial[1] as 'fees' | 'finance' | 'analytics' | 'myfees', feeSessionId: financial[2] }

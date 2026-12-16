@@ -1,6 +1,7 @@
 import { nextId, transaction } from './database.mjs'
 import { schoolSession } from './academics.mjs'
 import { edit as editFee } from './fees.mjs'
+import { schema as walletCards, reservedCredit } from './stripe-wallet.mjs'
 import { balances } from './online.mjs'
 import { amount, maxAmount, field, RequestError } from './validation.mjs'
 import { schema as payoutSchema, readPayouts, runDue, schedule } from './treasury-payout.mjs'
@@ -20,6 +21,7 @@ export const schema = `
  amountMinor INTEGER NOT NULL CHECK(amountMinor!=0),reference TEXT NOT NULL COLLATE NOCASE,
  paymentId TEXT,created TEXT NOT NULL,actorId TEXT NOT NULL
  );
+ ${walletCards}
  CREATE INDEX IF NOT EXISTS wallet_owner ON wallet_entries(studentId);
  CREATE UNIQUE INDEX IF NOT EXISTS wallet_receipt ON wallet_entries(paymentId,kind) WHERE paymentId IS NOT NULL;
  CREATE UNIQUE INDEX IF NOT EXISTS wallet_reference ON wallet_entries(studentId,reference) WHERE paymentId IS NULL;
@@ -135,7 +137,7 @@ function wallet(db, user, input) {
     .get(studentId).balance
   const delta = kind === 'deposit' ? value : -value
   if (balance + delta < 0) conflict('The available wallet balance is too low.')
-  if (kind === 'deposit' && balance + delta > maxAmount)
+  if (kind === 'deposit' && balance + delta + reservedCredit(db, studentId) > maxAmount)
     conflict('The wallet balance cannot exceed 999,999,999.99.')
   let paymentId = null,
     reference
@@ -162,6 +164,8 @@ function wallet(db, user, input) {
     )
   } else {
     reference = field(input.reference, 'Deposit or return reference', true, 90)
+    if (/^Stripe wallet · /i.test(reference))
+      conflict('This reference is reserved for online wallet deposits.')
     if (
       db
         .prepare('SELECT 1 FROM wallet_entries WHERE studentId=? AND reference=? AND paymentId IS NULL')

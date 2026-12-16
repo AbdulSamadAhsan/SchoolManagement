@@ -25,9 +25,15 @@ npm run ios -- --device
 
 For local JavaScript bundle verification on both platforms, run `npx expo export --platform all`. A JavaScript export alone does not produce an installable or signed application. Before distribution, set the final application identifiers and icons in `app.json`, configure distribution signing, and complete the stores’ privacy and background location disclosures. No signing credentials are included.
 
+## Card payments
+
+Choose **Continue to Stripe** in the school portal and confirm **Open browser**. Complete payment and any bank verification in your device browser. Return to Classwell and open **Online payments**. If a payment is still pending, choose **Check status** before trying again. If you canceled before opening the browser, choose **Resume** to continue the existing checkout.
+
+Only a top-level Stripe Checkout session at `https://checkout.stripe.com/c/pay/` can prompt for browser access from the portal. The app passes only the checkout URL to the browser. It keeps school cookies and the native transporter session separate. All other external destinations and new windows remain blocked.
+
 ## Use and verify
 
-1. Open the portal and select **Switch school** for a network school. Enter only its code, or leave blank for the main school. Sign out before switching on a shared device. External domains and new windows are blocked inside the app. Open the portal in a normal browser for external checkout, maps or other features that depend on browser-specific permissions.
+1. Open the portal and select **Switch school** for a network school. Enter only its code, or leave blank for the main school. Sign out before switching on a shared device. Open the portal in a normal browser for maps or other features that depend on browser-specific permissions.
 2. While safely parked, choose **Bus GPS** on an authorized bus device. Sign in with a transporter account, including a verification code if enabled. Assign the account to a route with a vehicle in Classwell before testing. The native sign-in does not reuse or revoke the WebView session.
 3. Select the assigned route and pickup or drop-off, then **Review and start trip**. Read the disclosure and confirm **Start sharing**. Cancel and deny permission in separate tests to verify that a new trip is never created in either case.
 4. Allow location while in use, then background location. On Android choose **Allow all the time** and allow notifications. On iOS use **Always** and enable precise location. If you previously chose iOS **Allow Once**, change permission in Settings before retrying.

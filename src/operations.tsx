@@ -136,10 +136,10 @@ export function Network({ school, write }: Actions) {
                 ))}
                 <p>
                   Supply private provider settings for <b>{s.code}</b> on the server, then enable delivery and
-                  payment methods in the school’s own portal. Provider connections require testing.
+                  payment methods in the school’s own portal. Verify each provider connection before use.
                 </p>
                 {school.demo && (
-                  <p>Demo schools simulate delivery and payroll. Card checkout requires test mode.</p>
+                  <p>Sample schools simulate delivery and payroll. Card checkout requires test mode.</p>
                 )}
               </details>
             )}
@@ -368,7 +368,7 @@ export function Policy({ school, write, navigate }: Actions) {
                   <select value={minimum} onChange={(e) => change(Number(e.target.value))}>
                     {[6, 10, 12, 14, 16, 20].map((n) => (
                       <option value={n} key={n}>
-                        {n === 6 ? 'Exactly 6 · demo default' : 'At least ' + n + ' characters'}
+                        {n === 6 ? 'Exactly 6 · sample school default' : 'At least ' + n + ' characters'}
                       </option>
                     ))}
                   </select>

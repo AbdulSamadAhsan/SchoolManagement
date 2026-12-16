@@ -949,6 +949,9 @@ export function firstLetter(word: string) {
 export function labelFor(user: User, kind: Collection) {
   return user.role === 'parent' && kind === 'students' ? 'My children' : types[kind].title
 }
+export function deliveryLabel(status: string) {
+  return status === 'Demo' ? 'Simulated' : status
+}
 
 let clockOffset = 0
 let actingRole: string | undefined

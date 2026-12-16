@@ -38,6 +38,15 @@ export function inPortal(url: string) {
   return url === origin || url.startsWith(origin + '/')
 }
 
+export function canOfferCheckout(source: string, url: string, isTopFrame: boolean) {
+  // Match only a hosted Checkout session. Preserve Stripe's query and fragment verbatim.
+  return (
+    isTopFrame &&
+    inPortal(source) &&
+    /^https:\/\/checkout\.stripe\.com\/c\/pay\/cs_[A-Za-z0-9_-]+(?:[?#][^\s\\]*)?$/.test(url)
+  )
+}
+
 function token(header: string, school: string) {
   const name = 'classwell_auth' + (school ? '_' + school : '')
   const value = header.match(new RegExp('(?:^|,\\s*)' + name + '=([a-f0-9]{64})(?=;|$)'))

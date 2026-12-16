@@ -42,8 +42,8 @@ export function Security({ school }: Actions) {
       </div>
       {school.demo && (
         <p className="device-note">
-          This school uses shared demo accounts. Use a separate test account for setup so other visitors can
-          still sign in.
+          This sample school uses shared accounts. Set up verification on a separate account so other visitors
+          can still sign in. Never use real credentials here.
         </p>
       )}
       <section className="panel device-card">

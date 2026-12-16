@@ -58,6 +58,7 @@ try {
   const parent = await open('parent')
   await parent.getByLabel('Performance period').selectOption('monthly')
   await button(parent, 'Preferences').click()
+  await modal(parent).getByText('Browser push · Simulated').waitFor()
   for (const name of ['email', 'push', 'weekly', 'monthly'])
     await modal(parent)
       .locator('[name=' + name + ']')
@@ -79,7 +80,8 @@ try {
   await button(parent, 'Simulate test').click()
   await entry(parent, 'Notification settings confirmed').click()
   await modal(parent).getByText('External message preview').waitFor()
-  await modal(parent).getByText('Email · Demo').waitFor()
+  await modal(parent).getByText('Email · Simulated').waitFor()
+  await modal(parent).getByText('Push · Simulated').waitFor()
   await button(modal(parent), 'Done').click()
   await parent.getByLabel('Filter notifications').selectOption('test')
   assert.equal(await parent.locator('.dispatch-entry').count(), 1)
@@ -138,7 +140,7 @@ try {
   await button(parent, 'Open inbox').waitFor()
   assert.deepEqual(errors, [])
   console.log(
-    'Passed role-specific notification settings, demo previews, deadline checks, performance reports, GPS arrivals, rider alerts and mobile widths.',
+    'Passed role-specific notification settings, simulated previews, deadline checks, performance reports, GPS arrivals, rider alerts and mobile widths.',
   )
 } finally {
   await browser?.close()

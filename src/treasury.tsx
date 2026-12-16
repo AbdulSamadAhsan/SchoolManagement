@@ -4,6 +4,7 @@ import { type Actions, type School, type AcademicSession, compare } from './mode
 import { Modal, Empty } from './ui'
 import { SubmitForm } from './forms'
 import { displayAmount, displayDate, parseAmount } from './billing'
+import { StripeFeeLink } from './student-fees'
 import type { PayrollRecord } from './staff'
 import './treasury.css'
 
@@ -455,9 +456,16 @@ export function Wallet({ school, write, navigate }: Actions) {
                   </button>
                 </>
               ) : (
-                <button className="secondary" onClick={() => navigate('myfees')}>
-                  Fees &amp; receipts <ArrowUpRight />
-                </button>
+                <>
+                  <button className="secondary" onClick={() => navigate('myfees')}>
+                    Fees &amp; receipts <ArrowUpRight />
+                  </button>
+                  {school.online?.card && (
+                    <a className="primary stripe-fee-link" href="#online?wallet=1">
+                      <Plus /> Add funds by card
+                    </a>
+                  )}
+                </>
               )}
             </div>
           </section>
@@ -477,13 +485,16 @@ export function Wallet({ school, write, navigate }: Actions) {
                       {f.sessionName} · Due {displayDate(f.dueDate)}
                     </small>
                   </div>
-                  <button
-                    className="secondary"
-                    disabled={f.pending || balance <= 0}
-                    onClick={() => open('payment', f)}
-                  >
-                    {f.pending ? 'Payment pending' : 'Pay from wallet'}
-                  </button>
+                  <div className="treasury-actions">
+                    <button
+                      className="secondary"
+                      disabled={f.pending || balance <= 0}
+                      onClick={() => open('payment', f)}
+                    >
+                      {f.pending ? 'Payment pending' : 'Pay from wallet'}
+                    </button>
+                    {school.online?.card && <StripeFeeLink charge={f} />}
+                  </div>
                 </div>
               ))}
               <p className="treasury-detail">
@@ -637,11 +648,15 @@ export function Payouts({ school, write, navigate }: Actions) {
         </span>
         <div className="treasury-description">
           <b>
-            {mode === 'Demo' ? 'Demo transfers' : mode === 'Live' ? 'Live transfers' : 'Transfers disabled'}
+            {mode === 'Demo'
+              ? 'Simulated transfers'
+              : mode === 'Live'
+                ? 'Live transfers'
+                : 'Transfers disabled'}
           </b>
           <small>
             {mode === 'Demo'
-              ? 'Processing marks demo payslips paid. No money moves.'
+              ? 'Processing marks these payslips paid. No money moves.'
               : mode === 'Live'
                 ? 'Scheduled payments go to your configured payroll provider.'
                 : 'Set up your payout provider, staff destinations and school currency to enable live transfers. Manual payments remain available in Payroll.'}
@@ -729,7 +744,8 @@ export function Payouts({ school, write, navigate }: Actions) {
               </small>
               {p.checked && (
                 <small>
-                  {displayDate(p.checked.slice(0, 10))} · {p.reference || p.status}
+                  {displayDate(p.checked.slice(0, 10))} ·{' '}
+                  {p.reference?.replace(/^Demo transfer · /, 'Simulated transfer · ') || p.status}
                 </small>
               )}
               {p.status === 'Review' && (
@@ -799,7 +815,7 @@ export function Payouts({ school, write, navigate }: Actions) {
             </label>
             <p>
               {dialog.mode === 'Demo'
-                ? 'Demo only. Processing marks these payslips paid without sending funds.'
+                ? 'Simulation only. Processing marks these payslips paid without sending funds.'
                 : 'The provider will receive payment orders on or after this date. Cancellation is available only before the due date.'}
             </p>
             <label className="treasury-check">
@@ -831,7 +847,7 @@ export function Payouts({ school, write, navigate }: Actions) {
             </p>
             <p>
               {mode === 'Demo'
-                ? 'No money moves in demo mode.'
+                ? 'These are simulated transfers. No money moves.'
                 : 'This sends live payment instructions and retries unconfirmed requests.'}
             </p>
             <label className="treasury-check">

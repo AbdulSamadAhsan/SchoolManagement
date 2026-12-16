@@ -131,8 +131,8 @@ function Application({ data, demo }: { data: PublicData; demo: boolean }) {
             <h1>Apply for admission</h1>
             {demo && (
               <p className="hint">
-                <b>Demo school.</b> Use fictional names, dates and contact details. Applications are saved in
-                this shared demo. Upload fictional documents only.
+                <b>Shared sample school.</b> Applications are saved here. Use only fictional names, dates,
+                contact details and documents.
               </p>
             )}
             <p>

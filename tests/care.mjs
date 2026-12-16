@@ -178,7 +178,9 @@ try {
   await entry(admin, 'Casey Green').getByText('Removed').waitFor()
   assert.equal(await admin.getByRole('button', { name: 'Edit contact for Casey Green' }).count(), 0)
   await go(parent, 'alerts')
+  await parent.getByText('No SMS messages are sent.', { exact: false }).waitFor()
   await parent.getByRole('main').getByRole('checkbox').check()
+  await parent.getByText('Use a fictional number', { exact: false }).waitFor()
   await parent.getByLabel('Mobile number').fill('+12025550122')
   await click(parent, 'Save preferences')
   await parent.getByText('SMS preferences saved', { exact: true }).waitFor()
@@ -202,7 +204,7 @@ try {
   assert.ok(mark.ok())
   assert.equal((await mark.json()).care, undefined)
   await parent.reload()
-  await parent.locator('.care-log').getByText('Demo', { exact: true }).waitFor()
+  await parent.locator('.care-log').getByText('Simulated', { exact: true }).waitFor()
   await width(parent)
   assert.deepEqual(errors, [])
   console.log(

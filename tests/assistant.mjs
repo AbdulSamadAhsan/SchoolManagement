@@ -116,6 +116,14 @@ try {
     await main.getByRole('heading', { name: 'Classwell AI' }).waitFor()
     await input.waitFor()
     assert.equal(await main.locator('.cw-ai-record').count(), 0)
+    if (role === 'student' || role === 'parent') {
+      await input.fill('Pay tuition by card through Stripe')
+      await btn('Ask Gemini').click()
+      await btn('Open Online payments').click()
+      await tab.waitForURL('**/#online')
+      await main.getByRole('heading', { name: 'Online payments', exact: true }).waitFor()
+      assert.equal(seen.length, start + 1)
+    }
     await tab.close()
     console.log(role, 'scoped live records, linked pages, Gemini mock, privacy and mobile checks passed')
   }

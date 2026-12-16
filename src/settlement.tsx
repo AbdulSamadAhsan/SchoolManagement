@@ -144,7 +144,7 @@ function Enroll({
           {simulated
             ? 'Simulation only. The school runs the schedule in Online payments. No card is needed and no money moves.'
             : demo
-              ? 'Use a Stripe test card only. The school runs simulated payments through Stripe.'
+              ? 'Use a sample card for this Stripe schedule. No money moves.'
               : 'The school will charge your card automatically on or after each due date. Complete setup with Stripe to activate this plan. Stripe handles card details.'}
         </p>
         <label key={[selected, total, starts, cycles].join('/')} className="online-switch">
@@ -211,7 +211,7 @@ export function SettlementTools(props: Props) {
                   info.webhook ? 'Stripe webhooks configured' : 'Webhooks off',
                 ].join(' · ')
               : demo && payments.card
-                ? 'Use a Stripe test card. No money moves.'
+                ? 'Use a Stripe sample card. No money moves.'
                 : demo
                   ? 'Try a monthly plan without a card. All installments are simulated.'
                   : 'Spread a fee over 2 to 12 monthly card payments.'}
@@ -404,7 +404,7 @@ export function Refund({
         <Modal title="Refund payment" close={close}>
           <SubmitForm
             close={close}
-            submit={bank ? 'Record refund' : demo ? 'Simulate refund' : 'Issue refund'}
+            submit={bank ? 'Record refund' : row.simulated ? 'Simulate refund' : 'Issue refund'}
             disabled={!valid}
             danger
             onSave={async (data) => {
@@ -439,7 +439,9 @@ export function Refund({
               {bank
                 ? 'Return the funds through the bank or wallet before recording the refund.'
                 : demo
-                  ? 'This is a simulation. No money moves.'
+                  ? row.simulated
+                    ? 'This is a simulation. No money moves.'
+                    : 'Stripe will process the refund in its sandbox. No money moves.'
                   : 'Stripe will refund the original card. This cannot be undone.'}{' '}
               Cancel any open plan for this fee first.
             </p>

@@ -8,8 +8,7 @@ const manualWarning = 'Record only money already received. This creates a receip
 const transferWarning =
   'Submit only a transfer you already sent. This sends the reference for school review. No money moves and the balance changes only after approval.'
 
-function authorize(db, user, kind, studentId) {
-  const allowed = kind === 'payment' ? ['admin'] : kind === 'transfer' ? ['student', 'parent'] : []
+function authorize(db, user, allowed, studentId) {
   if (
     !allowed.includes(user?.role) ||
     typeof user.id !== 'string' ||
@@ -25,6 +24,43 @@ function authorize(db, user, kind, studentId) {
       !db.prepare('SELECT 1 FROM parent_students WHERE parentId=? AND studentId=?').get(user.id, studentId))
   )
     throw new RequestError('Select a linked child first.', 403)
+}
+
+const moneyFor = (currency) => (minor) => (currency ? currency + ' ' : '') + amounts.format(minor / 100)
+function feeLabel(fee, money) {
+  return [
+    fee.name,
+    fee.feeId,
+    fee.sessionName,
+    'Due ' + fee.dueDate,
+    money(fee.balanceMinor),
+    fee.pending ? 'Pending' : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+// Keep this a read-only link. The payment page rechecks the fee before checkout.
+export function cardPayment(db, user, { question, studentId }) {
+  authorize(db, user, ['student', 'parent'], studentId)
+  const target = user.role === 'student' ? user.id : studentId
+  const ids = question.toUpperCase().match(/\bFEE-\d+\b/g)
+  const fees = balances(db, user).filter(
+    (fee) => fee.studentId === target && (!ids || ids.includes(fee.feeId)),
+  )
+  const { card, currency } = settings(db)
+  const money = moneyFor(currency)
+  let summary = 'Choose a fee, review the amount and continue to Stripe. Enter card details only on Stripe.'
+  if (!fees.length) summary = 'No matching outstanding fees for this student.'
+  else if (fees.every((fee) => fee.pending))
+    summary = 'A payment or installment plan is already pending. Check its status in Online payments.'
+  else if (!card) summary = 'Stripe is unavailable. Check Online payments for other ways to pay.'
+  return {
+    title: 'Card payments',
+    page: 'online',
+    summary,
+    items: fees.slice(0, 6).map((fee) => feeLabel(fee, money)),
+  }
 }
 
 // Keep integer hundredths throughout, including inputs such as 1.15 and .01.
@@ -91,10 +127,10 @@ function ledger(db, fee) {
 }
 
 export function plan({ db, user, kind, question = '', values = {}, studentId = '', now = new Date() }) {
-  authorize(db, user, kind, studentId)
   const transfer = kind === 'transfer'
+  authorize(db, user, kind === 'payment' ? ['admin'] : transfer ? ['student', 'parent'] : [], studentId)
   const { currency, revision, transfer: enabled } = settings(db)
-  const money = (minor) => (currency ? currency + ' ' : '') + amounts.format(minor / 100)
+  const money = moneyFor(currency)
   const fields = []
   if (transfer && !enabled) return { fields, hint: 'The school has not enabled bank transfer submissions.' }
 
@@ -128,19 +164,7 @@ export function plan({ db, user, kind, question = '', values = {}, studentId = '
   const sessions = db
     .prepare('SELECT id,name,active,startDate FROM academic_sessions ORDER BY startDate DESC')
     .all()
-  const options = fees.map((f) => ({
-    id: f.feeId,
-    name: [
-      f.name,
-      f.feeId,
-      f.sessionName,
-      'Due ' + f.dueDate,
-      money(f.balanceMinor),
-      f.pending ? 'Pending' : '',
-    ]
-      .filter(Boolean)
-      .join(' · '),
-  }))
+  const options = fees.map((f) => ({ id: f.feeId, name: feeLabel(f, money) }))
   const selection = select(
     'feeId',
     'Outstanding fee',

@@ -28,9 +28,17 @@ export function menu(user) {
 }
 
 // Match common commands before any provider call so names, amounts and reasons
-// can be resolved locally. A match opens an editable form, never a write.
+// can be resolved locally. A match offers navigation or an editable form, never a write.
 export function command(question, user) {
   const q = question.toLowerCase().trim()
+  // A card payment starts in Online payments, including for "How do I pay?" questions.
+  if (
+    ['student', 'parent'].includes(user.role) &&
+    /\b(stripe|cards?)\b/.test(q) &&
+    /\b(pay|paying|payments?|checkout|check out|fees?|tuition|dues)\b/.test(q) &&
+    !/\b((?:report|id|identity) cards?|(?:bank|mobile) transfer|not|never|don['’]t|without)\b/.test(q)
+  )
+    return 'online'
   if (
     /^(?:what|why|where|when|who|which|how|show|list|explain|summari[sz]e|tell me|can i|could i|is|are|has|have|did|was|were|do i|does)\b|\b(do not|don't|never|not|can't|won't)\b/.test(
       q,

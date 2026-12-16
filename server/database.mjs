@@ -225,6 +225,7 @@ const prefixes = {
   budget: 'BGT',
   payout: 'PYO',
   wallet: 'WLT',
+  walletCheckout: 'WCO',
   contract: 'CON',
   appraisal: 'APR',
   supplier: 'SUP',
@@ -387,12 +388,14 @@ export function openDatabase({ dbPath, demo, admin, onMigrate, bootstrap }) {
             DELETE FROM activity WHERE kind='teacher' AND action LIKE 'was assigned to %';
           `)
         }
+        if (demo) online.activateSandbox(db)
         return version.get().schema_version !== before
       }
       db.prepare('INSERT INTO school VALUES (?)').run(mode)
       if (demo) {
         seedSchool(db, (kind) => nextId(db, kind))
         initializeAccounts(db, bootstrap)
+        online.activateSandbox(db)
       } else {
         if (!admin?.email || !admin.password) {
           throw new Error('Set ADMIN_EMAIL and ADMIN_PASSWORD to create the first administrator.')

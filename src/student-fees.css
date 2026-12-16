@@ -4,6 +4,29 @@
 .pay-fees-online {
   margin: 0 0 16px auto;
 }
+.stripe-fee-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 42px;
+  text-decoration: none;
+}
+.my-fee-charges {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.my-fee-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
+.my-fee-row[aria-hidden] {
+  background: var(--faint);
+}
+.my-fee-row .stripe-fee-link {
+  margin-right: var(--inset);
+}
 .my-fees {
   --inset: clamp(15px, 1.75vw, 24px);
   overflow: hidden;
@@ -81,7 +104,7 @@ div.my-fee-columns,
 .my-fees button:hover {
   background: #fafcfb;
 }
-button.my-fee-columns + button,
+.my-fee-row + .my-fee-row,
 .my-receipt + button,
 .my-fees .empty {
   border-top: 1px solid var(--line);
@@ -103,13 +126,20 @@ button.my-fee-columns + button,
   font-weight: 620;
   margin-left: 18px;
 }
-@media (max-width: 650px) {
+@media (max-width: 740px) {
+  .my-fee-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .my-fee-row .stripe-fee-link {
+    justify-self: end;
+    margin-block: -8px 6px;
+  }
   .my-fees .my-fee-columns {
     grid-template-columns: minmax(0, 1fr) 30% 16px;
     gap: 4px 8px;
     padding-block: 14px;
   }
-  div.my-fee-columns,
+  .my-fee-row[aria-hidden],
   .my-fee-columns > span:nth-child(3),
   .my-receipt .entry-icon {
     display: none;

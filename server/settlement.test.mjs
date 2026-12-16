@@ -163,12 +163,16 @@ function provider(t, live = false) {
     for (const key of ['STRIPE_WEBHOOK_SECRET', 'STRIPE_SECRET_KEY', 'SCHOOL_URL', 'CRON_SECRET'])
       delete process.env[key]
   })
-  return (type, id, { ts = Math.floor(Date.now() / 1000), invalid = false, livemode = live } = {}) => {
+  return (
+    type,
+    id,
+    { ts = Math.floor(Date.now() / 1000), invalid = false, livemode = live, metadata } = {},
+  ) => {
     const body = JSON.stringify({
       type,
-      id: 'evt_abc123' + id.replaceAll('_', ''),
+      id: 'evt_abc123' + id.replace(/[^a-zA-Z0-9]/g, ''),
       livemode,
-      data: { object: { id } },
+      data: { object: { id, metadata } },
     })
     const mac = createHmac('sha256', secret)
       .update(ts + '.' + body)
@@ -478,4 +482,173 @@ test('partial Stripe refunds validate each operation, release only confirmed amo
   assert.equal(keys.length, 2)
   assert.equal(view(admin).requests[0].refundHistory[0].reference, 're_2')
   assert.equal(db.prepare('SELECT count(*) n FROM payments WHERE voided=0').get().n, 1)
+})
+
+for (const partial of [false, true])
+  test(
+    partial
+      ? 'a signed partial refund recovers a lost response without resubmitting'
+      : 'a signed full refund can settle before the submission response arrives',
+    async (t) => {
+      const event = provider(t)
+      const { db, post, view } = setup(t)
+      const checkout = {
+        id: 'cs_test_race',
+        mode: 'payment',
+        livemode: false,
+        status: 'open',
+        amount_total: refund.amountMinor,
+        currency: 'usd',
+        url: 'https://checkout.stripe.com/c/pay/cs_test_race',
+      }
+      const received = Promise.withResolvers()
+      const response = Promise.withResolvers()
+      const gets = []
+      let submits = 0
+      t.mock.method(globalThis, 'fetch', async (url, { body, method }) => {
+        if (url.includes('checkout/sessions')) {
+          if (body) checkout.client_reference_id = body.get('client_reference_id')
+          return Response.json(checkout)
+        }
+        if (method === 'POST') {
+          submits++
+          received.resolve({
+            id: 're_race',
+            payment_intent: body.get('payment_intent'),
+            amount: Number(body.get('amount')),
+            currency: 'usd',
+            status: 'succeeded',
+            metadata: {
+              classwell_request: body.get('metadata[classwell_request]'),
+              ...(partial && { classwell_refund: body.get('metadata[classwell_refund]') }),
+            },
+          })
+          if (partial) throw Error('Lost response')
+          return response.promise
+        }
+        if (url.includes('/refunds?')) throw Error('Lookup temporarily unavailable')
+        gets.push(url)
+        return Response.json(await received.promise)
+      })
+      await post(admin, { ...config, card: true })
+      await post(parent, {
+        action: 'submit',
+        method: 'card',
+        feeId: 'FEE-001',
+        revision: 1,
+        amountMinor: refund.amountMinor,
+        expectedBalanceMinor: 12500,
+      })
+      Object.assign(checkout, { status: 'complete', payment_status: 'paid', payment_intent: 'pi_race' })
+      await webhook(db, event('checkout.session.completed', checkout.id))
+      const refundMinor = partial ? 1000 : refund.amountMinor
+      await post(admin, { ...refund, refundMinor })
+      const submission = post(admin, { action: 'submitRefund', requestId: refund.requestId })
+      if (partial) await assert.rejects(submission, { status: 502 })
+      const ref = await received.promise
+      const deliver = (id = ref.id, metadata = ref.metadata) =>
+        webhook(db, event('refund.updated', id, { metadata }))
+      assert.equal(view(admin).requests[0].refundReference, null)
+      await deliver(ref.id, { ...ref.metadata, classwell_refund: 'older-operation' })
+      await deliver('re_invalid/path')
+      assert.deepEqual(gets, [])
+      await assert.rejects(deliver('re_different'), { status: 409 })
+      assert.equal(view().requests[0].refundStatus, 'Pending')
+      await deliver()
+      if (!partial) {
+        response.resolve(Response.json({ ...ref, status: 'pending' }))
+        await submission
+      }
+      await deliver()
+      await runDue(db)
+      assert.equal(submits, 1)
+      assert.deepEqual(
+        gets,
+        ['re_different', ref.id].map((id) => 'https://api.stripe.com/v1/refunds/' + id),
+      )
+      assert.equal(view().balances[0].balanceMinor, 8334 + refundMinor)
+      const row = view(admin).requests[0]
+      if (partial)
+        assert.deepEqual(
+          row.refundHistory.map((item) => item.reference),
+          [ref.id],
+        )
+      else assert.equal(row.status, 'Refunded')
+    },
+  )
+
+test('Wallet credits are scoped to the payer and posted once across callbacks, return and daily reconciliation', async (t) => {
+  const event = provider(t)
+  const { db, post, view } = setup(t)
+  const checkout = {
+    id: 'cs_test_wallet123',
+    mode: 'payment',
+    livemode: false,
+    status: 'open',
+    amount_total: 4000,
+    currency: 'usd',
+    url: 'https://checkout.stripe.com/c/pay/cs_test_wallet123',
+  }
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    calls.push({ url, opts })
+    if (opts.body) checkout.client_reference_id = opts.body.get('client_reference_id')
+    return Response.json(checkout)
+  })
+  const data = { action: 'fundWallet', studentId: student.id, amountMinor: 4000, revision: 1 }
+  await assert.rejects(post(parent, data), { status: 409 })
+  await post(admin, { ...config, card: true })
+  for (const user of [other, admin]) await assert.rejects(post(user, data), { status: 403 })
+  await assert.rejects(post(student, { ...data, studentId: 'STU-002' }), { status: 403 })
+  await assert.rejects(post(student, { ...data, amountMinor: 100000000 }), { status: 400 })
+  assert.equal(calls.length, 0)
+  await post(parent, data)
+  const row = view().walletCards[0]
+  assert.equal(row.checkoutUrl, checkout.url)
+  assert.equal(view(admin).walletCards[0].checkoutUrl, null)
+  assert.equal(view(admin).walletCards[0].returnToken, null)
+  assert.equal(view(student).walletCards.length, 0)
+  assert.equal(view(other).walletCards.length, 0)
+  assert.equal(
+    calls[0].opts.body.get('success_url'),
+    'https://school.example/?walletPayment=' + row.returnToken + '#online',
+  )
+  assert.equal(
+    calls[0].opts.body.get('line_items[0][price_data][product_data][name]'),
+    'Student wallet credit',
+  )
+  await assert.rejects(post(parent, data), { status: 409 })
+  await assert.rejects(post(admin, { ...config, revision: 1, currency: 'EUR', card: true }), { status: 409 })
+  const verify = (actor) => edit(db, actor, 'PATCH', 'online', row.id, { action: 'verify' })
+  await assert.rejects(verify(student), { status: 404 })
+  await assert.rejects(verify(other), { status: 404 })
+  assert.equal(calls.length, 1)
+  const send = () => webhook(db, event('checkout.session.completed', checkout.id))
+  Object.assign(checkout, {
+    status: 'complete',
+    payment_status: 'paid',
+    amount_total: 3999,
+    payment_intent: 'pi_wallet123',
+  })
+  await assert.rejects(send(), { status: 409 })
+  const entries = () => db.prepare('SELECT * FROM wallet_entries').all()
+  assert.equal(entries().length, 0)
+  checkout.amount_total = 4000
+  await Promise.all([send(), verify(parent), runDue(db)])
+  await send()
+  assert.equal(entries().length, 1)
+  assert.equal(entries()[0].studentId, student.id)
+  assert.equal(entries()[0].amountMinor, 4000)
+  assert.equal(entries()[0].actorId, parent.id)
+  assert.equal(view().walletCards[0].entryId, entries()[0].id)
+  assert.equal(view().walletCards[0].returnToken, null)
+  assert.equal(view().balances[0].balanceMinor, 12500)
+  assert.equal(view().requests.length, 0)
+  assert.equal(db.prepare('SELECT count(*) c FROM payments').get().c, 0)
+  Object.assign(checkout, { id: 'cs_test_wallet456', status: 'open', payment_status: 'unpaid' })
+  await post(student, data)
+  checkout.status = 'expired'
+  await runDue(db)
+  assert.equal(view(student).walletCards[0].status, 'Expired')
+  assert.equal(entries().length, 1)
 })

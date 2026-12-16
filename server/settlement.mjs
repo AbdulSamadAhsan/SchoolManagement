@@ -2,7 +2,9 @@ import { createHmac, timingSafeEqual, randomUUID } from 'node:crypto'
 import { nextId, transaction } from './database.mjs'
 import { edit as editFee } from './fees.mjs'
 import { schoolDate } from './academics.mjs'
-import { balances, reconcile, settings, stripeConfig } from './online.mjs'
+import { reconcile as verifyWallet } from './stripe-wallet.mjs'
+import { stripeVersion, stripeConfig } from './stripe-checkout.mjs'
+import { balances, reconcile, settings } from './online.mjs'
 import { amount, field, RequestError } from './validation.mjs'
 import { schedulerEnabled, services } from './school-scope.mjs'
 
@@ -79,7 +81,7 @@ export function read(db, user) {
 async function stripe(db, path, params, key) {
   const cfg = stripeConfig(db)
   requireThat(cfg, 'Stripe is unavailable. Check payment configuration.')
-  const headers = { Authorization: 'Bearer ' + cfg.key }
+  const headers = { 'Stripe-Version': stripeVersion, Authorization: 'Bearer ' + cfg.key }
   if (params) headers['Idempotency-Key'] = key
   try {
     const res = await fetch('https://api.stripe.com/v1/' + path, {
@@ -396,7 +398,7 @@ async function collect(db, plan, day, onlyVerify = false) {
   if (!eligible && !onlyVerify) return cancel(db, plan, 'Family link or enrollment ended')
   const amount = installment(plan)
   if (plan.simulated) {
-    requireThat(demo(db), 'Simulated installments are only available at demo schools.')
+    requireThat(demo(db), 'Simulated installments are only available at sample schools.')
     if (!onlyVerify && day >= plan.due)
       postReceipt(db, plan, amount, 'SIM-' + plan.id.slice(0, 8) + '-' + (plan.completed + 1), day)
     return
@@ -530,7 +532,7 @@ function refund(db, user, input) {
       'Finish the pending payment or refund first.',
     )
     const bank = row.method === 'transfer'
-    if (row.simulated) requireThat(demo(db), 'Simulated refunds are only available in demo schools.')
+    if (row.simulated) requireThat(demo(db), 'Simulated refunds are only available in sample schools.')
     if (!bank && !row.simulated)
       requireThat(stripeConfig(db) && /^pi_[a-zA-Z0-9]+$/.test(row.reference), 'Stripe refund unavailable.')
     const external = bank ? field(input.bankReference, 'Bank refund reference', true, 80) : null
@@ -565,9 +567,10 @@ function refund(db, user, input) {
       )
   })
 }
-async function processRefund(db, requestId) {
+const refundId = /^re_[A-Za-z0-9]+$/
+async function processRefund(db, requestId, eventRefund = null) {
   const row = refundable(db, requestId)
-  if (row?.refundStatus !== 'Pending') return
+  if (row?.refundStatus !== 'Pending') return false
   requireThat(
     row.method === 'card' && !row.simulated && /^pi_[A-Za-z0-9]+$/.test(row.reference),
     'Check the payment before refunding.',
@@ -576,6 +579,10 @@ async function processRefund(db, requestId) {
   // requests pending before the upgrade, keep their existing Stripe key.
   const matches = (r) =>
     r?.metadata?.classwell_request === row.id && (r.metadata.classwell_refund ?? null) === row.refundKey
+  // A signed event can arrive before the submission response is saved.
+  // Only use its ID for a GET, and ignore events for an earlier partial refund.
+  if (eventRefund && (row.remoteId ? row.remoteId !== eventRefund.id : !matches(eventRefund))) return false
+  const expectedId = row.remoteId ?? eventRefund?.id
   async function lookup() {
     const prior = await stripe(db, 'refunds?payment_intent=' + row.reference + '&limit=100')
     const match = prior?.data?.find(matches)
@@ -586,11 +593,11 @@ async function processRefund(db, requestId) {
     return match
   }
   let ref
-  if (row.remoteId) ref = await stripe(db, 'refunds/' + row.remoteId)
+  if (expectedId) ref = await stripe(db, 'refunds/' + expectedId)
   // Don't blindly repeat a partial refund after Stripe may have evicted
   // its idempotency key. Older attempts must first check provider history.
   else if (row.refundKey && Date.now() - Date.parse(row.refundCreated) >= 20 * 3600000) ref = await lookup()
-  if (!ref) {
+  if (!expectedId && !ref) {
     try {
       ref = await stripe(
         db,
@@ -611,8 +618,8 @@ async function processRefund(db, requestId) {
     }
   }
   requireThat(
-    /^re_[A-Za-z0-9]+$/.test(ref.id) &&
-      (!row.remoteId || row.remoteId === ref.id) &&
+    refundId.test(ref?.id) &&
+      (!expectedId || expectedId === ref.id) &&
       ref.payment_intent === row.reference &&
       matches(ref) &&
       ref.amount === row.refundMinor &&
@@ -642,6 +649,7 @@ async function processRefund(db, requestId) {
         record(db, row.id, failed ? 'Stripe refund failed · verify with provider' : 'Stripe refund pending')
     }
   })
+  return true
 }
 
 async function verifyCheckout(db, id) {
@@ -669,6 +677,10 @@ export async function runDue(db) {
     .prepare("SELECT id FROM online_requests WHERE method='card' AND status='Pending' ORDER BY createdAt")
     .all())
     jobs.push([row.id, () => verifyCheckout(db, row.id)])
+  for (const row of db
+    .prepare("SELECT id FROM wallet_checkouts WHERE status='Pending' ORDER BY createdAt")
+    .all())
+    jobs.push([row.id, () => verifyWallet(db, system, row.id, 'verify')])
   let checked = 0,
     attention = 0
   // Rotate large queues across runs to keep unresolved checkouts from
@@ -801,6 +813,13 @@ export async function webhook(db, req) {
     const plan = db
       .prepare("SELECT * FROM installment_plans WHERE checkoutId=? AND status='Setup'")
       .get(obj.id)
+    const deposit = db
+      .prepare("SELECT id FROM wallet_checkouts WHERE checkoutId=? AND status='Pending'")
+      .get(obj.id)
+    if (deposit) {
+      await verifyWallet(db, system, deposit.id, 'verify')
+      handled = true
+    }
     if (payment) {
       await verifyCheckout(db, payment.id)
       handled = true
@@ -823,14 +842,12 @@ export async function webhook(db, req) {
       handled = true
     }
   }
-  if (['refund.created', 'refund.updated', 'refund.failed'].includes(event.type)) {
+  if (['refund.created', 'refund.updated', 'refund.failed'].includes(event.type) && refundId.test(obj.id)) {
     const refund = db
       .prepare("SELECT requestId FROM online_refunds WHERE remoteId=? AND status='Pending'")
       .get(obj.id)
-    if (refund) {
-      await processRefund(db, refund.requestId)
-      handled = true
-    }
+    const requestId = refund?.requestId ?? obj.metadata?.classwell_request
+    if (typeof requestId === 'string') handled = await processRefund(db, requestId, obj)
   }
   if (handled) db.prepare('INSERT OR IGNORE INTO settlement_events VALUES(?,?)').run(event.id, timestamp())
   return { received: true }

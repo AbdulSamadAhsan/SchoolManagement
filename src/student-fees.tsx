@@ -12,6 +12,7 @@ import {
   type FeeRow,
 } from './billing'
 import type { ManagementProps } from './model'
+import type { Balance } from './online'
 import { Modal } from './ui'
 import './fees.css'
 import './student-fees.css'
@@ -45,7 +46,30 @@ function Status({ fee }: { fee: FeeRow }) {
   return <span className={'fee-status ' + fee.status}>{fee.amountMinor ? fee.status : 'Covered'}</span>
 }
 
-function FeeDetails({ fee, close, view }: { fee: FeeRow; close: () => void; view: (id: string) => void }) {
+export function StripeFeeLink({ charge, compact }: { charge: Balance; compact?: boolean }) {
+  if (charge.pending || charge.balanceMinor <= 0) return null
+  return (
+    <a
+      className={'stripe-fee-link ' + (compact ? 'text-btn' : 'primary')}
+      href={'#online?fee=' + encodeURIComponent(charge.feeId)}
+      aria-label={'Pay with Stripe for ' + charge.name + ' ' + charge.feeId}
+    >
+      <CreditCard /> Pay with Stripe
+    </a>
+  )
+}
+
+function FeeDetails({
+  fee,
+  charge,
+  close,
+  view,
+}: {
+  fee: FeeRow
+  charge?: Balance
+  close: () => void
+  view: (id: string) => void
+}) {
   return (
     <Modal title="Fee details" close={close}>
       <div className="form-body">
@@ -77,6 +101,7 @@ function FeeDetails({ fee, close, view }: { fee: FeeRow; close: () => void; view
             <b>{displayAmount(fee.balance)}</b>
           </div>
         </div>
+        {charge?.pending && <small>Payment pending</small>}
         {!!fee.adjustments?.length && (
           <div>
             <h3>Adjustments</h3>
@@ -122,6 +147,7 @@ function FeeDetails({ fee, close, view }: { fee: FeeRow; close: () => void; view
         <button className="secondary" onClick={close}>
           Done
         </button>
+        {charge && <StripeFeeLink charge={charge} />}
       </div>
     </Modal>
   )
@@ -155,12 +181,25 @@ export function StudentFees({ school, session, navigate }: ManagementProps) {
   const receipt = receipts.find((r) => r.payment.id === receiptId)
   const selected = fees.find((f) => f.id === details)
   if (receipt) return <FeeReceipt {...receipt} session={session} back={() => showReceipt('')} />
+  const online = school.online
+  const balances = new Map(
+    online?.balances
+      .filter((b) => b.studentId === student.id && b.sessionId === session.id && b.balanceMinor > 0)
+      .map((b) => [b.feeId, b]),
+  )
+  const stripeCharge = (fee: FeeRow) => {
+    const charge = balances.get(fee.id)
+    return online?.card && charge?.balanceMinor === fee.balance ? charge : undefined
+  }
   return (
     <>
       <Totals fees={fees} />
-      {(school.online?.card || school.online?.transfer) && fees.some((fee) => fee.balance > 0) && (
-        <button className="primary pay-fees-online" onClick={() => navigate('online')}>
-          <CreditCard /> Pay fees online
+      {(online?.card || online?.transfer) && balances.size > 0 && (
+        <button
+          className={'pay-fees-online ' + (online.card ? 'secondary' : 'primary')}
+          onClick={() => navigate('online')}
+        >
+          <CreditCard /> {online.card ? 'Online payments' : 'Pay fees online'}
         </button>
       )}
       <section className="panel my-fees">
@@ -173,36 +212,47 @@ export function StudentFees({ school, session, navigate }: ManagementProps) {
           </button>
         </div>
         {tab === 'charges' && fees.length > 0 ? (
-          <div>
-            <div className="my-fee-columns" aria-hidden>
-              <span>Fee</span>
-              <span>Status</span>
-              <span>Amount</span>
-              <span>Balance</span>
+          <div className="my-fee-charges">
+            <div className="my-fee-row" aria-hidden>
+              <div className="my-fee-columns">
+                <span>Fee</span>
+                <span>Status</span>
+                <span>Amount</span>
+                <span>Balance</span>
+              </div>
             </div>
-            {fees.map((fee) => (
-              <button
-                key={fee.id}
-                className="my-fee-columns"
-                aria-label={'View details for ' + fee.name + ' ' + fee.id}
-                onClick={() => showFee(fee.id)}
-              >
-                <span>
-                  <b>{fee.name}</b>
-                  <small>
-                    {fee.id} · Due {displayDate(fee.dueDate)}
-                  </small>
-                  {fee.overdue && <small className="fee-overdue">Overdue</small>}
-                </span>
-                <Status fee={fee} />
-                <span>{displayAmount(fee.amountMinor)}</span>
-                <span>
-                  <small>Balance</small>
-                  <b>{displayAmount(fee.balance)}</b>
-                </span>
-                <ChevronRight size={17} />
-              </button>
-            ))}
+            {fees.map((fee) => {
+              const charge = stripeCharge(fee)
+              return (
+                <div className="my-fee-row" key={fee.id}>
+                  <button
+                    className="my-fee-columns"
+                    aria-label={'View details for ' + fee.name + ' ' + fee.id}
+                    onClick={() => showFee(fee.id)}
+                  >
+                    <span>
+                      <b>{fee.name}</b>
+                      <small>
+                        {fee.id} · Due {displayDate(fee.dueDate)}
+                      </small>
+                      {charge?.pending ? (
+                        <small>Payment pending</small>
+                      ) : (
+                        fee.overdue && <small className="fee-overdue">Overdue</small>
+                      )}
+                    </span>
+                    <Status fee={fee} />
+                    <span>{displayAmount(fee.amountMinor)}</span>
+                    <span>
+                      <small>Balance</small>
+                      <b>{displayAmount(fee.balance)}</b>
+                    </span>
+                    <ChevronRight size={17} />
+                  </button>
+                  {charge && <StripeFeeLink charge={charge} compact />}
+                </div>
+              )
+            })}
           </div>
         ) : tab === 'receipts' && receipts.length > 0 ? (
           <div>
@@ -243,7 +293,14 @@ export function StudentFees({ school, session, navigate }: ManagementProps) {
           </div>
         )}
       </section>
-      {selected && <FeeDetails fee={selected} close={() => showFee('')} view={showReceipt} />}
+      {selected && (
+        <FeeDetails
+          fee={selected}
+          charge={stripeCharge(selected)}
+          close={() => showFee('')}
+          view={showReceipt}
+        />
+      )}
     </>
   )
 }

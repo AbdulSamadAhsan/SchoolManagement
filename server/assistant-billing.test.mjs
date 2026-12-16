@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import test from 'node:test'
 import { prepare } from './assistant-actions.mjs'
 import { plan } from './assistant-billing.mjs'
+import { ask } from './assistant.mjs'
 import { openDatabase } from './database.mjs'
 import { edit as editOnline } from './online.mjs'
 import { editRecord } from './records.mjs'
@@ -137,6 +138,56 @@ test('validation rejects invalid or ambiguous amounts, dates, mismatched student
   assert.notDeepEqual(replaced.guard, original.guard)
   assert.throws(() => confirm(previous.token), { status: 409 })
   assert.deepEqual(confirm(review().token).data, original.data)
+})
+
+test('card requests link to Online payments locally, scoped to the student or selected child', async (t) => {
+  const { db } = setup(t)
+  t.mock.property(process, 'env', {
+    GEMINI_API_KEY: 'mock',
+    SCHOOL_URL: 'https://school.example',
+    STRIPE_SECRET_KEY: 'sk_live_' + randomBytes(12).toString('hex'),
+  })
+  const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected provider call'))
+  db.exec('UPDATE online_settings SET card=1, transfer=0')
+  const before = changes(db)
+  const query = (user, question, child) => ask(db, user, { mode: 'gemini', question, studentId: child })
+  const reply = await query(student, 'Pay my fees with a debit card')
+  assert.equal(reply.mode, 'school')
+  assert.equal(reply.action, undefined)
+  assert.equal(reply.cards[0].page, 'online')
+  assert.match(reply.cards[0].summary, /continue to Stripe/)
+  assert.equal(reply.cards[0].items.length, 2)
+  assert.match(reply.cards[0].items.join(' '), /PKR 1,050\.25/)
+  assert.doesNotMatch(JSON.stringify(reply), /Library|Transport|Private/)
+  const linked = await query(parent, 'How can I pay fee-002 via Stripe?', studentId)
+  assert.equal(linked.cards[0].page, 'online')
+  assert.equal(linked.cards[0].items.length, 1)
+  assert.match(linked.cards[0].items[0], /FEE-002.*Autumn.*PKR 15\.45/)
+  for (const id of ['FEE-003', 'FEE-004', 'FEE-999']) {
+    const hidden = await query(parent, 'Pay ' + id + ' by card', studentId)
+    assert.deepEqual(hidden.cards[0].items, [])
+    assert.doesNotMatch(JSON.stringify(hidden), /Library|Transport|Private/)
+  }
+  await assert.rejects(query(parent, 'Pay fees by card', 'STU-003'), { status: 403 })
+  await assert.rejects(query(student, 'Pay fees by card', 'STU-002'), { status: 403 })
+  assert.equal(changes(db), before)
+  db.exec('UPDATE online_settings SET card=0, transfer=1')
+  const off = await query(parent, 'Make a card payment', studentId)
+  assert.match(off.cards[0].summary, /Stripe is unavailable/)
+  const bank = await query(parent, 'Submit a bank transfer for tuition', studentId)
+  assert.equal(bank.action.kind, 'transfer')
+  await editOnline(db, student, 'POST', 'online', null, {
+    action: 'submit',
+    method: 'transfer',
+    revision: 3,
+    feeId,
+    amountMinor: 1001,
+    reference: transfer.reference,
+  })
+  const pending = await query(parent, 'Pay FEE-001 by card', studentId)
+  assert.match(pending.cards[0].summary, /already pending/)
+  assert.ok(!JSON.stringify(pending).includes(transfer.reference))
+  assert.equal(fetch.mock.callCount(), 0)
 })
 
 test('transfer reviews stay scoped to the selected family member and never start a checkout', async (t) => {

@@ -281,7 +281,7 @@ export function createApi(db, demo, failures = new Map(), files, code = '', hook
       )
     }
     let method = req.method
-    if (path === '/api/demo') throw new RequestError('Demo access is disabled.', 403)
+    if (path === '/api/demo') throw new RequestError('Sample account access is disabled.', 403)
     if (method === 'POST' && path === '/api/stripehook') return settlement.webhook(db, req)
     if (method === 'GET' && path === '/api/daily') {
       const token = services(db).CRON_SECRET

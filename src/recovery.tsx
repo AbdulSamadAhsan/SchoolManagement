@@ -51,7 +51,7 @@ export function RecoveryDialog({ email, demo, close }: { email: string; demo: bo
           <p>
             Enter a saved one-time recovery code from Sign-in security.{' '}
             {demo
-              ? 'Email recovery is off in the demo. Contact your school if you have no codes.'
+              ? 'Email recovery is off for this sample school. Contact your school if you have no codes.'
               : 'If your school has enabled email recovery, you can request a code below.'}
           </p>
           <label>

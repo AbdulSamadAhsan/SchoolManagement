@@ -1,0 +1,23 @@
+.stripe-wallet .online-toolbar {
+  justify-content: space-between;
+}
+.stripe-wallet .online-toolbar small {
+  margin-top: 6px;
+}
+.stripe-wallet .error {
+  margin: 0 var(--online-pad) var(--online-pad);
+  overflow-wrap: anywhere;
+}
+.wallet-deposits {
+  max-height: 320px;
+  overflow: auto;
+}
+@media (max-width: 710px), (min-width: 901px) and (max-width: 1000px) {
+  .stripe-wallet .online-toolbar button {
+    width: 100%;
+  }
+  .stripe-wallet .online-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+}

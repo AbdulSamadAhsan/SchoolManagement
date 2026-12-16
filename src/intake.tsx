@@ -82,7 +82,7 @@ export function Tracker({ receipt, demo, back }: { receipt: string; demo: boolea
           <ArrowLeft size={16} /> Back
         </button>
         <h1>Track application</h1>
-        {demo && <p>Use fictional details and files in this shared demo.</p>}
+        {demo && <p>Use only fictional details and documents in this shared sample school.</p>}
         {!result && <p>Use the reference and contact number from your application.</p>}
       </header>
       {!result || !lookup ? (

@@ -15,7 +15,7 @@ import {
 } from 'lucide-react'
 import { displayAmount, displayDate, parseAmount } from './billing'
 import { SubmitForm } from './forms'
-import { accessible, serverTime, type Actions, type Write } from './model'
+import { accessible, deliveryLabel, serverTime, type Actions, type Write } from './model'
 import { timeLabel } from './transport-data'
 import { Empty, Modal } from './ui'
 import './fleet.css'
@@ -150,8 +150,8 @@ function Escalation({ item }: { item: SOS }) {
         {item.backupId && (
           <>
             {' '}
-            · Backup {item.backupId} · In app · Email {item.mailStatus || 'Off'} · Push{' '}
-            {item.pushStatus || 'Off'}
+            · Backup {item.backupId} · In app · Email {deliveryLabel(item.mailStatus || 'Off')} · Push{' '}
+            {deliveryLabel(item.pushStatus || 'Off')}
           </>
         )}
       </small>
@@ -304,9 +304,9 @@ function Safety({
               call the office, with no rider details. Coordinators receive the alert in Fleet.
             </p>
             <small>
-              Teachers and full admins can opt in to email and push in Notification center. The demo simulates
-              delivery. Configure a frequent SOS job for checks when no one is online. For emergencies, call
-              directly.
+              Teachers and full admins can opt in to email and push in Notification center. Sample schools
+              simulate delivery. Configure a frequent SOS job for checks when no one is online. For
+              emergencies, call directly.
             </small>
           </SubmitForm>
         </Modal>

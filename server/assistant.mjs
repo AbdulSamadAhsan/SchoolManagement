@@ -6,6 +6,7 @@ import { learningCards } from './assistant-learning.mjs'
 import { officeIdeas, officeCards, officeTopic } from './assistant-office.mjs'
 import { delegation } from './control.mjs'
 import { command, menu, prepare } from './assistant-actions.mjs'
+import { cardPayment } from './assistant-billing.mjs'
 
 // Keep transcripts out of storage. Each database has its own key for signing
 // short-lived reviews and only remembers the proofs that have been consumed.
@@ -263,13 +264,13 @@ export async function ask(db, user, input, files, projectedState) {
     )
   const actionForm = (kind) => prepare(db, { current: user }, { stage: 'form', kind, ...scope })
   if (requested) {
-    const action = actionForm(requested)
+    const online = requested === 'online'
     return {
       mode: 'school',
-      topic: 'general',
+      topic: online ? 'fees' : 'general',
       answer: '',
-      cards: [],
-      action,
+      cards: online ? [cardPayment(db, user, scope)] : [],
+      ...(!online && { action: actionForm(requested) }),
       remaining: remaining(db, user.id, utcDay(new Date())),
     }
   }

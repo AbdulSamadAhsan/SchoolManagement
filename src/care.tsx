@@ -10,7 +10,7 @@ import {
   ShieldCheck,
   Smartphone,
 } from 'lucide-react'
-import { compare, roles, serverTime, type Actions, type Role, type School } from './model'
+import { compare, deliveryLabel, roles, serverTime, type Actions, type Role, type School } from './model'
 import { Empty, Modal } from './ui'
 import { SubmitForm } from './forms'
 import './care.css'
@@ -947,7 +947,7 @@ function AlertSettings({
     <section className="panel care-options">
       <div className="panel-head">
         <h2>{admin ? 'School SMS settings' : 'My mobile number'}</h2>
-        <Status value={a.mode} />
+        <Status value={deliveryLabel(a.mode)} />
       </div>
       <SubmitForm
         submit="Save preferences"
@@ -962,13 +962,13 @@ function AlertSettings({
       >
         {admin ? (
           <p>
-            {a.count} {a.count === 1 ? 'parent' : 'parents'} opted in. Each SMS may incur carrier or Twilio
-            charges.
+            {a.count} {a.count === 1 ? 'parent' : 'parents'} opted in.
+            {a.mode !== 'Demo' && ' Each SMS may incur carrier or Twilio charges.'}
           </p>
         ) : (
           <p>
-            School alerts are {a.enabled ? 'enabled' : 'paused'}. Direct messages go only to the number you
-            provide.
+            School alerts are {a.enabled ? 'enabled' : 'paused'}.
+            {a.mode !== 'Demo' && ' Direct messages go only to the number you provide.'}
           </p>
         )}
         <label className="care-check">
@@ -990,14 +990,17 @@ function AlertSettings({
               aria-label="Mobile number"
             />
             <small>
-              Enter your own number including the country code. Turning off SMS removes your number.
+              {a.mode === 'Demo'
+                ? 'Use a fictional number including the country code.'
+                : 'Enter your own number including the country code.'}{' '}
+              Turning off SMS removes your number.
             </small>
           </label>
         )}
         {a.mode !== 'Live' && (
           <div className="care-note">
             {a.mode === 'Demo'
-              ? 'This school is in demo mode. Alerts appear in the log without sending an SMS.'
+              ? 'Alerts appear in the log for this sample school. No SMS messages are sent.'
               : admin
                 ? 'SMS is unavailable until Twilio is configured on the server.'
                 : 'The school has not connected an SMS provider yet.'}
@@ -1056,7 +1059,7 @@ export function Alerts({ school, write }: Actions) {
                       {admin && r.parentName && r.parentName + ' · '}•••• {r.ending} · {when(r.created)}
                     </small>
                   </div>
-                  <Status value={r.status} />
+                  <Status value={deliveryLabel(r.status)} />
                   {admin && a.mode === 'Live' && ['Accepted', 'Sent'].includes(r.status) && (
                     <button className="text-btn" disabled={!!checking} onClick={() => checkDelivery(r.id)}>
                       {checking === r.id ? 'Checking…' : 'Check delivery'}

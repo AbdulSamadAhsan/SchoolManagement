@@ -139,8 +139,13 @@ try {
   await btn(admin, 'Payment settings').click()
   await dialog(admin).getByLabel('Stripe Checkout').check()
   await submit(admin, 'Save settings')
+  await student.goto('/#myfees')
   await student.reload()
-  await btn(student, 'Pay fee').click()
+  await student.getByRole('link', { name: /Pay with Stripe for Card fee/ }).click()
+  await dialog(student)
+    .getByText(/FEE-002/)
+    .waitFor()
+  await layout(student)
   await btn(dialog(student), 'Continue to Stripe').click()
   await student.getByText('Test checkout').waitFor()
   assert.equal(returnUrl.origin, process.env.SCHOOL_URL)
@@ -148,10 +153,38 @@ try {
   await student.goto(returnUrl.pathname + returnUrl.search + returnUrl.hash)
   await student.getByText('PAY-002').waitFor()
   await student.getByText('No outstanding fees').waitFor()
-  assert.equal((await state(student)).online.requests[0].status, 'Approved')
+  const originalPayments = (await state(student)).online.requests
+  assert.equal(originalPayments[0].status, 'Approved')
   assert.equal(new URL(student.url()).search, '')
 
-  // Test partial payments end to end without opening an external checkout.
+  // The wallet uses a distinct return token, makes one deposit and leaves fee receipts untouched.
+  Object.assign(checkout, {
+    id: 'cs_test_wallet',
+    amount_total: 50000,
+    status: 'open',
+    payment_status: 'unpaid',
+    payment_intent: null,
+  })
+  await student.goto('/#wallet')
+  await student.getByRole('link', { name: 'Add funds by card' }).click()
+  await dialog(student).getByLabel('Amount to add').fill('500')
+  await layout(student)
+  await btn(dialog(student), 'Continue to Stripe').click()
+  await student.getByText('Test checkout').waitFor()
+  assert.ok(returnUrl.searchParams.has('walletPayment'))
+  const walletPath = returnUrl.pathname + returnUrl.search + returnUrl.hash
+  Object.assign(checkout, { status: 'complete', payment_status: 'paid', payment_intent: 'pi_wallet' })
+  await student.goto(walletPath)
+  await student.getByText('Wallet credit · WLT-001').waitFor()
+  await student.goto(walletPath)
+  await student.getByText('Wallet credit · WLT-001').waitFor()
+  const funded = await state(student)
+  assert.equal(funded.treasury.entries.length, 1)
+  assert.equal(funded.treasury.entries[0].amountMinor, 50000)
+  assert.deepEqual(funded.online.requests, originalPayments)
+  await layout(student)
+
+  // Partial payments operate independently of held wallet credit.
   assert.ok((await admin.request.post('/api/fees', { data: { ...fee, name: 'Art fee' } })).ok())
   await admin.reload()
   await btn(admin, 'Payment settings').click()

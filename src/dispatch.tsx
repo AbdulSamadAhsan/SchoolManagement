@@ -1,6 +1,6 @@
 import { Bell, CalendarDays, ChevronRight, Clock, Mail, Settings2, ShieldCheck } from 'lucide-react'
 import { useState } from 'react'
-import { type Actions, type Write } from './model'
+import { deliveryLabel, type Actions, type Write } from './model'
 import { SubmitForm } from './forms'
 import { Empty, Modal } from './ui'
 import './dispatch.css'
@@ -151,7 +151,7 @@ function Preferences({ data, close, write }: { data: Settings; close: () => void
               disabled={!p.email && !['Demo', 'Live'].includes(data.email)}
               defaultChecked={p.email}
             />
-            Email to my account · {data.email}
+            Email to my account · {deliveryLabel(data.email)}
           </label>
           <label>
             <input
@@ -160,7 +160,7 @@ function Preferences({ data, close, write }: { data: Settings; close: () => void
               disabled={!p.push && !['Demo', 'Live'].includes(data.push)}
               defaultChecked={p.push}
             />
-            Browser push · {data.push}
+            Browser push · {deliveryLabel(data.push)}
           </label>
           {data.publicKey && p.push && data.device && (
             <label>
@@ -171,7 +171,7 @@ function Preferences({ data, close, write }: { data: Settings; close: () => void
         </fieldset>
         <small>
           {data.demo
-            ? 'The demo records simulated email and push previews in your inbox. No external messages are sent.'
+            ? 'Email and push previews stay in your Classwell inbox. No external messages are sent.'
             : 'Email and push direct you to this private inbox. Only the most recently connected browser receives push. Disable delivery before sharing a device.'}
         </small>
         <fieldset className="dispatch-prefs dispatch-routing">
@@ -317,16 +317,16 @@ function Receipt({ entry, parent, close }: { entry: DispatchItem; parent: boolea
           </a>
         )}
         <div className="dispatch-receipt">
-          <b>Email · {entry.mailStatus}</b>
-          <b>Push · {entry.pushStatus}</b>
+          <b>Email · {deliveryLabel(entry.mailStatus)}</b>
+          <b>Push · {deliveryLabel(entry.pushStatus)}</b>
           {(entry.pushStatus !== 'Off' || entry.mailStatus !== 'Off') && (
             <>
               <h3>External message preview</h3>
               <b>{entry.subject}</b>
               <p>{entry.body}</p>
               <small>
-                Demo previews stay in Classwell. “Accepted” means a provider took the request. An “Unknown” or
-                “Submitting” status does not confirm delivery.
+                Simulated messages stay in Classwell. “Accepted” means a provider took the request. An
+                “Unknown” or “Submitting” status does not confirm delivery.
               </small>
             </>
           )}
@@ -390,7 +390,8 @@ function Administration({
       {data.outbox?.length ? (
         data.outbox.map((r) => (
           <div className="dispatch-line" key={r.mailStatus + r.pushStatus}>
-            {r.total} {r.total === 1 ? 'message' : 'messages'} · Email {r.mailStatus} · Push {r.pushStatus}
+            {r.total} {r.total === 1 ? 'message' : 'messages'} · Email {deliveryLabel(r.mailStatus)} · Push{' '}
+            {deliveryLabel(r.pushStatus)}
           </div>
         ))
       ) : (
@@ -537,8 +538,8 @@ export function Dispatch({ school, write }: Actions) {
                     <b>{item.subject}</b>
                     <small>{item.detail}</small>
                     <small>
-                      {new Date(item.created).toLocaleString()} · Email {item.mailStatus} · Push{' '}
-                      {item.pushStatus}
+                      {new Date(item.created).toLocaleString()} · Email {deliveryLabel(item.mailStatus)} ·
+                      Push {deliveryLabel(item.pushStatus)}
                     </small>
                   </span>
                   <ChevronRight size={17} />
@@ -561,10 +562,14 @@ export function Dispatch({ school, write }: Actions) {
             <p>
               In-app bell · {p.inApp ? 'On' : 'Off'}
               <br />
-              Email · {p.email ? data.email : 'Off'}
+              Email · {p.email ? deliveryLabel(data.email) : 'Off'}
               <br />
               Browser push ·{' '}
-              {p.push ? (data.push === 'Live' && !data.device ? 'Reconnect browser' : data.push) : 'Off'}
+              {p.push
+                ? data.push === 'Live' && !data.device
+                  ? 'Reconnect browser'
+                  : deliveryLabel(data.push)
+                : 'Off'}
             </p>
             {data.demo && (
               <p>Email and browser push are simulated here. Select a message to see its preview.</p>

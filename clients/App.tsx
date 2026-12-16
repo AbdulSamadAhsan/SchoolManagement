@@ -5,6 +5,7 @@ import {
   AppState,
   BackHandler,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -16,7 +17,16 @@ import {
 } from 'react-native'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import { WebView } from 'react-native-webview'
-import { inPortal, login, logout, portalUrl, schoolCode, type Route, type Trip } from './protocol'
+import {
+  canOfferCheckout,
+  inPortal,
+  login,
+  logout,
+  portalUrl,
+  schoolCode,
+  type Route,
+  type Trip,
+} from './protocol'
 import { authorize, start, status, stop, transport } from './trip'
 
 type Account = Awaited<ReturnType<typeof login>>
@@ -55,6 +65,7 @@ function Button({
 
 function Portal({ school }: { school: string }) {
   const browser = useRef<WebView>(null)
+  const loadedPage = useRef('')
   const [failed, setFailed] = useState(false)
   const [back, setBack] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -70,6 +81,26 @@ function Portal({ school }: { school: string }) {
     Alert.alert(
       'Link outside the school portal',
       'Open the school portal in your regular browser to use external links.',
+    )
+  }
+  function offerCheckout(url: string) {
+    Alert.alert(
+      'Open Stripe Checkout?',
+      'Complete payment and any bank verification in your browser. Return to Classwell, open Online payments and choose Check status if the payment is pending.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Open browser',
+          onPress: () => {
+            void Linking.openURL(url).catch(() =>
+              Alert.alert(
+                'Could not open the browser',
+                'Go to Online payments and choose Resume to try again.',
+              ),
+            )
+          },
+        },
+      ],
     )
   }
   if (failed)
@@ -97,16 +128,20 @@ function Portal({ school }: { school: string }) {
         ref={browser}
         source={{ uri: portalUrl(school) }}
         originWhitelist={['*']}
-        onShouldStartLoadWithRequest={({ url }) => {
+        onShouldStartLoadWithRequest={({ url, isTopFrame }) => {
           if (inPortal(url)) return true
-          block()
+          if (canOfferCheckout(loadedPage.current, url, isTopFrame)) offerCheckout(url)
+          else block()
           return false
         }}
         onOpenWindow={block}
         onNavigationStateChange={(state) => setBack(state.canGoBack)}
         onError={() => setFailed(true)}
         onLoadStart={() => setLoading(true)}
-        onLoadEnd={() => setLoading(false)}
+        onLoadEnd={({ nativeEvent }) => {
+          loadedPage.current = nativeEvent.url
+          setLoading(false)
+        }}
         allowsBackForwardNavigationGestures
         sharedCookiesEnabled={false}
         thirdPartyCookiesEnabled={false}

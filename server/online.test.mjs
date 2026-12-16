@@ -216,6 +216,18 @@ test('Stripe Checkout reserves one fee and only verified matching paid sessions 
   const payments = readState(db, false, student.id).learning.fees[0].payments
   assert.equal(payments.length, 1)
   assert.equal(payments[0].reference, 'Stripe pi_xyz123')
+  assert.throws(
+    () => editRecord(db, 'PATCH', 'payments', payments[0].id, { sessionId: fee.sessionId, voided: true }),
+    /Refund the Stripe payment/,
+  )
+  assert.throws(
+    () =>
+      editRecord(db, 'PATCH', 'fees', fee.feeId, {
+        sessionId: fee.sessionId,
+        voidPaymentIds: [payments[0].id],
+      }),
+    /Refund the Stripe payment/,
+  )
 })
 
 test('Stripe setup blocks live cards in demo mode and allows verified expiration without a charge', async (t) => {
@@ -360,4 +372,46 @@ test('partial transfer refunds reissue receipts, retain payer privacy and restor
   assert.equal(view(parent).requests[0].status, 'Refunded')
   assert.equal(view(parent).requests[0].refundHistory.length, 1)
   assert.equal(view(parent).requests[0].refundMinor, 6250)
+})
+
+test('Explicit Stripe rollout keeps school currency and transfers, respects later admin changes and never enables live charges', async (t) => {
+  const { db, admin, post, view, config } = setup(t)
+  const { activateSandbox } = await import('./online.mjs')
+  mockStripe(t)
+  process.env.CLASSWELL_STRIPE_SANDBOX_CURRENCY = 'PKR'
+  process.env.CRON_SECRET = 'scheduler'
+  t.after(() => {
+    delete process.env.CLASSWELL_STRIPE_SANDBOX_CURRENCY
+    delete process.env.CRON_SECRET
+  })
+  assert.equal(activateSandbox(db), false)
+  await post(admin, { ...config, currency: 'USD' })
+  db.exec("UPDATE school SET mode='demo'")
+  assert.equal(activateSandbox(db), false)
+  process.env.STRIPE_SECRET_KEY = 'sk_test_' + randomBytes(12).toString('hex')
+  assert.equal(activateSandbox(db), true)
+  const online = view(admin)
+  assert.equal(online.currency, 'USD')
+  assert.equal(online.transfer, true)
+  assert.equal(online.instructions, config.instructions)
+  assert.equal(online.installments, true)
+  assert.equal(online.card, true)
+  await post(admin, {
+    ...config,
+    currency: 'USD',
+    revision: online.revision,
+    installments: false,
+    card: false,
+  })
+  assert.equal(activateSandbox(db), false)
+  assert.equal(view(admin).card, false)
+  assert.equal(view(admin).installments, false)
+  const bootstrap = Object.fromEntries(
+    ['admin', 'teacher', 'student', 'parent'].map((role) => [role, '0'.repeat(32) + ':' + '0'.repeat(128)]),
+  )
+  const fresh = openDatabase({ dbPath: ':memory:', demo: true, bootstrap })
+  t.after(() => fresh.close())
+  const state = read(fresh, admin).online
+  assert.equal(state.currency, 'PKR')
+  assert.ok(state.card && state.installments)
 })

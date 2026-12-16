@@ -40,7 +40,8 @@ Use the page search in the portal to find each tool. The available controls depe
 | --- | --- |
 | Confirmed meeting changes | In **Parent meetings**, propose a replacement time. The original booking remains in place until the other party agrees and scheduling checks pass. |
 | Per-topic alerts | Under **Notification center → Preferences**, enable email or push at the account level and choose each topic, including results and meetings. |
-| Partial card checkout | In **Online payments**, enter the amount for a one-time card payment. In a demo, an administrator can opt into **Payment settings → Simulate card payments** when Stripe is unavailable. |
+| Partial card checkout | Choose **Pay with Stripe** on a fee or enter a payment amount under **Online payments**. Stripe confirms the amount before the school issues a receipt. |
+| Wallet credit by card | In **Online payments → Wallet deposits**, students and parents can add prepaid credit for a student using Stripe. |
 
 ## Transport
 

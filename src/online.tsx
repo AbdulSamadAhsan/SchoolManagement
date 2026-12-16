@@ -5,6 +5,7 @@ import { SubmitForm } from './forms'
 import type { Actions, Write } from './model'
 import { Empty, Modal } from './ui'
 import { SettlementTools, Refund, type SettlementState } from './settlement'
+import { StripeWallet, type WalletCard } from './stripe-wallet'
 import './online.css'
 
 interface Charge {
@@ -55,6 +56,7 @@ export interface Payments extends SettlementState {
   transfer: boolean
   card: boolean
   simulateCards: boolean
+  walletCards?: WalletCard[]
   cardAvailable?: boolean
   balances: Balance[]
   requests: PaymentRequest[]
@@ -160,10 +162,10 @@ function Settings({ write, close, payments, demo }: DialogProps) {
           <small>
             {payments.cardAvailable
               ? demo
-                ? 'Test cards only. No money moves.'
+                ? 'Stripe sandbox · No money moves. Use a sample card.'
                 : 'Families can pay some or all of a fee by card.'
               : 'Set a ' +
-                (demo ? 'test' : 'live') +
+                (demo ? 'sandbox' : 'live') +
                 ' STRIPE_SECRET_KEY and a secure school URL on the server to enable card payments.'}
           </small>
         </div>
@@ -193,13 +195,11 @@ function Settings({ write, close, payments, demo }: DialogProps) {
           </label>
           <small>
             {demo
-              ? 'Use simulated receipts, or enable Stripe Checkout above to try automatic test card payments.'
+              ? 'Enable Stripe Checkout to collect scheduled installments in the sandbox. Otherwise, receipts are simulated locally.'
               : 'Requires Stripe Checkout and a daily scheduler. Parents must authorize the schedule and card with Stripe.'}
           </small>
         </div>
-        <small>
-          Use Refund on an approved payment to return funds. Voiding a receipt only corrects the ledger.
-        </small>
+        <small>Use Refund on an approved Stripe payment to return funds to the original card.</small>
       </SubmitForm>
     </Modal>
   )
@@ -217,7 +217,8 @@ function Pay({
   const simulate = card && payments.simulateCards
   const [value, setValue] = useState((fee.balanceMinor / 100).toFixed(2))
   const minor = amountPattern.test(value) ? parseAmount(value) : 0
-  const valid = minor > 0 && minor <= fee.balanceMinor
+  const maximum = card && !simulate ? Math.min(fee.balanceMinor, 99999999) : fee.balanceMinor
+  const valid = minor > 0 && minor <= maximum
   return (
     <Modal title="Pay fee" close={close}>
       <SubmitForm
@@ -249,7 +250,7 @@ function Pay({
             {fee.name} · {payments.currency} {displayAmount(fee.balanceMinor)}
           </strong>
           <small>
-            {fee.sessionName} · {fee.feeId} · Due {displayDate(fee.dueDate)}
+            {fee.sessionName} · {fee.studentId} · {fee.feeId} · Due {displayDate(fee.dueDate)}
           </small>
         </div>
         {(payments.card || payments.simulateCards) && payments.transfer && (
@@ -274,15 +275,13 @@ function Pay({
         <small aria-live="polite">
           {valid
             ? 'Balance after payment · ' + payments.currency + ' ' + displayAmount(fee.balanceMinor - minor)
-            : 'Enter a positive amount up to ' +
-              displayAmount(fee.balanceMinor) +
-              ' with at most two decimal places.'}
+            : 'Enter a positive amount up to ' + displayAmount(maximum) + ' with at most two decimal places.'}
         </small>
         {simulate ? (
-          <p>Demo card payment. No card details are required and no money moves.</p>
+          <p>Simulated card payment. No card details are required and no money moves.</p>
         ) : card ? (
           <p>
-            {demo ? 'Use a Stripe test card. No money moves. ' : ''}Stripe handles your card details. Return
+            {demo ? 'Use a Stripe sample card. No money moves. ' : ''}Stripe handles your card details. Return
             here after payment to confirm the receipt.
           </p>
         ) : (
@@ -408,7 +407,22 @@ export function Online({ school, write }: Actions) {
   const [error, setError] = useState('')
   const checked = useRef(false)
   const payments = school.online
+  const hash = window.location.hash
   const admin = school.user.role === 'admin'
+  useEffect(() => {
+    if (!payments || admin || !hash.startsWith('#online?')) return
+    const id = new URLSearchParams(hash.split('?')[1]).get('fee')
+    if (!id) return
+    window.history.replaceState(null, '', '#online')
+    const selected = payments.balances.find((b) => b.feeId === id)
+    if (!selected || selected.pending || !payments.card) {
+      setError(
+        'This fee is no longer available for card payment. Check the current balance and pending payments.',
+      )
+      return
+    }
+    setFee(selected)
+  }, [hash, payments, admin])
   useEffect(() => {
     if (!payments || admin) return
     if (redirect) {
@@ -499,7 +513,7 @@ export function Online({ school, write }: Actions) {
               {enabled || plansEnabled
                 ? [
                     payments.transfer && 'Bank or mobile transfer',
-                    payments.card && (school.demo ? 'Test cards' : 'Card payments'),
+                    payments.card && (school.demo ? 'Stripe sandbox' : 'Stripe Checkout'),
                     payments.simulateCards && 'Simulated cards',
                     plansEnabled &&
                       (school.demo && !payments.card ? 'Simulated installments' : 'Monthly installments'),
@@ -572,6 +586,7 @@ export function Online({ school, write }: Actions) {
             {!balances.length && <Empty title="No outstanding fees" />}
           </section>
         )}
+        <StripeWallet school={school} write={write} />
         <section className="panel">
           <div className="online-toolbar">
             <h2>{admin ? 'Payment requests' : 'My payments'}</h2>
