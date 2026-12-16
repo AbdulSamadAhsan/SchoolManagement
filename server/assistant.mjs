@@ -102,6 +102,33 @@ function inputs(user, input) {
 const personal =
   /(?:[\w.+-]+@[\w.-]+|(?:\d[\s()+.-]*){7,}|\b(?:STU|PAR|TCH|ADM|OFC)-\d+|https?:\/\/|\b(?:password|secret|api[ _-]?key|access token|recovery code)\s*(?:is|:|=)|\b(?:AQ\.|AIza|sk-)[a-z0-9_-]{12,})/i
 
+// Provider messages may include account details. Only return known categories and HTTP codes.
+async function providerError(response) {
+  const status = response.status
+  const error = (await response.json().catch(() => null))?.error
+  const reason = error?.details?.find?.((detail) => detail?.reason)?.reason
+  const message = typeof error?.message === 'string' ? error.message : ''
+  if (status === 429) return 'Gemini has reached its provider limit. Try again later.'
+  if (/billing|paid plan|payment method|free tier/i.test(message) || status === 402)
+    return 'Google requires a billing or plan change for this Gemini project. Contact the administrator.'
+  if (/location|region|country/i.test(message))
+    return 'Google reports that Gemini is unavailable in this region.'
+  if (/reported as leaked|compromised|key expired|key.*revoked/i.test(message))
+    return 'Google disabled the Gemini key. Ask the administrator to replace it.'
+  if (
+    /^API_KEY/.test(reason) ||
+    /API key|auth key|credentials/i.test(message) ||
+    status === 401 ||
+    status === 403
+  )
+    return 'Google refused Gemini access. Ask the administrator to check the API key and permissions.'
+  if (status === 400 && error?.status === 'FAILED_PRECONDITION')
+    return 'Google requires additional setup for this Gemini project. Check the project in Google AI Studio.'
+  if (status === 400) return 'Gemini rejected the request format. Contact the administrator.'
+  if (status === 503) return 'Gemini is temporarily overloaded. Try again later.'
+  return 'Gemini is unavailable (HTTP ' + status + '). Please try again later.'
+}
+
 // This is the entire Google integration. It has no database or student context.
 // The answer can select a preauthorized topic, never a query, a URL or a record ID.
 async function google(role, question, topics, previousTopic) {
@@ -120,7 +147,6 @@ async function google(role, question, topics, previousTopic) {
     systemInstruction: { parts: [{ text: instruction }] },
     contents: [{ role: 'user', parts: [{ text: question }] }],
     generationConfig: {
-      temperature: 0.25,
       maxOutputTokens: 1400,
       responseMimeType: 'application/json',
       responseSchema: {
@@ -130,8 +156,9 @@ async function google(role, question, topics, previousTopic) {
       },
     },
   })
-  const models = ['gemini-flash-lite-latest', 'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite']
+  const models = ['gemini-3.1-flash-lite', 'gemini-flash-lite-latest', 'gemini-2.5-flash-lite']
   const signal = AbortSignal.timeout(18000)
+  let overloaded = false
   try {
     for (const model of models) {
       const response = await fetch(
@@ -144,20 +171,12 @@ async function google(role, question, topics, previousTopic) {
           signal,
         },
       )
-      if (response.status === 404) continue
-      if (response.status === 429)
-        return { notice: 'Gemini has reached its provider limit. Try again later.' }
-      if (!response.ok) {
-        const reason = (await response.json().catch(() => null))?.error?.details?.find?.(
-          (x) => x.reason,
-        )?.reason
-        if (reason === 'API_KEY_INVALID' || response.status === 403 || response.status === 401)
-          return {
-            notice:
-              'Google refused Gemini access. Ask the administrator to check the API key and permissions.',
-          }
-        return { notice: 'Gemini is unavailable. Please try again later.' }
+      if (response.status === 404 || (response.status === 503 && !overloaded)) {
+        if (response.status === 503) overloaded = true
+        await response.body?.cancel()
+        continue
       }
+      if (!response.ok) return { notice: await providerError(response) }
       const data = await response.json()
       const candidate = data?.candidates?.[0]
       if (candidate?.finishReason === 'SAFETY' || data?.promptFeedback?.blockReason)
@@ -178,7 +197,11 @@ async function google(role, question, topics, previousTopic) {
         throw new Error()
       return { topic: result.topic, answer: result.answer.trim() }
     }
-    return { notice: 'The configured Gemini models are unavailable.' }
+    return {
+      notice: overloaded
+        ? 'Gemini is temporarily overloaded. Try again later.'
+        : 'The configured Gemini models are unavailable.',
+    }
   } catch {
     return { notice: 'Gemini did not return a usable answer. Please try again later.' }
   }

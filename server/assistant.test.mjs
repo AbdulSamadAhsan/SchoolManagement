@@ -84,7 +84,7 @@ test('provider errors, timeouts, blocked or malformed answers preserve school da
   }
   assert.equal(read(db, admin).assistant.remaining, 12 - failures.length)
 })
-test('only a missing model retries and a validated topic can select only an authorized card', async (t) => {
+test('a missing model retries and a validated topic can select only an authorized card', async (t) => {
   const db = setup(t)
   let calls = 0
   const send = t.mock.method(globalThis, 'fetch', async () =>
@@ -124,4 +124,38 @@ test('cooldown and daily limits apply to both account and school, then reset by 
   db.exec("UPDATE assistant_usage SET day='2001-01-01'")
   assert.equal((await ask(db, admin, prompt)).remaining, 11)
   assert.equal(send.mock.callCount(), 2)
+})
+
+test('temporary overload uses a second model while key, billing and quota failures do not retry', async (t) => {
+  const db = setup(t)
+  let failure
+  let status = 503
+  const send = t.mock.method(globalThis, 'fetch', async () =>
+    failure ? Response.json({ error: { message: failure } }, { status }) : response(),
+  )
+  send.mock.mockImplementationOnce(async () => new Response(null, { status: 503 }))
+  const first = await ask(db, admin, prompt)
+  assert.equal(first.mode, 'gemini')
+  assert.equal(send.mock.callCount(), 2)
+  assert.notEqual(send.mock.calls[0].arguments[0], send.mock.calls[1].arguments[0])
+  assert.equal(first.remaining, 11)
+  for (const [code, message, expected] of [
+    [403, 'Your API key was reported as leaked', 'disabled'],
+    [400, 'API key not valid', 'refused'],
+    [400, 'User location is not supported', 'region'],
+    [400, 'Billing must be enabled', 'billing'],
+    [400, 'Invalid schema', 'format'],
+    [429, 'Resource exhausted', 'provider limit'],
+    [503, 'Overloaded', 'overloaded'],
+  ]) {
+    db.exec('UPDATE assistant_usage SET lastCall=0')
+    const before = send.mock.callCount()
+    status = code
+    failure = message + ' ' + key
+    const reply = await ask(db, admin, prompt)
+    assert.ok(reply.notice.includes(expected))
+    assert.equal(reply.mode, 'school')
+    assert.ok(!JSON.stringify(reply).includes(key))
+    assert.equal(send.mock.callCount() - before, code === 503 ? 2 : 1)
+  }
 })
