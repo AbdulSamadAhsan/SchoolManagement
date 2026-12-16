@@ -121,7 +121,7 @@ import { BookOpen, ContactRound, GraduationCap, HeartHandshake, School, type Luc
 
 export const collections = ['students', 'teachers', 'classes', 'subjects', 'parents'] as const
 export type Collection = (typeof collections)[number]
-export const stats = ['students', 'teachers', 'classes', 'subjects'] as const
+export const stats = ['students', 'teachers', 'classes', 'subjects', 'transporters'] as const
 export const managementPages = {
   analytics: { title: 'Reports & analytics', icon: ChartNoAxesCombined, log: 'grading' },
   attendance: { title: 'Attendance', icon: ClipboardCheck, log: 'attendance' },
@@ -1019,6 +1019,7 @@ export type Item = Student | Classroom | Subject | Teacher | Parent
 export type Entity = { kind: Collection; item: Item }
 export type Overlay =
   | TransportOverlay
+  | { type: 'addTransporter' }
   | { type: 'editor'; kind: Collection; item?: Item; classId?: string }
   | { type: 'details' | 'remove'; kind: Collection; item: Item }
   | { type: 'assign'; kind: Collection; item: Item; target?: 'teachers' }

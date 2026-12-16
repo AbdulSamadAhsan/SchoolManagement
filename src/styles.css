@@ -504,7 +504,7 @@ kbd {
 }
 .stats {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: clamp(14px, 1.45vw, 25px);
   margin-bottom: 26px;
 }
@@ -573,6 +573,33 @@ kbd {
 }
 .stat:hover .stat-arrow {
   background: white;
+}
+/* Keep the five admin totals balanced when the dashboard wraps. */
+@media (min-width: 571px) and (max-width: 1119px) {
+  .stats.count-5 {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .count-5 .stat {
+    grid-column: span 2;
+    height: 124px;
+    padding-block: 14px;
+  }
+  .count-5 .stat:nth-last-child(-n + 2) {
+    grid-column: span 3;
+  }
+}
+@media (max-width: 570px) {
+  .count-5 .stat:last-child {
+    grid-column: 1 / -1;
+    height: 100px;
+    flex-wrap: wrap;
+    align-content: space-between;
+    justify-content: center;
+    padding-right: 43%;
+  }
+  .count-5 .stat:last-child .stat-arrow {
+    margin-block: auto;
+  }
 }
 .overview {
   display: grid;

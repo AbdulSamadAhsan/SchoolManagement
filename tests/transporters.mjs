@@ -61,9 +61,17 @@ try {
   })
   await post(admin, 'routes', { name: 'Private route', stops: [{ name: 'Birch Lane' }] })
   await post(admin, 'riders', { studentId: 'STU-001', routeId: 'RTE-001', stopId: 'STP-001' })
-  await admin.goto('/#transport')
-  await button(admin.locator('main'), 'Transporters').click()
+  // The dashboard counts accounts, independently of the two routes above.
+  await admin.goto('/#dashboard')
+  const total = admin.getByRole('button', { name: /^Total transporters\b/ })
+  assert.equal(await total.locator('strong').innerText(), '0')
+  await widths(admin)
+  await admin.setViewportSize({ width: 320, height: 720 })
+  await button(admin, 'Quick add').click()
+  const menu = await admin.locator('.office-launch .pop-content').boundingBox()
+  assert.ok(menu && menu.x >= 0 && menu.x + menu.width <= 320)
   await button(admin, 'Add transporter').click()
+  await modal(admin).getByRole('heading', { name: 'Add transporter' }).waitFor()
   const email = 'riley@example.test'
   const password = randomBytes(3).toString('hex')
   await modal(admin).getByLabel('Full name').fill('Riley North')
@@ -71,8 +79,17 @@ try {
   await modal(admin).locator('[name=password]').fill(password)
   await modal(admin).locator('label').filter({ hasText: 'North loop' }).click()
   await save(admin, 'Create account')
+  assert.equal(await total.locator('strong').innerText(), '1')
+  await total.click()
+  await admin.waitForURL('**/#transporters')
   await button(admin, 'Edit Riley North').waitFor()
   await widths(admin)
+  // The original Transport entry point still opens the account editor.
+  await admin.goto('/#transport')
+  await button(admin.locator('main'), 'Transporters').click()
+  await button(admin, 'Add transporter').click()
+  await button(modal(admin), 'Cancel').click()
+  await modal(admin).waitFor({ state: 'hidden' })
   const operator = await open({
     permissions: ['geolocation'],
     geolocation: { latitude: 30.12345, longitude: 60.67891, accuracy: 5 },
@@ -93,6 +110,8 @@ try {
   assert.equal(data.students[0].email, '')
   assert.equal(await operator.getByText('Birch Lane').count(), 0)
   assert.equal(await button(operator, 'Classwell AI').count(), 0)
+  assert.equal(await button(operator, 'Quick add').count(), 0)
+  assert.equal(await operator.getByRole('button', { name: /^Total transporters\b/ }).count(), 0)
   assert.equal((await operator.request.post('/api/vehicles', { data: {} })).status(), 403)
   await widths(operator)
   await button(operator, 'GPS & stop alerts').click()
@@ -151,9 +170,11 @@ try {
   await button(operator, 'Sign in').waitFor()
   assert.equal((await state(operator)).user, null)
   assert.deepEqual((await state(admin)).transporters[0].routeIds, [])
+  await admin.goto('/#dashboard')
+  assert.equal(await total.locator('strong').innerText(), '1', 'Disabled accounts remain in the total')
   assert.deepEqual(errors, [])
   console.log(
-    'Passed account creation, route scoping, synthetic GPS, parent tracking, stop alerts, reports, mobile layouts and account revocation.',
+    'Passed dashboard quick add and totals, route scoping, synthetic GPS, parent tracking, stop alerts, reports, mobile layouts and account revocation.',
   )
 } finally {
   await browser?.close()

@@ -1,5 +1,5 @@
 import { useBranding } from './school-brand'
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { ChevronRight, Link2, Pencil, Plus, Search, UserRoundPlus } from 'lucide-react'
 import {
   schoolYear,
@@ -35,6 +35,8 @@ import { Empty, EntryIcon, Modal } from './ui'
 import { TransportDialog, StudentTransport } from './transport-dialogs'
 import { AccountDialog } from './forms'
 import { DirectoryDialog } from './directory-review'
+
+const AddTransporter = lazy(() => import('./transporters').then((m) => ({ default: m.AddTransporter })))
 
 function Details({ school, open, item, kind }: Actions & Entity) {
   const isAdmin = school.user.role === 'admin'
@@ -575,6 +577,21 @@ export function Dialogs({
 }: { overlay: Overlay; refresh: () => Promise<void> } & Actions) {
   const { school } = actions
   switch (overlay.type) {
+    case 'addTransporter':
+      return (
+        school.user.role === 'admin' &&
+        accessible(school.user, 'transporters') && (
+          <Suspense
+            fallback={
+              <div className="toast" role="status">
+                Loading transporter form…
+              </div>
+            }
+          >
+            <AddTransporter {...actions} />
+          </Suspense>
+        )
+      )
     case 'transport':
       return school.user.role === 'admin' && <TransportDialog {...actions} overlay={overlay} />
     case 'details':

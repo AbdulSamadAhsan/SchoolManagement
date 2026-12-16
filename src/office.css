@@ -300,6 +300,9 @@ aside.admin-menu nav button.nav-btn {
     flex-wrap: wrap;
     gap: 10px;
   }
+  .office-launch {
+    margin-left: auto;
+  }
   .office-launch .secondary {
     width: 34px;
     height: 34px;

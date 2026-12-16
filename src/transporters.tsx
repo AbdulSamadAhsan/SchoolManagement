@@ -12,6 +12,17 @@ function matchesRoute({ name, vehicle }: TransportRow, query: string) {
   return [name, vehicle?.name, vehicle?.plate].join(' ').toLowerCase().includes(query)
 }
 
+function accountData(school: Actions['school']) {
+  return {
+    accounts: school.transporters ?? [],
+    routes: transportRows(school, 'routes').sort(compare),
+  }
+}
+
+export function AddTransporter({ school, open, write }: Actions) {
+  return <AccountEditor {...accountData(school)} write={write} close={() => open(null)} />
+}
+
 function AccountEditor({
   account,
   routes,
@@ -25,7 +36,7 @@ function AccountEditor({
   accounts: Transporter[]
   write: Actions['write']
   close: () => void
-  saved: () => void
+  saved?: () => void
 }) {
   const [enabled, setEnabled] = useState(account?.enabled ?? true)
   const [selected, setSelected] = useState(account?.routeIds || [])
@@ -54,7 +65,7 @@ function AccountEditor({
       account ? 'PATCH' : 'POST',
       account ? 'Transporter updated' : 'Transporter account created',
     )
-    saved()
+    saved?.()
   }
 
   return (
@@ -199,8 +210,7 @@ function AccountEditor({
 }
 
 export function Transporters({ school, write, navigate }: Actions) {
-  const accounts = school.transporters || []
-  const routes = transportRows(school, 'routes').sort(compare)
+  const { accounts, routes } = accountData(school)
   const [editor, edit] = useState<Transporter | 'new'>()
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('')

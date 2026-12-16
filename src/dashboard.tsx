@@ -16,7 +16,7 @@ import {
 } from 'lucide-react'
 import {
   classMembers,
-  labelFor,
+  firstLetter,
   managementPages,
   officePages,
   adminGroups,
@@ -32,7 +32,6 @@ import {
   type Actions,
   type Activity,
   type Classroom,
-  type Collection,
 } from './model'
 import { PortalTools } from './portal'
 import { Avatar, Empty, EntryIcon, QuickAdd, RowActions } from './ui'
@@ -172,19 +171,20 @@ export function ClassTable({
   )
 }
 
-function StatCards({
-  school,
-  navigate,
-  items,
-}: { items: readonly Exclude<Collection, 'parents'>[] } & Actions) {
+function StatCards({ school, navigate }: Actions) {
   const admin = school.user.role === 'admin'
+  const items = admin ? stats : (['classes', 'subjects'] as const)
   return (
     <div className={'stats count-' + items.length}>
       {items.map((kind) => (
-        <button key={kind} className={'stat tone ' + types[kind].color} onClick={() => navigate(kind)}>
+        <button
+          key={kind}
+          className={'stat tone ' + (kind === 'transporters' ? 'blue' : types[kind].color)}
+          onClick={() => navigate(kind)}
+        >
           <img src={'/art/' + kind + '.svg'} alt="" />
-          <span className="stat-name">{admin ? 'Total ' + kind : labelFor(school.user, kind)}</span>
-          <strong>{school[kind].length.toLocaleString()}</strong>
+          <span className="stat-name">{admin ? 'Total ' + kind : firstLetter(kind)}</span>
+          <strong>{(school[kind]?.length ?? 0).toLocaleString()}</strong>
           <span className="stat-arrow">
             <ArrowUpRight size={17} />
           </span>
@@ -303,7 +303,7 @@ export function Dashboard(actions: Actions) {
           )}
         </div>
       )}
-      <StatCards {...actions} items={admin ? stats : ['classes', 'subjects']} />
+      <StatCards {...actions} />
       {role === 'parent' && (
         <section className="panel family-links" aria-label="Family tools">
           {(

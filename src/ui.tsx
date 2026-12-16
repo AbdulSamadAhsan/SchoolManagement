@@ -2,6 +2,7 @@ import { useBranding } from './school-brand'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowRight,
+  BusFront,
   Check,
   ChevronDown,
   Ellipsis,
@@ -203,6 +204,10 @@ export function QuickAdd({ open }: { open: Actions['open'] }) {
           </button>
         )
       })}
+      <button onClick={() => open({ type: 'addTransporter' })}>
+        <BusFront />
+        Add transporter
+      </button>
     </Popup>
   )
 }
