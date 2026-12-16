@@ -327,7 +327,6 @@ export function Dashboard(actions: Actions) {
               'safety',
               'concerns',
               'dispatch',
-              'mobile',
             ] as const
           ).map((key) => {
             const { title, icon: Icon } = key === 'messages' ? portalPages.messages : officePages[key]

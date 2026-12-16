@@ -57,7 +57,7 @@ Use **Open transcript** to print or save a PDF. **Download original** saves a pr
 - In **Fee carry-forward**, review eligible balances and enable automatic linking when a later session becomes active. You can also apply it to the active session after reviewing the preview. A carried balance links to the original charge. Adjustments, voids and payments update the displayed balance without duplicating the debt.
 - **Fleet & trips** covers service, mileage, fuel and document renewals. Transporters reconcile journey lists, record no-shows and review trip history. Parents can skip a particular ride. The local route assistant answers questions about the assigned route and prepares issue reports for review.
 - Pin stop coordinates for route suggestions. The suggested order is a distance-based heuristic. With the [traffic provider](server/INTEGRATIONS.md#traffic-estimates) enabled, live trips show road travel times and two minutes per intermediate stop. The labeled fallback assumes 25 km/h in a straight line or shows the timetable when GPS is unavailable. Trip days use UTC. SOS creates an in-app alert and offers a phone link when configured. In **Fleet & trips → SOS escalation**, select a backup and delay. Configure [frequent checks](server/INTEGRATIONS.md#transport-sos-escalation) for unattended monitoring. It does not call emergency services. Use the interface only while safely stopped.
-- The web app supports installation on eligible devices. See [Android and iOS clients](clients/README.md) for device builds, permissions and the separate background trip-sharing flow. Vercel hosts the portal and API. Mobile binaries use separate platform signing and distribution.
+- Open the portal in a browser on a phone, tablet or computer. For bus tracking, keep the trip page open and allow location access.
 
 ## Classwell AI
 
@@ -100,7 +100,7 @@ Use **School only** or the action buttons for private details. Recognized comman
 | Student | **Study assistant** for explanations and goals, **Career guidance** for private counseling, **Offline library** for saved lessons, **Student wallet** for fee payments, **Student life** for shareable portfolios and **Notification center** for due dates. |
 | Parent | **Bus tracking** and **Notification center** for arrival, pickup and drop-off alerts, email and push preferences, weekly and monthly summaries, and **Online payments** for recurring installments. |
 
-Every role can use **Sign-in security** and **Mobile app**. The shared demo simulates external delivery, recurring payments and payroll and a local study guide. The [feature and service guide](server/INTEGRATIONS.md) covers account recovery, privacy, schedules, upload limits and optional providers.
+Every role can use **Sign-in security**. The shared demo simulates external delivery, recurring payments and payroll and a local study guide. The [feature and service guide](server/INTEGRATIONS.md) covers account recovery, privacy, schedules, upload limits and optional providers.
 
 ## Sign in
 

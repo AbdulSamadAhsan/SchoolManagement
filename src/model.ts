@@ -36,7 +36,6 @@ import {
   ChartPie,
   Sparkles,
   Compass,
-  Smartphone,
   Building2,
   CalendarCog,
   FileCheck2,
@@ -406,13 +405,6 @@ export const officePages = {
     roles: ['student'],
     keywords: 'offline learning study materials download offline library device',
   },
-  mobile: {
-    title: 'Mobile app',
-    icon: Smartphone,
-    roles: ['admin', 'teacher', 'student', 'parent', 'transporter'],
-    keywords: 'install parent app mobile phone Android iPhone iOS PWA',
-  },
-
   site: {
     title: 'School website',
     icon: Globe2,
@@ -812,7 +804,6 @@ export const adminGroups: { title: string; pages: Exclude<Page, 'activity'>[] }[
       'audit',
       'dispatch',
       'security',
-      'mobile',
     ],
   },
 ]
@@ -1069,7 +1060,7 @@ export function accessible(user: User, kind: Page) {
   if (kind === 'network' && schoolCode) return false
   if (user.role === 'transporter')
     return kind === 'dashboard' || (isOfficePage(kind) && officePages[kind].roles.includes(user.role))
-  if (user.pages) return ['security', 'mobile', 'dashboard'].includes(kind) || user.pages.includes(kind)
+  if (user.pages) return ['security', 'dashboard'].includes(kind) || user.pages.includes(kind)
   if (kind === 'paytools') return false
   if (isOfficePage(kind)) return officePages[kind].roles.includes(user.role)
   if (isPortalPage(kind)) return portalPages[kind].roles.includes(user.role)

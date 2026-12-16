@@ -1,7 +1,7 @@
 // Cache only the public shell. The offline library is opt-in and stored separately.
 importScripts('/notifications.js')
-const version = 'classwell-static-v1'
-const fixed = ['/classwell.svg', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png']
+const version = 'classwell-static-v2'
+const fixed = ['/classwell.svg']
 async function prepare(response) {
   const html = await response.clone().text()
   const assets = Array.from(html.matchAll(/(?:src|href)="(\/assets\/[a-zA-Z0-9_.-]+)"/g), (m) => m[1])

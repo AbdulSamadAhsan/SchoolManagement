@@ -1,6 +1,5 @@
 import { Security } from './security'
 import { Offline } from './offline'
-import { Mobile } from './mobile'
 import { lazy, Suspense, type ComponentType } from 'react'
 import type { Actions, OfficePage } from './model'
 import { Leave } from './leave'
@@ -73,7 +72,6 @@ const views = {
   dispatch: lazy(() => import('./dispatch').then((m) => ({ default: m.Dispatch }))),
   security: Security,
   offline: Offline,
-  mobile: Mobile,
 
   site: lazy(() => import('./registry').then((m) => ({ default: m.SiteEditor }))),
   transfers: lazy(() => import('./registry').then((m) => ({ default: m.Transfers }))),

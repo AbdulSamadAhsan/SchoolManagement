@@ -34,9 +34,9 @@ Select **Forgot password?** on the login page, supply a recovery code and enter 
 
 A live school with a verified Resend sender can set server-only `RESEND_API_KEY` and `EMAIL_FROM` for email recovery. A code expires after 15 minutes. Requests are throttled per registered address and reset attempts are limited. The public response does not disclose whether an account exists. Email password recovery runs independently of optional notification preferences. Secure the database, which contains authenticator secrets. Before use with real records, revise the six-character password policy, establish an account recovery process and review retention, access and applicable privacy requirements.
 
-## Mobile and offline use
+## Browser and offline use
 
-**Mobile app** explains how to install the web app on iOS, Android and desktop. Installation depends on HTTPS and browser support. There is no separate app-store download. Sign-in and synchronization require connectivity. Teachers can prepare [encrypted attendance and exam drafts](TEACHER-DRAFTS.md) to edit offline. A service worker caches the static shell and app assets only. It does not cache API responses.
+Open the school website in a browser on your phone, tablet or computer. Sign-in and synchronization require connectivity. Teachers can prepare [encrypted attendance and exam drafts](TEACHER-DRAFTS.md) to edit offline. A service worker caches only the public page and its static assets. It does not cache API responses.
 
 A student can open **Offline library**, choose a separate passphrase of at least eight characters and save selected study materials, including their attachments. Wait for the save confirmation before disconnecting. On the same device, reload the main school URL offline and unlock the library. One library is supported per browser profile. A random salt, PBKDF2-SHA256 with 600,000 iterations and AES-GCM protect the library in IndexedDB. Losing the passphrase requires deleting the device library and downloading the materials again. Browser storage limits, clearing site data or private browsing can also remove saved copies.
 

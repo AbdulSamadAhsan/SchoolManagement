@@ -85,7 +85,7 @@ const labels: Record<Topic, string> = {
 const topics = Object.keys(labels) as Topic[]
 async function subscription(publicKey: string) {
   if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window))
-    throw new Error('This browser does not support web push. Try installing the app on this device.')
+    throw new Error('This browser does not support web push. You can still read alerts in Notification center.')
   if ((await Notification.requestPermission()) !== 'granted')
     throw new Error('Allow notifications in your browser to enable web push.')
   await navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' })

@@ -61,14 +61,14 @@
     "test:dispatch": "node tests/dispatch.mjs",
     "test:intake": "node tests/intake.mjs",
     "test:mentor": "node tests/mentor.mjs",
-    "test:mobile": "node tests/mobile.mjs",
+    "test:offline-library": "node tests/offline-library.mjs",
     "test:security": "node tests/security.mjs",
     "test:settlement": "node tests/settlement.mjs",
     "test:showcase": "node tests/showcase.mjs",
     "test:studio": "node tests/studio.mjs",
     "test:treasury": "node tests/treasury.mjs",
     "test:assistant": "node tests/assistant.mjs && node tests/assistant-actions.mjs",
-    "test:integrations": "npm run test:assistant && npm run test:dispatch && npm run test:intake && npm run test:mentor && npm run test:mobile && npm run test:security && npm run test:settlement && npm run test:showcase && npm run test:studio && npm run test:treasury"
+    "test:integrations": "npm run test:assistant && npm run test:dispatch && npm run test:intake && npm run test:mentor && npm run test:offline-library && npm run test:security && npm run test:settlement && npm run test:showcase && npm run test:studio && npm run test:treasury"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5.3.1",

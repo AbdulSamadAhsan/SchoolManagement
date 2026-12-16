@@ -62,7 +62,7 @@ const icons: Record<string, LucideIcon> = {
 }
 const driverGroups: Group[] = [
   { title: 'Transport', pages: ['tracking', 'fleet', 'transportReports', 'shifts', 'insights'] },
-  { title: 'Account', pages: ['mobile', 'security'] },
+  { title: 'Account', pages: ['security'] },
 ]
 function groupsFor(user: User): Group[] {
   if (user.role === 'admin') return adminGroups
@@ -143,7 +143,7 @@ function groupsFor(user: User): Group[] {
     },
     {
       title: 'Communication',
-      pages: ['notices', 'messages', 'chat', 'meetings', 'concerns', 'dispatch', 'mobile', 'security'],
+      pages: ['notices', 'messages', 'chat', 'meetings', 'concerns', 'dispatch', 'security'],
     },
   ]
 }

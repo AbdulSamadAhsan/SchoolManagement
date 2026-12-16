@@ -12,7 +12,6 @@ import {
   Command,
   ShieldCheck,
   ArrowLeftRight,
-  Smartphone,
   LogOut,
   Menu,
   Search,
@@ -180,10 +179,6 @@ function Header({
           <ShieldCheck />
           Sign-in security
         </button>
-        <button onClick={() => navigate('mobile')}>
-          <Smartphone />
-          Mobile app
-        </button>
         <hr />
         <button onClick={logout}>
           <LogOut />
@@ -236,8 +231,10 @@ function Header({
 }
 
 import { OfflineReader } from './offline'
-import { registerApp } from './mobile'
-registerApp()
+
+// Offline study materials, teacher drafts and web notifications share this worker.
+if ('serviceWorker' in navigator && import.meta.env.PROD && window.isSecureContext)
+  navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' }).catch(() => {})
 
 function App() {
   const [state, setState] = useState<State>()

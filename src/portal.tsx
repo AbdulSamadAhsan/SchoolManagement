@@ -153,7 +153,6 @@ export function PortalTools({ school, navigate }: Actions) {
     wallet: { tone: 'yellow', description: 'Your balance and fee payments' },
     offline: { tone: 'blue', description: 'Save study materials to this device' },
     dispatch: { tone: 'peach', description: 'Reminders and delivery settings' },
-    mobile: { tone: 'blue', description: 'Install Classwell on this device' },
     classroom: { tone: 'blue', description: 'Live classes and video lectures' },
     forum: { tone: 'lilac', description: 'Ask and discuss class questions' },
     studentlife: {
@@ -227,7 +226,6 @@ export function PortalTools({ school, navigate }: Actions) {
     'approvals',
     'concerns',
     'dispatch',
-    'mobile',
   ]
   const details: Record<PortalPage, string> = {
     myattendance: 'Review your daily record',

@@ -8,7 +8,7 @@
 
 ## Prepare for a connection outage
 
-Use only a trusted private device. The installed web app or a supported browser needs HTTPS, a working service worker and browser storage. Start online with the correct school selected. Load the app fully before disconnecting. On the shared demo, use fictional information only.
+Use only a trusted private device. Use a browser with HTTPS, service worker support and browser storage enabled. Start online with the correct school selected. Wait for the page to load before disconnecting. On the shared demo, use fictional information only.
 
 1. As a teacher, open **Student attendance** for a date and class, optionally selecting a period. Alternatively, open a marks form for one exam under **Exam marks** or **Exam review**.
 2. Choose **Keep offline**. Create a separate passphrase of at least 10 characters on first use. Select **Save encrypted copy**. This saves the visible register's roster, including students outside the search filter, or the selected exam sheet. Current edits move to the device copy. Repeat for other dates, periods or exams before going offline.

@@ -72,32 +72,26 @@ try {
     const width = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     assert.equal(width, 0, stage)
   }
+  // Model an upgrade in a browser that still has cached installation files.
+  await page.goto('/classwell.svg')
+  await page.evaluate(async () => {
+    const legacy = await caches.open('classwell-static-v1')
+    await legacy.put('/manifest.webmanifest', new Response('{}'))
+  })
   await page.goto('/#mobile')
-  await heading('Classwell on your device').waitFor()
-  await fits('Install page')
+  await page.locator('[data-module="dashboard"] [aria-current="page"]').waitFor({ state: 'attached' })
+  await fits('Dashboard from retired link')
+  assert.equal(await page.locator('link[rel="manifest"],link[rel="apple-touch-icon"]').count(), 0)
+  assert.equal(await page.locator('[data-module="mobile"]').count(), 0)
+  await button('Account menu').click()
+  await button('Sign-in security').waitFor()
+  assert.equal(await button('Mobile app').count(), 0)
+  await button('Account menu').click()
   await page.waitForFunction(() => !!navigator.serviceWorker?.controller)
-  const session = await page.context().newCDPSession(page)
-  const parsed = await session.send('Page.getAppManifest')
-  assert.equal(new URL(parsed.url).pathname, '/manifest.webmanifest')
-  assert.deepEqual(
-    parsed.errors.filter((e) => e.critical),
-    [],
-  )
-  const manifest = JSON.parse(parsed.data)
-  assert.equal(manifest.display, 'standalone')
-  assert.equal(manifest.start_url, '/#dashboard')
-  assert.equal(manifest.scope, '/')
-  for (const size of [192, 512]) {
-    const icon = manifest.icons.find((i) => i.sizes === size + 'x' + size)
-    const response = await client.get(icon.src)
-    assert.equal(response.status(), 200)
-    assert.equal(response.headers()['content-type'], 'image/png')
-    const png = await response.body()
-    assert.equal(png.readUInt32BE(16), size)
-    assert.equal(png.readUInt32BE(20), size)
-  }
-  await session.detach()
-  await button('Offline library', page.getByRole('main')).click()
+  assert.equal(await page.evaluate(() => caches.has('classwell-static-v1')), false)
+  assert.equal((await client.get('/manifest.webmanifest')).status(), 404)
+  await button('Open menu').click()
+  await button('Offline library', page.getByRole('navigation')).click()
   await button('Create library').waitFor()
   await fits('Create library')
   const passphrase = randomBytes(12).toString('hex')
@@ -147,7 +141,9 @@ try {
     return entries
   })
   assert.ok(publicCache.includes('/'))
-  assert.ok(publicCache.includes('/manifest.webmanifest'))
+  assert.ok(
+    !publicCache.some((path) => ['/manifest.webmanifest', '/icon-192.png', '/icon-512.png'].includes(path)),
+  )
   assert.ok(!publicCache.some((path) => path.startsWith('/api/')))
   // The browser should boot from a cached public shell with no web server access.
   await context.setOffline(true)
@@ -182,9 +178,7 @@ try {
   await button('Create library').waitFor()
   assert.equal((await (await client.get('/api/state')).json()).coursework.length, 2)
   assert.deepEqual(errors, [])
-  console.log(
-    'PWA manifest, private library, reconnect, offline boot, saved attachment and removal checks passed.',
-  )
+  console.log('Retired app links, cache upgrade, private library, offline boot and saved attachments passed.')
 } finally {
   await browser?.close()
   server.close()
