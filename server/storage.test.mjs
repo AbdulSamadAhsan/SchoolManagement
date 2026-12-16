@@ -1586,3 +1586,101 @@ test('Gemini assistant commits usage before sending and keeps family records and
   await parent('assistant', request, 403)
   assert.equal(send.mock.callCount(), 1)
 })
+
+test('assistant payment review is read-only and only the reviewing session can commit one receipt', async (t) => {
+  t.mock.property(process, 'env', { GEMINI_API_KEY: 'mock-gemini-server-key' })
+  const send = t.mock.method(globalThis, 'fetch', async () => assert.fail('Unexpected provider call'))
+  const { visitor, storage } = snapshotStore()
+  const admin = visitor(),
+    otherDevice = visitor()
+  const school = await admin('login', accounts.admin)
+  await otherDevice('login', accounts.admin)
+  const { id: sessionId, startDate: date } = school.academicSessions.find((s) => s.active)
+  const studentId = school.students[0].id
+  const before = await admin('fees', { sessionId, studentId, dueDate: date, name: 'Books', amountMinor: 500 })
+  const values = { studentId, feeId: before.fees[0].id, amount: '1.23', date, reference: 'test' }
+  const question = 'Record a payment for the book club.'
+  const input = { stage: 'review', kind: 'payment', question, values }
+  const writes = storage.writes
+  const { fields, review } = await admin('assistant', input)
+  assert.ok(fields.length && review.rows.length)
+  assert.ok(review.token)
+  assert.equal(storage.writes, writes)
+  assert.deepEqual(await admin(), before)
+
+  const confirm = { ...input, stage: 'confirm', token: review.token }
+  await otherDevice('assistant', confirm, 409)
+  await admin('assistant', { ...confirm, token: 'invalid' }, 409)
+  await admin('assistant', { ...confirm, values: { ...values, amount: '1.24' } }, 409)
+  storage.conflict = true
+  await admin('assistant', confirm, 409)
+  storage.conflict = false
+  assert.equal(storage.writes, writes)
+  assert.deepEqual(await admin(), before)
+
+  const paid = await admin('assistant', confirm)
+  const [fee] = paid.fees
+  assert.equal(fee.id, values.feeId)
+  assert.equal(fee.amountMinor, 500)
+  assert.deepEqual(fee.payments, [
+    { id: 'PAY-001', date, amountMinor: 123, reference: 'test', voided: false },
+  ])
+  await admin('assistant', confirm, 409)
+  assert.equal(storage.writes, writes + 1)
+  assert.deepEqual((await otherDevice()).fees, paid.fees)
+  const audit = await admin('audit', {})
+  const payments = audit.events.filter((event) => event.resource === 'payments')
+  assert.equal(payments.length, 1)
+  assert.equal(payments[0].actorId, school.user.id)
+  assert.equal(payments[0].outcome, 'Success')
+  assert.ok(payments[0].target.includes(fee.payments[0].id))
+  for (const value of [question, review.token]) assert.ok(!JSON.stringify(audit).includes(value))
+  assert.equal(send.mock.callCount(), 0)
+})
+
+test('assistant payment requires admin access and a fresh review after a fee changes', async () => {
+  const { visitor, storage } = snapshotStore()
+  const admin = visitor(),
+    teacher = visitor(),
+    student = visitor()
+  const school = await admin('login', accounts.admin)
+  await teacher('login', accounts.teacher)
+  const studentId = (await student('login', accounts.student)).user.id
+  const { id: sessionId, startDate: date } = school.academicSessions.find((s) => s.active)
+  const charge = { sessionId, studentId, dueDate: date, name: 'Books', amountMinor: 500 }
+  const feeId = (await admin('fees', charge)).fees[0].id
+  const values = { studentId, feeId, amount: '1.23', date, reference: 'test' }
+  const input = { stage: 'review', kind: 'payment', question: '', values }
+  const { review } = await admin('assistant', input)
+  const confirm = { ...input, stage: 'confirm', token: review.token }
+  const writes = storage.writes
+  for (const caller of [student, teacher]) {
+    await caller('assistant', { ...input, stage: 'form', values: {} }, 403)
+    await caller('assistant', input, 403)
+    await caller('assistant', confirm, 403)
+  }
+  assert.equal(storage.writes, writes)
+
+  // The payment would still fit, but the balance shown during review is stale.
+  const changed = await admin('fees/' + feeId, { sessionId, amountMinor: 600 }, 200, 'PATCH')
+  await admin('assistant', confirm, 409)
+  assert.equal(storage.writes, writes + 1)
+  assert.deepEqual(await admin(), changed)
+})
+
+test('assistant attendance confirmation rechecks the teacher’s current roster', async () => {
+  const { visitor, storage } = snapshotStore()
+  const admin = visitor(),
+    teacher = visitor()
+  await admin('login', accounts.admin)
+  const { teaching, user } = await teacher('login', accounts.teacher)
+  const { id: studentId, classId } = teaching.students[0]
+  const values = { classId, studentId, date: teaching.session.startDate, status: 'present' }
+  const input = { stage: 'review', kind: 'attendance', question: '', values }
+  const { review } = await teacher('assistant', input)
+  const revoked = await admin('teachers/' + user.id, { subjectIds: [] }, 200, 'PATCH')
+  const writes = storage.writes
+  await teacher('assistant', { ...input, stage: 'confirm', token: review.token }, 403)
+  assert.equal(storage.writes, writes)
+  assert.deepEqual((await admin()).attendance, revoked.attendance)
+})

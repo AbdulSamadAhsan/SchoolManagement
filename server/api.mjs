@@ -1,5 +1,6 @@
 import * as showcase from './showcase.mjs'
 import * as assistant from './assistant.mjs'
+import { prepare } from './assistant-actions.mjs'
 import * as mentor from './mentor.mjs'
 import * as studio from './studio.mjs'
 import * as dispatch from './dispatch.mjs'
@@ -207,7 +208,7 @@ async function notify(db, files) {
 
 export function createApi(db, demo, failures = new Map(), files) {
   return async function api(req, res, path) {
-    const method = req.method
+    let method = req.method
     if (path === '/api/demo') throw new RequestError('Demo access is disabled.', 403)
     if (method === 'POST' && path === '/api/stripehook') return settlement.webhook(db, req)
     if (method === 'GET' && path === '/api/daily') {
@@ -239,8 +240,17 @@ export function createApi(db, demo, failures = new Map(), files) {
       }
       return { completed: jobs.length - failed.length, failed }
     }
-    const input = method === 'GET' ? {} : await readBody(req, path)
+    let input = method === 'GET' ? {} : await readBody(req, path)
     const auth = session(db, req, res)
+    if (method === 'POST' && path === '/api/assistant' && Object.hasOwn(input, 'stage')) {
+      const plan = prepare(db, auth, input)
+      if (input.stage !== 'confirm') return plan
+      // The server rebuilt and verified this exact change from authorized records.
+      // Run it through the original route, including checks, audit and notifications.
+      method = plan.method
+      path = '/api/' + plan.path
+      input = plan.data
+    }
     if (method === 'GET' && path === '/api/website') return registry.publicSite(db)
     if (method === 'POST' && path === '/api/exhibit') return showcase.exhibit(db, input)
     if (method === 'POST' && path === '/api/intake') return intake.track(db, input, req, files)

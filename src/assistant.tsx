@@ -18,11 +18,14 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { accessible, compare, request, roles, schoolYear, type Actions, type Role, type Page } from './model'
+import { ActionEditor, Shortcuts, actionForm, type Draft, type Form } from './assistant-actions'
 import './assistant.css'
 
 type AnswerCard = { title: string; summary: string; items: string[]; page: Page }
 type Mode = 'gemini' | 'school'
 type Reply = {
+  action?: Form
+  suggestedAction?: string
   mode: Mode
   topic: string
   answer: string
@@ -58,6 +61,17 @@ const starters: Record<Role, [LucideIcon, string][]> = {
   ],
 }
 const destinations: Partial<Record<Page, string>> = {
+  leave: 'Leave',
+  childleave: 'Child leave',
+  safety: 'Contacts & pickup',
+  online: 'Online payments',
+  staffattendance: 'Teacher attendance',
+  studentlife: 'Student life',
+  students: 'Students',
+  teachers: 'Teachers',
+  parents: 'Parents',
+  classes: 'Classes',
+  subjects: 'Subjects',
   fees: 'Fees',
   attendance: 'Attendance',
   analytics: 'Reports & analytics',
@@ -130,7 +144,7 @@ function Results({ reply, school, navigate }: { reply: Reply } & Pick<Actions, '
   )
 }
 
-export function Assistant({ school, navigate }: Actions) {
+export function Assistant({ school, navigate, write }: Actions) {
   const role = school.user.role
   const isParent = role === 'parent'
   const students = isParent ? [...school.students].sort(compare) : []
@@ -145,6 +159,7 @@ export function Assistant({ school, navigate }: Actions) {
   const validChild = !isParent || students.some((s) => s.id === child)
   const [turns, setTurns] = useState<Turn[]>([])
   const [draft, setDraft] = useState('')
+  const [action, setAction] = useState<Draft>()
   const [pending, setPending] = useState<Mode>()
   const [error, warn] = useState('')
   const [remaining, setRemaining] = useState(school.assistant?.remaining || 0)
@@ -153,7 +168,15 @@ export function Assistant({ school, navigate }: Actions) {
   const latest = useRef<HTMLDivElement>(null)
   const scrollBox = useRef<HTMLDivElement>(null)
   const busy = !!pending
+  const scope = isParent
+    ? { studentId: child }
+    : role === 'teacher'
+      ? { subjectId: subject, classId: group }
+      : {}
+  const tools =
+    school.assistant?.actions?.filter((t) => t.kind !== 'transfer' || school.online?.transfer) || []
   function clear() {
+    setAction(undefined)
     setDraft('')
     setTurns([])
     warn('')
@@ -173,6 +196,70 @@ export function Assistant({ school, navigate }: Actions) {
   useEffect(() => {
     if (!validChild) clear()
   }, [validChild])
+  async function choose(kind: string) {
+    if (busy || !validChild) return
+    warn('')
+    setPending('school')
+    try {
+      const form = await actionForm(kind, '', scope)
+      setAction({ form, question: '', scope })
+    } catch (err) {
+      warn((err as Error).message)
+    } finally {
+      setPending(undefined)
+    }
+  }
+  function completed(form: Form, review: NonNullable<Form['review']>) {
+    if (!action) return
+    const { kind, title, fields } = form
+    const items = review.rows
+      .filter(([label]) =>
+        [
+          'Student',
+          'Attendance',
+          'Payment amount',
+          'Balance after payment',
+          'Amount sent',
+          'Request',
+          'Status',
+          'Exam',
+          'Class',
+          'Date',
+          'Marks',
+          'Class register',
+        ].includes(label),
+      )
+      .map(([label, value]) => label + ' · ' + value)
+    if (kind === 'attendance' && !items.some((line) => line.startsWith('Class register'))) {
+      const entry = review.rows.find(([label]) => label.includes('STU-'))
+      if (entry) items.push(entry.join(' · '))
+    }
+    const collection = fields.find((f) => f.name === 'collection')?.value as Page | undefined
+    const pages: Record<string, Page> = {
+      attendance: role === 'teacher' ? 'register' : 'attendance',
+      staffAttendance: 'staffattendance',
+      marks: role === 'teacher' ? 'marks' : 'exams',
+      decideLeave: 'leave',
+      applyLeave: isParent ? 'childleave' : 'leave',
+      cancelLeave: isParent ? 'childleave' : 'leave',
+      payment: 'fees',
+      transfer: 'online',
+      records: collection || 'students',
+      contact: 'safety',
+      studyPlan: 'studentlife',
+    }
+    const question = title
+    const reply: Reply = {
+      mode: 'school',
+      topic: 'general',
+      remaining,
+      answer: '',
+      cards: [{ title: 'Saved', summary: review.success, items, page: pages[kind] }],
+    }
+    setTurns((items) => [...items.slice(-11), { question, reply }])
+    if (action.question) setDraft('')
+    setAction(undefined)
+  }
   async function submit(mode: Mode) {
     const question = draft.trim()
     if (!question || !validChild || busy) return
@@ -190,8 +277,13 @@ export function Assistant({ school, navigate }: Actions) {
         },
         'POST',
       )
-      setTurns((items) => [...items.slice(-11), { question, reply: data }])
       setRemaining(data.remaining)
+      if (data.action || data.suggestedAction) {
+        const form = data.action ?? (await actionForm(data.suggestedAction!, question, scope))
+        setAction({ form, question, scope })
+        return
+      }
+      setTurns((items) => [...items.slice(-11), { question, reply: data }])
       setDraft('')
     } catch (e) {
       warn((e as Error).message)
@@ -210,179 +302,194 @@ export function Assistant({ school, navigate }: Actions) {
             {roles[role]} · {schoolYear(school)}
           </p>
         </div>
-        <button className="secondary" disabled={busy || (!turns.length && !draft)} onClick={clear}>
+        <button
+          className="secondary"
+          disabled={busy || !!action || (!turns.length && !draft)}
+          onClick={clear}
+        >
           <MessageSquarePlus />
           New chat
         </button>
       </div>
       <section className="panel cw-ai-chat">
-        {(isParent || role === 'teacher') && (
-          <div className="cw-ai-context">
-            {isParent ? (
-              <label>
-                Child
-                <select
-                  aria-label="Child"
-                  value={child}
-                  disabled={busy || !students.length}
-                  onChange={(e) => {
-                    clear()
-                    selectChild(e.target.value)
-                  }}
-                >
-                  <option value="" disabled>
-                    {students.length ? 'Choose a child' : 'No linked students'}
-                  </option>
-                  {students.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} · {s.id}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ) : (
-              <>
-                <label>
-                  Subject
-                  <select
-                    aria-label="Subject"
-                    value={subject}
-                    disabled={busy}
-                    onChange={(e) => {
-                      clear()
-                      selectSubject(e.target.value)
-                      selectClass('')
-                    }}
-                  >
-                    <option value="">All my subjects</option>
-                    {subjects.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Class
-                  <select
-                    aria-label="Class"
-                    value={group}
-                    disabled={busy}
-                    onChange={(e) => {
-                      clear()
-                      selectClass(e.target.value)
-                    }}
-                  >
-                    <option value="">All linked classes</option>
-                    {classes.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </>
-            )}
-          </div>
-        )}
-        {blank ? (
-          <div className="cw-ai-intro">
-            <div className="cw-ai-emblem">
-              <BotMessageSquare size={31} />
-              <Sparkles size={21} />
-            </div>
-            <h2>What would you like to know?</h2>
-            <p>
-              {validChild
-                ? 'Choose a question to get started or write your own.'
-                : students.length
-                  ? 'Choose a child above to see their records.'
-                  : 'Ask your school to link your child to your parent account.'}
-            </p>
-            <div className="cw-ai-ideas">
-              {starters[role].map(([Icon, text]) => (
-                <button key={text} disabled={!validChild} onClick={() => fill(text)}>
-                  <Icon size={20} />
-                  <span>{text}</span>
-                  <ArrowUpRight size={16} />
-                </button>
-              ))}
-            </div>
-          </div>
+        {action ? (
+          <ActionEditor draft={action} write={write} cancel={() => setAction(undefined)} saved={completed} />
         ) : (
-          <div className="cw-ai-log" role="log" aria-label="Conversation" ref={scrollBox} tabIndex={0}>
-            {turns.map(({ question, reply }, i) => (
-              <div className="cw-ai-turn" key={i} ref={!busy && i === turns.length - 1 ? latest : undefined}>
-                <p dir="auto" className="cw-ai-question">
-                  {question}
-                </p>
-                <Results reply={reply} school={school} navigate={navigate} />
+          <>
+            {(isParent || role === 'teacher') && (
+              <div className="cw-ai-context">
+                {isParent ? (
+                  <label>
+                    Child
+                    <select
+                      aria-label="Child"
+                      value={child}
+                      disabled={busy || !students.length}
+                      onChange={(e) => {
+                        clear()
+                        selectChild(e.target.value)
+                      }}
+                    >
+                      <option value="" disabled>
+                        {students.length ? 'Choose a child' : 'No linked students'}
+                      </option>
+                      {students.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} · {s.id}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : (
+                  <>
+                    <label>
+                      Subject
+                      <select
+                        aria-label="Subject"
+                        value={subject}
+                        disabled={busy}
+                        onChange={(e) => {
+                          clear()
+                          selectSubject(e.target.value)
+                          selectClass('')
+                        }}
+                      >
+                        <option value="">All my subjects</option>
+                        {subjects.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Class
+                      <select
+                        aria-label="Class"
+                        value={group}
+                        disabled={busy}
+                        onChange={(e) => {
+                          clear()
+                          selectClass(e.target.value)
+                        }}
+                      >
+                        <option value="">All linked classes</option>
+                        {classes.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </>
+                )}
               </div>
-            ))}
-            {busy && (
-              <div className="cw-ai-turn" ref={latest}>
-                <p className="cw-ai-question" dir="auto">
-                  {draft}
+            )}
+            <Shortcuts items={tools} disabled={busy || !validChild} choose={choose} />
+            {blank ? (
+              <div className="cw-ai-intro">
+                <div className="cw-ai-emblem">
+                  <BotMessageSquare size={31} />
+                  <Sparkles size={21} />
+                </div>
+                <h2>How can I help?</h2>
+                <p>
+                  {validChild
+                    ? 'Ask a question or choose an action above. You’ll review any changes before saving.'
+                    : students.length
+                      ? 'Choose a child above to see their records.'
+                      : 'Ask your school to link your child to your parent account.'}
                 </p>
-                <div role="status" className="cw-ai-source">
-                  <BotMessageSquare />
-                  {pending === 'gemini' ? 'Asking Gemini…' : 'Checking school records…'}
+                <div className="cw-ai-ideas">
+                  {starters[role].map(([Icon, text]) => (
+                    <button key={text} disabled={!validChild} onClick={() => fill(text)}>
+                      <Icon size={20} />
+                      <span>{text}</span>
+                      <ArrowUpRight size={16} />
+                    </button>
+                  ))}
                 </div>
               </div>
+            ) : (
+              <div className="cw-ai-log" role="log" aria-label="Conversation" ref={scrollBox} tabIndex={0}>
+                {turns.map(({ question, reply }, i) => (
+                  <div
+                    className="cw-ai-turn"
+                    key={i}
+                    ref={!busy && i === turns.length - 1 ? latest : undefined}
+                  >
+                    <p dir="auto" className="cw-ai-question">
+                      {question}
+                    </p>
+                    <Results reply={reply} school={school} navigate={navigate} />
+                  </div>
+                ))}
+                {busy && (
+                  <div className="cw-ai-turn" ref={latest}>
+                    <p className="cw-ai-question" dir="auto">
+                      {draft}
+                    </p>
+                    <div role="status" className="cw-ai-source">
+                      <BotMessageSquare />
+                      {pending === 'gemini' ? 'Asking Gemini…' : 'Checking school records…'}
+                    </div>
+                  </div>
+                )}
+              </div>
             )}
-          </div>
-        )}
-        <div className="cw-ai-compose">
-          {error && (
-            <div className="error" role="alert">
-              {error}
-            </div>
-          )}
-          <div className="cw-ai-box">
-            <textarea
-              aria-label="Your question"
-              ref={input}
-              rows={2}
-              placeholder="Ask a question…"
-              maxLength={600}
-              disabled={busy || !validChild}
-              value={draft}
-              onChange={(e) => {
-                warn('')
-                setDraft(e.target.value)
-              }}
-            />
-            <div className="cw-ai-actions">
-              <small>
-                {enabled
-                  ? remaining
-                    ? remaining + ' Gemini question' + (remaining === 1 ? '' : 's') + ' left today'
-                    : 'Gemini limit reached for today'
-                  : 'Gemini is not configured'}
-              </small>
-              <button className="secondary" disabled={disabled} onClick={() => submit('school')}>
-                <LockKeyhole />
-                School only
-              </button>
-              {enabled && (
-                <button
-                  className="primary"
-                  disabled={disabled || !remaining}
-                  onClick={() => submit('gemini')}
-                >
-                  <Send />
-                  Ask Gemini
-                </button>
+            <div className="cw-ai-compose">
+              {error && (
+                <div className="error" role="alert">
+                  {error}
+                </div>
               )}
+              <div className="cw-ai-box">
+                <textarea
+                  aria-label="Your question"
+                  ref={input}
+                  rows={2}
+                  placeholder="Ask a question or describe a change…"
+                  maxLength={600}
+                  disabled={busy || !validChild}
+                  value={draft}
+                  onChange={(e) => {
+                    warn('')
+                    setDraft(e.target.value)
+                  }}
+                />
+                <div className="cw-ai-actions">
+                  <small>
+                    {enabled
+                      ? remaining
+                        ? remaining + ' Gemini question' + (remaining === 1 ? '' : 's') + ' left today'
+                        : 'Gemini limit reached for today'
+                      : 'Gemini is not configured'}
+                  </small>
+                  <button className="secondary" disabled={disabled} onClick={() => submit('school')}>
+                    <LockKeyhole />
+                    School only
+                  </button>
+                  {enabled && (
+                    <button
+                      className="primary"
+                      disabled={disabled || !remaining}
+                      onClick={() => submit('gemini')}
+                    >
+                      <Send />
+                      Ask Gemini
+                    </button>
+                  )}
+                </div>
+              </div>
+              <p className="cw-ai-privacy">
+                {enabled
+                  ? 'Ask Gemini sends your question, role and previous topic to Google. Omit names and private details. Check AI answers against your records. '
+                  : ''}
+                Use School only for names and record changes. Leaving this page clears the chat.
+              </p>
             </div>
-          </div>
-          <p className="cw-ai-privacy">
-            {enabled
-              ? 'Ask Gemini sends your question, role and previous topic to Google. Omit names and private details. Check AI answers against your records. '
-              : ''}
-            School only keeps your question in Classwell. Leaving this page clears the chat.
-          </p>
-        </div>
+          </>
+        )}
       </section>
     </div>
   )

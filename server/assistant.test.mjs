@@ -53,7 +53,8 @@ test('school questions, missing configuration and invalid prompts never contact 
   assert.match(result.notice, /not configured/)
   assert.deepEqual(result.cards, local.cards)
   assert.equal(send.mock.callCount(), 0)
-  assert.deepEqual(read(db, admin).assistant, { enabled: false, remaining: 12 })
+  assert.equal(read(db, admin).assistant.enabled, false)
+  assert.equal(read(db, admin).assistant.remaining, 12)
 })
 test('provider errors, timeouts, blocked or malformed answers preserve school data without leaking provider details', async (t) => {
   const db = setup(t)

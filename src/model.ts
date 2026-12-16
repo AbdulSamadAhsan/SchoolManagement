@@ -650,7 +650,7 @@ export interface State
     MentorState,
     DispatchState,
     GovernanceState {
-  assistant?: { enabled: boolean; remaining: number }
+  assistant?: { enabled: boolean; remaining: number; actions: { kind: string; title: string }[] }
   branding?: Branding
   familyWork?: { studentId: string; coursework: Coursework[]; submissions: Submission[] }[]
   demo: boolean

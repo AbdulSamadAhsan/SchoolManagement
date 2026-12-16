@@ -2,12 +2,19 @@ import { transaction } from './sqlite.mjs'
 import { RequestError, field } from './validation.mjs'
 import { staffCards } from './assistant-staff.mjs'
 import { learningCards } from './assistant-learning.mjs'
+import { command, menu, prepare } from './assistant-actions.mjs'
 
-// Store counters only. A request never writes a question, an answer or a data card.
+// Keep transcripts out of storage. Each database has its own key for signing
+// short-lived reviews and only remembers the proofs that have been consumed.
 export const schema = `
   CREATE TABLE IF NOT EXISTS assistant_usage (
     userId TEXT PRIMARY KEY, day TEXT NOT NULL, count INTEGER NOT NULL, lastCall INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS assistant_signing (
+    id INTEGER PRIMARY KEY CHECK(id=1), secret BLOB NOT NULL
+  );
+  INSERT OR IGNORE INTO assistant_signing VALUES (1, randomblob(32));
+  CREATE TABLE IF NOT EXISTS assistant_used (proof TEXT PRIMARY KEY, expires INTEGER NOT NULL);
 `
 const perAccount = 12
 const perSchool = 60
@@ -28,7 +35,13 @@ function remaining(db, id, day) {
 }
 export function read(db, user) {
   if (!regular(user)) return {}
-  return { assistant: { enabled: configured(), remaining: remaining(db, user.id, utcDay(new Date())) } }
+  return {
+    assistant: {
+      enabled: configured(),
+      remaining: remaining(db, user.id, utcDay(new Date())),
+      actions: menu(user),
+    },
+  }
 }
 function reserve(db, id, now) {
   return transaction(db, () => {
@@ -100,7 +113,7 @@ function inputs(user, input) {
   return { question, studentId: studentId || undefined, classId, subjectId }
 }
 const personal =
-  /(?:[\w.+-]+@[\w.-]+|(?:\d[\s()+.-]*){7,}|\b(?:STU|PAR|TCH|ADM|OFC)-\d+|https?:\/\/|\b(?:password|secret|api[ _-]?key|access token|recovery code)\s*(?:is|:|=)|\b(?:AQ\.|AIza|sk-)[a-z0-9_-]{12,})/i
+  /(?:[\w.+-]+@[\w.-]+|(?:\d[\s()+.-]*){7,}|\b(?:STU|PAR|TCH|ADM|OFC|LEV|FEE|PAY|ECT|EXM|PLN|CLS|SUB)-\d+|https?:\/\/|\b(?:password|secret|api[ _-]?key|access token|recovery code)\s*(?:is|:|=)|\b(?:AQ\.|AIza|sk-)[a-z0-9_-]{12,})/i
 
 // Provider messages may include account details. Only return known categories and HTTP codes.
 async function providerError(response) {
@@ -137,6 +150,7 @@ async function google(role, question, topics, previousTopic) {
     'You are Classwell, a school assistant for a user with role ' + role + '.',
     'Answer school and learning questions in the language of the question. Be specific, supportive and concise. Use plain text, at most 110 words.',
     'Choose the single best available topic for the question. Use general for a self-contained explanation or if the requested data is unavailable.',
+    'Only for an explicit request to perform a supported action, choose the corresponding act_ topic. This opens a local form for human review. Never supply any form values or claim that you took any action.',
     'The school app will display current figures and names from a separate private data card. You do not see those records.',
     'Never invent school facts, student identities, grades, dates, balances or actions. Do not imply that records were changed or that you verified anything.',
     'For a data question, give one practical next step for interpreting the selected card. Do not repeat the question. For a study question, teach the concept with an example.',
@@ -234,6 +248,19 @@ export async function ask(db, user, input, files) {
   if (!regular(user)) throw new RequestError('Access denied.', 403)
   const scope = inputs(user, input)
   const { question } = scope
+  const requested = command(question, user)
+  const actionForm = (kind) => prepare(db, { current: user }, { stage: 'form', kind, ...scope })
+  if (requested) {
+    const action = actionForm(requested)
+    return {
+      mode: 'school',
+      topic: 'general',
+      answer: '',
+      cards: [],
+      action,
+      remaining: remaining(db, user.id, utcDay(new Date())),
+    }
+  }
   if (user.role === 'teacher' && !scope.subjectId) scope.subjectId = inferSubject(db, user, question)
   const now = new Date()
   const cards = ['teacher', 'admin'].includes(user.role)
@@ -249,6 +276,16 @@ export async function ask(db, user, input, files) {
   const left = remaining(db, user.id, utcDay(now))
   const build = (result, remaining) => {
     const online = !!result.answer
+    if (online && result.topic.startsWith('act_')) {
+      return {
+        mode: 'gemini',
+        topic: 'general',
+        answer: '',
+        cards: [],
+        suggestedAction: result.topic.slice(4),
+        remaining,
+      }
+    }
     const selected = topic !== 'general' ? topic : result.topic || topic
     const panels = cards[selected] ? [cards[selected]] : []
     if (selected === 'exams' && cards.results && /revis|study|prepar/i.test(question))
@@ -271,8 +308,10 @@ export async function ask(db, user, input, files) {
   const available = reserve(db, user.id, now)
   if (available === null)
     return build({ notice: 'Daily Gemini limit reached. It resets at midnight UTC.' }, 0)
-  const run = async () =>
-    build(await google(user.role, question, [...Object.keys(cards), 'general'], prior), available)
+  // Vercel closes the database before the provider call. A model may suggest
+  // an allowed form by kind only. The client must fetch it with a fresh login check.
+  const topics = [...Object.keys(cards), 'general', ...menu(user).map((t) => 'act_' + t.kind)]
+  const run = async () => build(await google(user.role, question, topics, prior), available)
   if (files?.afterAssistant) {
     files.afterAssistant(run)
     return null

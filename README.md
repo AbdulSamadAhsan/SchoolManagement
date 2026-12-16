@@ -6,7 +6,7 @@ All four roles require sign-in.
 
 ## Classwell AI
 
-Sign in and open [Classwell AI](https://classwell-school-manager.vercel.app/#assistant) below Dashboard. Pick a suggested question or write your own. Choose **School only** to look up current school records, or **Ask Gemini** for additional guidance. Both options are read-only. Use the links in a result to check the source.
+Sign in and open [Classwell AI](https://classwell-school-manager.vercel.app/#assistant) below Dashboard. Pick a suggested question or write your own. Choose **School only** to look up current school records, or **Ask Gemini** for additional guidance. Use the links in a result to check the source. To make changes, choose an action or enter a command using **School only**.
 
 | Role | Try asking |
 | --- | --- |
@@ -17,7 +17,22 @@ Sign in and open [Classwell AI](https://classwell-school-manager.vercel.app/#ass
 
 Teachers can narrow the search by subject and linked class. Parents choose a linked child. Students see their own records. A teacher's suggested check-ins use weighted marks below 60% per subject, excluding pending scores. Review individual work before deciding how to help.
 
-**Ask Gemini** sends your question, role and previous topic, if any, to Google. Classwell calculates the figures separately and does not attach school records to the request. Leave names and private information out of questions. New chat, changing the selection or leaving the page clears the conversation. Use fictional data in the shared demo. See [Gemini setup, limits and privacy](server/INTEGRATIONS.md#classwell-ai-and-gemini).
+### Review and save a change
+
+Choose an action at the top of the assistant or type a request. Check the selected person, date, session and values. Choose **Review changes**, then **Confirm and save**. Use **Edit details** to revise the form or **Cancel** to exit without saving. Classwell requires a fresh review after five minutes, a change in the record or a change of login. The server checks current permissions when saving.
+
+| Role | Available actions | Example command |
+| --- | --- | --- |
+| Administrator | Mark student or staff attendance, enter exam marks, collect fees, decide pending leave, edit directory records and manage emergency contacts | Approve leave LEV-001 |
+| Teacher | Mark student attendance in linked classes, enter marks for assigned subjects, request or withdraw own pending leave | Mark all students present in Grade 1A today |
+| Student | Request leave, withdraw a personal pending request, add or edit a study task, submit a transfer reference when enabled | Add a study task for fractions tomorrow |
+| Parent | Request or withdraw leave for the selected child, manage family contacts and submit transfer references when enabled | Request sick leave tomorrow because of a medical appointment |
+
+Use your school's actual IDs and class names. To record a fee payment already received, try **Collect 50 for fee FEE-001**. Check the balance and academic session before confirming. Classwell records a receipt and updates the balance. A transfer reference awaits school verification. Neither action moves money. Use Online payments for card checkout.
+
+**Edit records** covers student, teacher and parent names, student class placement, class names and rooms, and subject names and codes. Attendance and marks use the active academic session. Whole-class attendance skips unchanged marks and students already recorded elsewhere on that day. Absence alerts follow normal school settings. Leave decisions keep attendance and payroll separate. An edit to a verified pickup contact requires a new school review.
+
+Use **School only** or the action buttons for private details. Recognized commands open a local form. For other prompts, **Ask Gemini** sends your question, role and previous topic, if any, to Google. Classwell calculates the figures separately and does not attach school records to the request. Leave names and private information out of questions. New chat, changing the selection or leaving the page clears the conversation. Use fictional data in the shared demo. See [Gemini setup, limits and privacy](server/INTEGRATIONS.md#classwell-ai-and-gemini).
 
 ## New tools by role
 
@@ -220,7 +235,7 @@ See the [server guide](server/README.md) for configuration, sessions and local s
 
 ## Checks
 
-- Run `npm run test:assistant` after building for the four roles, mobile layouts, links, privacy checks and a simulated Gemini provider.
+- Run `npm run test:assistant` after building for the four roles, mobile layouts, privacy checks, action confirmation and cancellation, and a simulated Gemini provider.
 
 - After building, run `npm run test:extended` for admissions, permissions, approvals, QR and passkey check-in, online lessons, the student and teacher tools, and family services. GPS, cameras, passkeys and SMS use test devices or simulated providers.
 
