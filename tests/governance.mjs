@@ -75,6 +75,9 @@ try {
   await visit('approvals')
   await main.getByText(/Classroom windows/).waitFor()
   assert.equal(await button('Approve').count(), 0)
+  // A direct API session change bypasses the UI sign-out event. Leave the
+  // previous document before changing accounts so its refresh cannot race navigation.
+  await page.goto('about:blank')
   await page.request.post('/api/logout', { data: {} })
   await page.goto('/#dashboard')
   await page.reload()
@@ -98,6 +101,7 @@ try {
   const [download] = await Promise.all([page.waitForEvent('download'), button('Export page', main).click()])
   assert.match(download.suggestedFilename(), /^audit-.*csv$/)
   await download.delete()
+  await page.goto('about:blank')
   await login(accounts.teacher)
   await page.goto('/#approvals')
   await page.reload()
@@ -112,6 +116,7 @@ try {
   await save('Withdraw expense')
   await main.getByText(/Withdrawn by/).waitFor()
   await fits()
+  await page.goto('about:blank')
   await login(accounts.admin)
   await page.goto('/#finance')
   await page.reload()

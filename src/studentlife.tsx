@@ -1,3 +1,4 @@
+import { ShareButton } from './showcase'
 import { useState, type ReactNode } from 'react'
 import {
   Award,
@@ -426,7 +427,8 @@ function Portfolio({ school, write }: Props) {
   }
   return (
     <section className="panel sl-portfolio">
-      <Heading title="Digital portfolio" hint={school.user.name + ' · Private to your account'}>
+      <Heading title="Digital portfolio" hint={school.user.name + ' · Private unless shared'}>
+        <ShareButton projects={projects} />
         <button className="secondary" disabled={!projects.length} onClick={() => window.print()}>
           <Printer />
           Print / Save PDF

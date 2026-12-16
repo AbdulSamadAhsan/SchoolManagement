@@ -1,3 +1,4 @@
+import { DocumentInput, readDocument, Tracker } from './intake'
 import { useEffect, useState } from 'react'
 import { ArrowRight, CheckCircle2, ExternalLink, Plus, Trash2 } from 'lucide-react'
 import { request, serverTime, type State, type Entry, type Actions } from './model'
@@ -39,10 +40,12 @@ function SchoolPage({
   content,
   open,
   preview = false,
+  track,
 }: {
   content: Content | null
   open: boolean
   preview?: boolean
+  track?: () => void
 }) {
   return (
     <>
@@ -63,6 +66,11 @@ function SchoolPage({
             )
           ) : (
             <b>Applications are closed</b>
+          )}
+          {track && (
+            <button className="text-btn intake-track" onClick={track}>
+              Track application
+            </button>
           )}
         </div>
         <img src="/campus.svg" alt="" />
@@ -87,6 +95,13 @@ function SchoolPage({
 
 function Application({ data, demo }: { data: PublicData; demo: boolean }) {
   const [receipt, done] = useState('')
+  const [tracking, track] = useState(false)
+  if (tracking) return <Tracker receipt={receipt} demo={demo} back={() => track(false)} />
+  const tracker = (
+    <button className="text-btn intake-track" onClick={() => track(true)}>
+      Track application
+    </button>
+  )
   return (
     <section className="panel reg-application">
       {receipt ? (
@@ -94,10 +109,11 @@ function Application({ data, demo }: { data: PublicData; demo: boolean }) {
           <CheckCircle2 size={34} />
           <h1>Application received</h1>
           <p>
-            Keep this reference and contact the school if you have questions. The admissions office will
-            review your application.
+            Keep this reference private. Use it with your contact number to check the decision or upload more
+            documents.
           </p>
           <strong>{receipt}</strong>
+          {tracker}
           <a href="#website" className="text-btn">
             Back to school website
           </a>
@@ -106,6 +122,7 @@ function Application({ data, demo }: { data: PublicData; demo: boolean }) {
         <div className="reg-box">
           <h1>Applications are closed</h1>
           <p>Please contact the school about the next intake.</p>
+          {tracker}
           <a href="#website">School website</a>
         </div>
       ) : (
@@ -115,20 +132,27 @@ function Application({ data, demo }: { data: PublicData; demo: boolean }) {
             {demo && (
               <p className="hint">
                 <b>Demo school.</b> Use fictional names, dates and contact details. Applications are saved in
-                this shared demo.
+                this shared demo. Upload fictional documents only.
               </p>
             )}
             <p>
               {data.content?.instructions ||
                 'Submit one application per student. A parent or guardian should complete this form.'}
             </p>
+            {tracker}
           </header>
           <SubmitForm
             submit="Submit application"
             onSave={async (form) => {
+              const document = await readDocument(form)
               const response = await request<{ receipt: string }>(
                 'apply',
-                { ...Object.fromEntries(form), consent: form.has('consent'), revision: data.revision },
+                {
+                  ...Object.fromEntries(form),
+                  document,
+                  consent: form.has('consent'),
+                  revision: data.revision,
+                },
                 'POST',
               )
               done(response.receipt)
@@ -179,6 +203,7 @@ function Application({ data, demo }: { data: PublicData; demo: boolean }) {
               Additional details <span className="muted">(optional)</span>
               <input name="notes" maxLength={350} placeholder="Requested grade or previous school" />
             </label>
+            <DocumentInput />
             <label hidden aria-hidden="true" className="reg-trap">
               Website
               <input name="website" tabIndex={-1} autoComplete="off" />
@@ -196,12 +221,14 @@ function Application({ data, demo }: { data: PublicData; demo: boolean }) {
 
 export function PublicSite({ page, school }: { page: 'website' | 'apply'; school: State }) {
   const [data, setData] = useState<PublicData>()
+  const [tracking, track] = useState(false)
   const [error, setError] = useState('')
   const branding = school.branding || defaultBranding
   useEffect(() => {
     let current = true
     setError('')
     setData(undefined)
+    track(false)
     request<PublicData>('website')
       .then((result) => {
         if (current) setData(result)
@@ -231,7 +258,11 @@ export function PublicSite({ page, school }: { page: 'website' | 'apply'; school
         <p role="alert">{error}</p>
       ) : data ? (
         page === 'website' ? (
-          <SchoolPage {...data} />
+          tracking ? (
+            <Tracker receipt="" demo={school.demo} back={() => track(false)} />
+          ) : (
+            <SchoolPage {...data} track={() => track(true)} />
+          )
         ) : (
           <Application data={data} demo={school.demo} />
         )

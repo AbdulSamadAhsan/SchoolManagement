@@ -1,3 +1,7 @@
+import * as mentor from './mentor.mjs'
+import * as studio from './studio.mjs'
+import * as dispatch from './dispatch.mjs'
+import * as treasury from './treasury.mjs'
 import * as studentlife from './studentlife.mjs'
 import * as connect from './connect.mjs'
 import * as checkin from './checkin.mjs'
@@ -68,6 +72,10 @@ export function readState(db, demo, userId, feeSessionId) {
   const teacher = user.role === 'teacher'
   Object.assign(
     result,
+    mentor.read(db, user),
+    studio.read(db, user),
+    dispatch.read(db, user),
+    treasury.read(db, user),
     control.read(db, user),
     spending.read(db, user),
     care.read(db, user),

@@ -76,6 +76,7 @@ function findRecord(db, kind, id) {
 const protectedRecords = {
   teacher: [
     ['live_lessons', 'online classes or recordings'],
+    ['studio_videos', 'unfinished private lecture uploads'],
     ['faculty_topics', 'syllabus topics'],
     ['faculty_papers', 'question papers'],
     ['faculty_recommendations', 'progress recommendations'],
@@ -90,6 +91,7 @@ const protectedRecords = {
     ['payroll', 'payslips'],
   ],
   student: [
+    ['wallet_entries', 'wallet history'],
     ['portfolio_projects', 'portfolio entries'],
     ['study_plans', 'study plans'],
     ['faculty_recommendations', 'progress recommendations'],
@@ -227,6 +229,7 @@ function savePerson(db, kind, id, input, previous) {
       id,
     )
     if (password !== previous.password || email !== previous.email) {
+      db.prepare('DELETE FROM auth_rescue WHERE userId=?').run(id)
       db.prepare('DELETE FROM sessions WHERE userId=?').run(id)
       db.prepare('DELETE FROM login_failures WHERE userId=?').run(id)
     }

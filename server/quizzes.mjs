@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from 'node:crypto'
 import { nextId, transaction } from './database.mjs'
 import { schoolDate, schoolSession } from './academics.mjs'
 import { field, RequestError } from './validation.mjs'
@@ -18,6 +19,10 @@ export const schema = `
   );
   CREATE INDEX IF NOT EXISTS quizzes_by_class ON quizzes(sessionId,classId);
   CREATE INDEX IF NOT EXISTS quizzes_by_teacher ON quizzes(sessionId,teacherId);
+  CREATE TABLE IF NOT EXISTS quiz_shuffle (
+    quizId TEXT PRIMARY KEY REFERENCES quizzes(id) ON DELETE CASCADE,
+    seed TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS quiz_attempts (
     id TEXT PRIMARY KEY,
     quizId TEXT NOT NULL REFERENCES quizzes(id),
@@ -68,6 +73,22 @@ function visible(db, user, id = null) {
 
 const expired = (quiz) => Boolean(quiz.dueDate && quiz.dueDate < new Date().toISOString().slice(0, 10))
 
+// Each student receives a stable random permutation across devices and refreshes.
+// Keep the key private and store graded responses in the teacher's original order.
+function presentation(seed, studentId, count) {
+  const order = Array.from({ length: count }, (_, i) => i)
+  if (!seed) return order
+  return order
+    .map((index) => ({
+      index,
+      rank: createHmac('sha256', seed)
+        .update(studentId + ':' + index)
+        .digest('hex'),
+    }))
+    .sort((a, b) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0))
+    .map((x) => x.index)
+}
+
 export function read(db, user) {
   if (!['teacher', 'student', 'parent'].includes(user.role)) return {}
   const teacher = user.role === 'teacher'
@@ -95,8 +116,14 @@ export function read(db, user) {
       }))
     const closed = quiz.status === 'closed' || (quiz.status === 'open' && expired(quiz))
     if (!teacher && closed && !attempts.length) continue
-    const questions = JSON.parse(encoded)
+    const source = JSON.parse(encoded)
+    const shuffle = db.prepare('SELECT seed FROM quiz_shuffle WHERE quizId=?').get(quiz.id)
+    const order = presentation(user.role === 'student' && shuffle?.seed, user.id, source.length)
+    const questions = order.map((i) => source[i])
+    if (released && user.role === 'student')
+      for (const attempt of attempts) attempt.answers = order.map((i) => attempt.answers[i])
     quizzes.push({
+      ...(shuffle ? { shuffle: true } : {}),
       ...quiz,
       closed,
       attempts,
@@ -153,10 +180,15 @@ function submit(db, user, input) {
     throw new RequestError('This quiz is no longer available.', 409)
   if (db.prepare('SELECT 1 FROM quiz_attempts WHERE quizId=? AND studentId=?').get(quiz.id, user.id))
     throw new RequestError('You already submitted this quiz.', 409)
-  const { answers } = input
+  const { answers: supplied } = input
   const questions = JSON.parse(quiz.questions)
-  if (!Array.isArray(answers) || answers.length !== questions.length)
+  if (!Array.isArray(supplied) || supplied.length !== questions.length)
     throw new RequestError('Answer every question.')
+  const seed = db.prepare('SELECT seed FROM quiz_shuffle WHERE quizId=?').get(quiz.id)?.seed
+  const answers = []
+  presentation(seed, user.id, questions.length).forEach((original, i) => {
+    answers[original] = supplied[i]
+  })
   let score = 0
   questions.forEach(({ choices, correct, points }, index) => {
     const answer = answers[index]
@@ -197,10 +229,13 @@ function update(db, user, method, id, input) {
     'classId',
     'title',
     'questions',
+    'shuffle',
     'dueDate',
     'status',
     'revision',
   ])
+  if (input.shuffle !== undefined && typeof input.shuffle !== 'boolean')
+    throw new RequestError('Choose a valid quiz order.')
   const data = { ...current, ...input }
   const session = schoolSession(db, data.sessionId)
   if (!session.active) throw new RequestError('Only the active academic session is available.', 409)
@@ -237,11 +272,15 @@ function update(db, user, method, id, input) {
       revision=revision+1 WHERE id=?`,
     ).run(...values, id)
   } else {
+    id = nextId(db, 'quiz')
     db.prepare(
       `INSERT INTO quizzes (sessionId,subjectId,classId,title,dueDate,status,questions,id,teacherId)
       VALUES (?,?,?,?,?,?,?,?,?)`,
-    ).run(...values, nextId(db, 'quiz'), user.id)
+    ).run(...values, id, user.id)
   }
+  if (input.shuffle === true)
+    db.prepare('INSERT OR IGNORE INTO quiz_shuffle VALUES (?,?)').run(id, randomBytes(32).toString('hex'))
+  if (input.shuffle === false) db.prepare('DELETE FROM quiz_shuffle WHERE quizId=?').run(id)
 }
 
 export function edit(db, user, method, collection, id, input) {

@@ -4,6 +4,7 @@ import { displayAmount, displayDate, parseAmount } from './billing'
 import { SubmitForm } from './forms'
 import type { Actions, Write } from './model'
 import { Empty, Modal } from './ui'
+import { SettlementTools, Refund, type SettlementState } from './settlement'
 import './online.css'
 
 interface Charge {
@@ -13,18 +14,22 @@ interface Charge {
   sessionId: string
   sessionName: string
 }
-interface Balance extends Charge {
+export interface Balance extends Charge {
   dueDate: string
   balanceMinor: number
   pending: boolean
 }
-interface PaymentRequest extends Charge {
+export interface PaymentRequest extends Charge {
   id: string
   method: 'card' | 'transfer'
   currency: string
   amountMinor: number
   reference: string
-  status: 'Pending' | 'Approved' | 'Declined' | 'Expired' | 'Voided'
+  status: 'Pending' | 'Approved' | 'Declined' | 'Expired' | 'Voided' | 'Refunded'
+  refundStatus: 'Pending' | 'Failed' | 'Refunded' | null
+  refundReason: string | null
+  refundReference: string | null
+  simulated: number
   paymentId: string | null
   checkoutUrl: string | null
   returnToken: string | null
@@ -33,7 +38,7 @@ interface PaymentRequest extends Charge {
   resolvedAt: string | null
   note: string
 }
-interface Payments {
+export interface Payments extends SettlementState {
   currency: string
   revision: number
   instructions: string
@@ -75,7 +80,7 @@ const currencies = [
 
 function Settings({ write, close, payments, demo }: DialogProps) {
   const [transfer, setTransfer] = useState(payments.transfer)
-  const locked = payments.requests.some((r) => ['Pending', 'Approved', 'Voided'].includes(r.status))
+  const locked = payments.currencyLocked
   return (
     <Modal title="Payment settings" close={close}>
       <SubmitForm
@@ -91,6 +96,7 @@ function Settings({ write, close, payments, demo }: DialogProps) {
               transfer,
               instructions: data.get('instructions'),
               card: data.has('card'),
+              installments: data.has('installments'),
             },
             'POST',
             'Payment settings saved',
@@ -143,9 +149,19 @@ function Settings({ write, close, payments, demo }: DialogProps) {
                 ' STRIPE_SECRET_KEY and a secure school URL on the server to enable card payments.'}
           </small>
         </div>
+        <div>
+          <label className="online-switch">
+            <input type="checkbox" name="installments" defaultChecked={payments.installments} />
+            Monthly installment plans
+          </label>
+          <small>
+            {demo
+              ? 'Use simulated receipts, or enable Stripe Checkout above to try automatic test card payments.'
+              : 'Requires Stripe Checkout and a daily scheduler. Parents must authorize the schedule and card with Stripe.'}
+          </small>
+        </div>
         <small>
-          Voiding a receipt only corrects the ledger. Issue refunds separately through the bank, wallet or
-          Stripe.
+          Use Refund on an approved payment to return funds. Voiding a receipt only corrects the ledger.
         </small>
       </SubmitForm>
     </Modal>
@@ -360,8 +376,12 @@ export function Online({ school, write }: Actions) {
   }, [admin, payments, redirect, write])
   if (!payments) return null
   const enabled = payments.transfer || payments.card
+  const plansEnabled = !!payments.installments
   const sessions = new Map(
-    [...payments.balances, ...payments.requests].map((r) => [r.sessionId, r.sessionName]),
+    [...payments.balances, ...payments.requests, ...(payments.settlement?.plans || [])].map((r) => [
+      r.sessionId,
+      r.sessionName,
+    ]),
   )
   const inSession = (row: Charge) => !session || row.sessionId === session
   const balances = payments.balances.filter(inSession)
@@ -409,10 +429,12 @@ export function Online({ school, write }: Actions) {
           </div>
           <div>
             <h2>
-              {enabled
+              {enabled || plansEnabled
                 ? [
                     payments.transfer && 'Bank or mobile transfer',
                     payments.card && (school.demo ? 'Test cards' : 'Card payments'),
+                    plansEnabled &&
+                      (school.demo && !payments.card ? 'Simulated installments' : 'Monthly installments'),
                   ]
                     .filter(Boolean)
                     .join(' · ')
@@ -420,12 +442,14 @@ export function Online({ school, write }: Actions) {
             </h2>
             <small>
               {admin
-                ? enabled
+                ? enabled || plansEnabled
                   ? payments.currency + ' · ' + pending + ' pending for review'
                   : 'Choose a currency and payment methods in Payment settings.'
                 : enabled
                   ? 'Submit a payment against an outstanding fee.'
-                  : 'Contact the school to arrange payment.'}
+                  : plansEnabled
+                    ? 'Split an outstanding fee into monthly payments.'
+                    : 'Contact the school to arrange payment.'}
             </small>
           </div>
           <select aria-label="Payment session" value={session} onChange={(e) => setSession(e.target.value)}>
@@ -437,6 +461,17 @@ export function Online({ school, write }: Actions) {
             ))}
           </select>
         </section>
+        {payments.settlement && (
+          <SettlementTools
+            payments={payments}
+            info={payments.settlement}
+            write={write}
+            admin={admin}
+            demo={school.demo}
+            session={session}
+            names={names}
+          />
+        )}
         {!admin && (
           <section className="panel">
             <div className="online-toolbar">
@@ -457,10 +492,12 @@ export function Online({ school, write }: Actions) {
                 </b>
                 {b.pending ? (
                   <span className="online-badge Pending">Pending</span>
-                ) : (
+                ) : enabled || !plansEnabled ? (
                   <button className="secondary" disabled={!enabled} onClick={() => setFee(b)}>
                     Pay fee
                   </button>
+                ) : (
+                  <span className="online-badge">Unpaid</span>
                 )}
               </div>
             ))}
@@ -481,7 +518,7 @@ export function Online({ school, write }: Actions) {
             </label>
             <select aria-label="Payment status" value={status} onChange={(e) => setStatus(e.target.value)}>
               <option value="">All statuses</option>
-              {['Pending', 'Approved', 'Declined', 'Expired', 'Voided'].map((s) => (
+              {['Pending', 'Approved', 'Declined', 'Expired', 'Voided', 'Refunded'].map((s) => (
                 <option key={s}>{s}</option>
               ))}
             </select>
@@ -497,10 +534,17 @@ export function Online({ school, write }: Actions) {
                 </small>
                 {!!r.reference && (
                   <small>
-                    {r.method === 'card' ? 'Stripe' : 'Transfer'} · {r.reference}
+                    {r.simulated ? 'Simulation' : r.method === 'card' ? 'Stripe' : 'Transfer'} · {r.reference}
                   </small>
                 )}
                 {r.note && <p>{r.note}</p>}
+                {r.refundStatus && (
+                  <p>
+                    {r.refundStatus === 'Refunded' ? 'Refund' : 'Refund ' + r.refundStatus.toLowerCase()} ·{' '}
+                    {r.refundReason}
+                  </p>
+                )}
+                {!!r.refundReference && <small>Refund reference · {r.refundReference}</small>}
               </div>
               <div>
                 <b>
@@ -510,6 +554,9 @@ export function Online({ school, write }: Actions) {
               </div>
               <span className={'online-badge ' + r.status}>{r.status}</span>
               <div className="online-actions">
+                {admin && r.status === 'Approved' && (
+                  <Refund row={r} demo={school.demo} write={write} onError={setError} />
+                )}
                 {r.checkoutUrl && (
                   <button className="text-btn" onClick={() => window.location.assign(r.checkoutUrl!)}>
                     Resume

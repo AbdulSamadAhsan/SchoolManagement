@@ -2,6 +2,8 @@
 
 Use Node.js 24. Run `npm ci`, `npm run build` and `npm start` from the project root. For development, `npm run dev` starts the frontend and proxies API requests to port 3001.
 
+See the [feature and service guide](INTEGRATIONS.md) for account security, service configuration, offline storage, financial workflows and scheduled jobs.
+
 ## Accounts and sessions
 
 Sign in through the school’s login page. The server verifies salted scrypt password hashes. A random session token is stored in an HTTP-only SameSite cookie with a 12-hour lifetime and the Secure flag on HTTPS. Only the token hash is stored in SQLite. Five failed checks during a five-minute window temporarily block further attempts. The failed-attempt count is stored for each account across restarts. Changing an email or password requires the current password and revokes other sessions. Administrative resets revoke every session belonging to the edited account.
@@ -17,7 +19,7 @@ A signed-out state request returns the public login branding and empty directori
 | `/api/coursework` | Teachers post homework, assignments and materials for a subject and class. The author can patch or delete by ID with the current revision. Existing submissions protect the task from deletion or reassignment. |
 | `/api/submissions` | Enrolled students can create one response per task and patch their own response by ID with the current revision. |
 | `/api/files/<id>` | Students can retrieve coursework for their class and their own responses. The publishing teacher can retrieve the post and its current students' responses. The API returns the file name and base64 data. |
-| `/api/myfees/<sessionId>` | Students get their own selected year's fees, adjustments and payments in `learning`. No payment writes are allowed. |
+| `/api/myfees/<sessionId>` | Students get their own selected year's fees, adjustments and payments in `learning`. This endpoint is read-only. Authorized wallet payments use `/api/wallets`. |
 | `/api/messages` | Linked teachers and parents can send messages for a particular child. Get a thread by message ID, or patch it with a read acknowledgment. |
 | `/api/leave` | Teachers and students apply and can cancel their own pending requests. Administrators can approve or decline by ID. |
 | `/api/family/<studentId>[/<sessionId>]` | Parents can request a current linked child’s learning data. The server checks the relationship again on each request. |
@@ -31,7 +33,7 @@ A signed-out state request returns the public login branding and empty directori
 
 The `teaching` object is scoped to subjects, linked classes, current students and the active session. The `learning` object includes only the signed-in student's history and timetable, and the student's assigned transport details. Students switching classes retain their earlier marks, attendance and fees. Conversations are hidden when family or teaching links no longer apply.
 
-Attachments use a 3 MiB limit before base64 encoding. Local installations keep bytes in private SQLite tables. Vercel stores bytes in separate private Blob objects. The snapshot contains metadata and server-only object keys. New objects are written before committing the snapshot, and replaced files are retired after the conditional write succeeds. Back up the private objects along with the snapshot. The server validates file types and sizes. It has no antivirus scanner.
+Coursework and admission attachments use a 3 MiB limit before base64 encoding. Lecture videos use 2 MiB parts with a 128 MiB total limit. Local installations keep bytes in private SQLite tables. Vercel stores bytes in separate private Blob objects. The snapshot contains metadata and server-only object keys. New objects are written before committing the snapshot, and replaced files are retired after the conditional write succeeds. Back up the private objects along with the snapshot. The server validates file types and sizes. It has no antivirus scanner.
 
 ## School administration
 
@@ -113,7 +115,7 @@ This is a sample application. The short password policy and snapshot storage are
 
 ## Role extensions
 
-The migrations run against the existing school and preserve the four original account types. Custom staff use office accounts with a current grant list. Access is checked per request and responses are projected to the fields needed for those tools. Grant changes revoke existing sessions. Custom roles are school-wide. Public applications and CMS pages use only `POST /api/apply` and `GET /api/website`. Public submissions are rate limited and do not authorize login.
+The migrations run against the existing school and preserve the four original account types. Custom staff use office accounts with a current grant list. Access is checked per request and responses are projected to the fields needed for those tools. Grant changes revoke existing sessions. Existing delegated roles keep school-wide access unless a branch is selected for an eligible staff account. Public applications and CMS pages use `POST /api/apply`, `POST /api/intake` and `GET /api/website`. The tracking endpoint requires a private application reference and contact number. Public submissions are rate limited and do not authorize login.
 
 Audit entries record successful changes, identifiable failed credential checks, sign-ins and sign-outs. Logs include a UTC timestamp, actor, module, operation, relevant IDs and selected field names. They omit request bodies, credential values and GPS coordinates. The audit table rejects ordinary updates and deletes. This history lives inside the same database as the school. Protect database access, including the school-held Ed25519 teacher signing keys, as privileged access.
 

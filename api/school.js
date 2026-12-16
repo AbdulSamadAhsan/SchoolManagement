@@ -1,3 +1,5 @@
+import { commitDispatch } from '../server/dispatch-delivery.mjs'
+import { sendRecovery } from '../server/security.mjs'
 import { commitAlerts } from '../server/care-delivery.mjs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -10,13 +12,15 @@ import { readState } from '../server/state.mjs'
 import { sendError, sendJson } from '../server/responses.mjs'
 import { RequestError } from '../server/validation.mjs'
 
+// Stripe validates its signature against the exact bytes in the incoming stream.
+export const config = { api: { bodyParser: false } }
 const failures = new Map()
 
-// Keep attachment contents out of the school snapshot. Stage at most one
-// change per request and retire the old object only after the metadata commits.
+// Only retire previous private objects once the metadata commits.
 function attachments(demo, load, save, remove) {
   const path = (key) => 'school/' + (demo ? 'seeded' : 'live') + '/attachments/' + key
-  let previous, next
+  const previous = new Set(),
+    uploads = []
   async function cleanup(key) {
     if (!key) return
     try {
@@ -31,25 +35,33 @@ function attachments(demo, load, save, remove) {
       return item && Buffer.from(await new Response(item.stream).arrayBuffer())
     },
     replace(oldKey, upload) {
-      previous = oldKey
-      next = upload
+      if (oldKey) previous.add(oldKey)
+      if (upload) uploads.push(upload)
     },
     async commit(persist) {
-      if (next)
-        await save(path(next.fileKey), next.bytes, {
-          access: 'private',
-          addRandomSuffix: false,
-          allowOverwrite: false,
-          contentType: 'application/octet-stream',
-        })
+      const written = []
+      try {
+        for (const next of uploads) {
+          await save(path(next.fileKey), next.bytes, {
+            access: 'private',
+            addRandomSuffix: false,
+            allowOverwrite: false,
+            contentType: 'application/octet-stream',
+          })
+          written.push(next.fileKey)
+        }
+      } catch (error) {
+        await Promise.all(written.map(cleanup))
+        throw error
+      }
       try {
         await persist()
       } catch (error) {
         // A rejected conditional write definitely did not publish the new key.
-        if (error instanceof BlobPreconditionFailedError) await cleanup(next?.fileKey)
+        if (error instanceof BlobPreconditionFailedError) await Promise.all(written.map(cleanup))
         throw error
       }
-      await cleanup(previous)
+      await Promise.all([...previous].map(cleanup))
     },
   }
 }
@@ -70,14 +82,16 @@ export function handler({
     let folder
     try {
       if (
-        !/^\/api\/(family\/STU-\d+(?:\/ACY-\d+)?|childfiles\/STU-\d+\/(?:ANS|CWK)-\d+|website|apply|audit|state|login|logout|account|(?:students|teachers|parents|classes|subjects|vehicles|routes|riders|academics|attendance|fees|payments|periods|exams|adjustments|transactions|staffattendance|payroll|grading|events|books|loans|inventory|stock|register|marks|coursework|files|messages|leave|myfees|submissions|site|transfers|alumni|branches|studyplans|portfolios|scholarships|clubs|reservations|badges|lessons|discussions|replies|tracking|questions|papers|syllabus|recommendations|checkin|generate|substitutes|concerns|consents|safety|alerts|accessroles|officers|expenses|expensepolicy|feedback|childleave|updates|quizzes|attempts|chat|meetings|admissions|promotions|notices|certificates|rooms|stays|vacancies|applicants|visitors|online|branding|reminders|workbooks)(?:\/[A-Z]+-\d+)?)$/.test(
+        !/^\/api\/(family\/STU-\d+(?:\/ACY-\d+)?|childfiles\/STU-\d+\/(?:ANS|CWK)-\d+|exhibit|showcase|daily|security|recovery|intake|stripehook|lectures|webcheck|coach|website|apply|audit|state|login|logout|account|(?:intakefile|goals|counseling|rubrics|dispatch|budgets|transferspay|wallets|students|teachers|parents|classes|subjects|vehicles|routes|riders|academics|attendance|fees|payments|periods|exams|adjustments|transactions|staffattendance|payroll|grading|events|books|loans|inventory|stock|register|marks|coursework|files|messages|leave|myfees|submissions|site|transfers|alumni|branches|studyplans|portfolios|scholarships|clubs|reservations|badges|lessons|discussions|replies|tracking|questions|papers|syllabus|recommendations|checkin|generate|substitutes|concerns|consents|safety|alerts|accessroles|officers|expenses|expensepolicy|feedback|childleave|updates|quizzes|attempts|chat|meetings|admissions|promotions|notices|certificates|rooms|stays|vacancies|applicants|visitors|online|branding|reminders|workbooks)(?:\/[A-Z]+-\d+)?)$/.test(
           path,
         )
       ) {
         throw new RequestError('Unknown endpoint.', 404)
       }
       const publicSite =
-        (req.method === 'GET' && path === '/api/website') || (req.method === 'POST' && path === '/api/apply')
+        (req.method === 'GET' && (path === '/api/website' || path === '/api/daily')) ||
+        (req.method === 'POST' &&
+          ['/api/apply', '/api/exhibit', '/api/intake', '/api/stripehook', '/api/recovery'].includes(path))
       const viewLogin = req.method === 'GET' && path === '/api/state'
       if (!/(?:^|;\s*)classwell_auth=[a-f0-9]{64}(?:;|$)/.test(req.headers.cookie || '')) {
         if (!viewLogin && !publicSite && path !== '/api/login' && path !== '/api/logout')
@@ -107,6 +121,14 @@ export function handler({
         },
       })
       const files = attachments(demo, load, save, remove)
+      let dispatchJobs = [],
+        recovery
+      files.afterDispatch = (jobs) => {
+        dispatchJobs = jobs
+      }
+      files.afterRecovery = (job) => {
+        recovery = job
+      }
       let smsJobs = []
       files.afterAttendance = (jobs) => {
         smsJobs = jobs
@@ -119,7 +141,11 @@ export function handler({
           state = await createApi(db, demo, failures, files)(req, res, path)
         } catch (error) {
           // Failed password checks also update the school's sign-in limiter.
-          if (!(error instanceof RequestError) || !['/api/login', '/api/account'].includes(path)) throw error
+          if (
+            !(error instanceof RequestError) ||
+            !['/api/login', '/api/account', '/api/security', '/api/recovery'].includes(path)
+          )
+            throw error
           rejection = error
         }
         changed = changes.get().n !== before
@@ -135,6 +161,8 @@ export function handler({
           }),
         )
       }
+      if (recovery) await sendRecovery(recovery)
+      if (dispatchJobs.length) await commitDispatch(dispatchJobs, { key, load, save, folder, demo })
       if (smsJobs.length) await commitAlerts(smsJobs, { key, load, save, folder, demo })
       if (rejection) throw rejection
       sendJson(res, 200, state)

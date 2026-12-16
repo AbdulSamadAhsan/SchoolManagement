@@ -1,0 +1,59 @@
+.plans .online-toolbar {
+  justify-content: space-between;
+}
+.plans .online-toolbar button,
+.form-body .online-switch > input {
+  flex: none;
+}
+.plans .online-toolbar small {
+  margin-top: 6px;
+}
+.plans details,
+.plans h3,
+.plans .error {
+  margin: 0 var(--online-pad) var(--online-pad);
+  overflow-wrap: anywhere;
+}
+.plans h3 {
+  font-size: 15px;
+}
+.plans summary {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--green);
+}
+.plans ol {
+  max-height: 300px;
+  overflow: auto;
+  margin: 12px 0 0;
+  padding: 0;
+}
+.plans li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  font-size: 14px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.plans time {
+  color: var(--sub);
+  min-width: 165px;
+}
+.plans li span {
+  flex: 1 1 250px;
+}
+.plans .plan-row .online-actions {
+  text-align: right;
+}
+@media (max-width: 710px) {
+  .plans .online-toolbar button {
+    width: 100%;
+    justify-content: center;
+  }
+  .plans .plan-row .online-actions {
+    justify-content: flex-start;
+    grid-column: 1/-1;
+  }
+}

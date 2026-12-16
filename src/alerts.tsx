@@ -7,6 +7,22 @@ import { displayAmount, displayDate } from './billing'
 type Alert = { key: string; label: string; detail: string; page: Page }
 function alerts(school: School) {
   const items: Alert[] = []
+  const prefs = school.dispatch?.preferences
+  for (const item of school.dispatch?.items || []) {
+    if (
+      prefs?.inApp &&
+      item.inApp &&
+      !item.seen &&
+      (item.topic === 'test' || prefs[item.topic]) &&
+      !['notices', 'fees', 'homework'].includes(item.topic)
+    ) {
+      add('dispatch', String(item.id), item.subject, item.detail)
+    }
+  }
+  if (school.user.role === 'teacher' && prefs?.inApp && prefs.homework) {
+    for (const work of school.dispatch?.deadlines || [])
+      add('dispatch', work.workId + work.dueDate, 'Homework deadline', work.detail)
+  }
   const student = school.user.role === 'student'
   const parent = school.user.role === 'parent'
   const day = new Date(serverTime()).toISOString().slice(0, 10)
@@ -15,7 +31,7 @@ function alerts(school: School) {
   }
   const name = (id: string) => school.students.find((s) => s.id === id)?.name || id
   for (const c of school.online?.balances || [])
-    if (school.feeReminders?.feeIds.includes(c.feeId))
+    if (prefs?.inApp !== false && prefs?.fees !== false && school.feeReminders?.feeIds.includes(c.feeId))
       add(
         'online',
         c.feeId + day,
@@ -47,7 +63,8 @@ function alerts(school: School) {
         m.topic + ' · ' + new Date(m.startsAt).toLocaleString(),
       )
   for (const n of school.notices || [])
-    if (n.status === 'Published') add('notices', n.id + n.publishDate, 'School notice', n.title)
+    if (prefs?.inApp !== false && prefs?.notices !== false && n.status === 'Published')
+      add('notices', n.id + n.publishDate, 'School notice', n.title)
   for (const r of school.childLeave || school.leaveRequests || [])
     if (['approved', 'declined'].includes(r.status))
       add(
@@ -76,7 +93,7 @@ function alerts(school: School) {
             'Homework graded',
             prefix + entry.title + ' · ' + response.feedback.score + '/100',
           )
-        else if (!response && entry.dueDate)
+        else if (prefs?.inApp !== false && prefs?.homework !== false && !response && entry.dueDate)
           add(
             page,
             entry.id + child.studentId,
@@ -122,6 +139,11 @@ export function Alerts({ school, navigate }: Pick<Actions, 'school' | 'navigate'
       >
         <div className="panel-head">
           <h2>Notifications</h2>
+          {school.dispatch && accessible(school.user, 'dispatch') && (
+            <button className="text-btn" onClick={() => navigate('dispatch')}>
+              Open inbox
+            </button>
+          )}
         </div>
         <div className="school-notifications">
           {!items.length && <p className="muted">You’re all caught up.</p>}

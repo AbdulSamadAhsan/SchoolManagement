@@ -1,3 +1,4 @@
+import { schema as intakeSchema, readDocuments } from './intake.mjs'
 import { nextId, transaction } from './database.mjs'
 import { schoolDate, schoolSession } from './academics.mjs'
 import { accountFields, field, RequestError } from './validation.mjs'
@@ -40,16 +41,19 @@ export const schema = `
     UNIQUE(sessionId, studentId)
   );
   CREATE INDEX IF NOT EXISTS promotions_by_student ON promotions(studentId);
+  ${intakeSchema}
 `
 
 export function read(db, user) {
   if (user?.role !== 'admin') return {}
+  const documents = readDocuments(db)
   return {
     admissions: db
       .prepare(
         'SELECT a.*, w.receipt, w.guardianEmail FROM admissions a LEFT JOIN web_applications w ON w.admissionId=a.id ORDER BY a.rowid DESC',
       )
-      .all(),
+      .all()
+      .map((a) => (documents.has(a.id) ? { ...a, documents: documents.get(a.id) } : a)),
     promotions: db.prepare('SELECT * FROM promotions ORDER BY rowid DESC').all(),
   }
 }
@@ -131,6 +135,8 @@ function admission(db, method, id, input, now) {
   }
   if (current.status !== 'pending') throw new RequestError('Reopen this application first.', 409)
   if (method === 'DELETE') {
+    if (db.prepare('SELECT 1 FROM intake_documents WHERE admissionId=?').get(id))
+      throw new RequestError('Remove the uploaded documents before deleting this application.', 409)
     db.prepare('DELETE FROM admissions WHERE id=?').run(id)
     return { name, action: 'had a pending application removed' }
   }
@@ -144,6 +150,8 @@ function admission(db, method, id, input, now) {
     return { name, action: 'had an application declined' }
   }
   if (input.action !== 'enroll') throw new RequestError('Choose a valid admission action.')
+  if (db.prepare("SELECT 1 FROM intake_documents WHERE admissionId=? AND status<>'verified'").get(id))
+    throw new RequestError('Verify or remove the uploaded documents before enrollment.', 409)
   const selected = input.classId === undefined ? current.classId : input.classId
   const target = field(selected, 'Class') ? classroom(db, selected) : null
   const { email, password } = accountFields({ name, email: current.email, password: input.password })

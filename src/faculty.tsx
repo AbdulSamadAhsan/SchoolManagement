@@ -1,10 +1,11 @@
 import { useState, type ReactNode } from 'react'
-import { ArrowRight, BookOpen, Check, Pencil, Plus, Printer, Search, Trash2 } from 'lucide-react'
+import { ArrowRight, BookOpen, Check, Pencil, Plus, Printer, Search, Sparkles, Trash2 } from 'lucide-react'
 import { SubmitForm } from './forms'
 import { type Actions, type School, type Write } from './model'
 import { Empty, Modal } from './ui'
 import { useBranding } from './school-brand'
 import { PaperManager } from './faculty-papers'
+import { DraftBuilder, type Draft } from './mentor'
 import './faculty.css'
 
 interface RecordId {
@@ -181,18 +182,20 @@ function Heading({ title, children }: { title: string; children?: ReactNode }) {
 
 function QuestionEditor({
   question,
+  draft,
   write,
   close,
   subjectId,
   school,
-}: Controls & { question?: BankQuestion; subjectId: string }) {
-  const [multiple, toggle] = useState(!!question?.choices.length)
-  const [options, setOptions] = useState(question?.choices.join('\n') || '')
+}: Controls & { question?: BankQuestion; draft?: Draft; subjectId: string }) {
+  const initial = question || draft
+  const [multiple, toggle] = useState(!!initial?.choices?.length)
+  const [options, setOptions] = useState(initial?.choices?.join('\n') || '')
   const choices = options
     .split('\n')
     .map((s) => s.trim())
     .filter(Boolean)
-  const [answer, select] = useState(question?.answer || '')
+  const [answer, select] = useState(initial?.answer || '')
   async function save(data: FormData) {
     await write(
       question ? 'questions/' + question.id : 'questions',
@@ -211,6 +214,7 @@ function QuestionEditor({
   return (
     <Modal title={question ? 'Edit question' : 'Add question'} close={close} wide>
       <SubmitForm close={close} submit="Save question" onSave={save}>
+        {draft && <p className="muted">Check the wording and model answer before saving this draft.</p>}
         <div className="fac-pair">
           <label>
             Topic
@@ -219,7 +223,7 @@ function QuestionEditor({
               required
               name="topic"
               maxLength={120}
-              defaultValue={question?.topic}
+              defaultValue={initial?.topic}
               placeholder={school.subjects.find((s) => s.id === subjectId)?.name + ' topic'}
             />
           </label>
@@ -235,7 +239,7 @@ function QuestionEditor({
           </label>
           <label>
             Difficulty
-            <select name="level" defaultValue={question?.level}>
+            <select name="level" defaultValue={initial?.level}>
               {levels.map((level) => (
                 <option key={level}>{level}</option>
               ))}
@@ -248,7 +252,7 @@ function QuestionEditor({
               name="points"
               min={1}
               max={100}
-              defaultValue={question?.points || 1}
+              defaultValue={initial?.points || 1}
               required
             />
           </label>
@@ -260,7 +264,7 @@ function QuestionEditor({
             name="prompt"
             maxLength={700}
             rows={3}
-            defaultValue={question?.prompt}
+            defaultValue={initial?.prompt}
             required
           />
         </label>
@@ -303,7 +307,7 @@ function QuestionEditor({
               name="answer"
               maxLength={1000}
               rows={3}
-              defaultValue={question?.answer}
+              defaultValue={initial?.answer}
               required
             />
           </label>
@@ -317,7 +321,8 @@ export function QuestionBank({ school, write, navigate }: Actions) {
   const [selected, change] = useSelection(school, true)
   const [query, search] = useState('')
   const [level, filter] = useState('')
-  const [dialog, open] = useState<Editor<BankQuestion> | null>(null)
+  const [generating, toggleDrafts] = useState(false)
+  const [dialog, open] = useState<(Editor<BankQuestion> & { draft?: Draft }) | null>(null)
   const controls = { school, write, close: () => open(null) }
   const bank = (school.faculty?.questions || []).filter((q) => q.subjectId === selected.subjectId)
   const rows = bank.filter(
@@ -329,6 +334,15 @@ export function QuestionBank({ school, write, navigate }: Actions) {
     <div className="faculty">
       <Heading title="Question bank">
         <div className="fac-actions">
+          <button
+            className="secondary"
+            aria-expanded={generating}
+            disabled={!selected.subjectId}
+            onClick={() => toggleDrafts(!generating)}
+          >
+            <Sparkles size={16} />
+            {generating ? 'Close generator' : 'Generate questions'}
+          </button>
           <button className="secondary" onClick={() => navigate('papers')}>
             Question papers <ArrowRight size={16} />
           </button>
@@ -338,6 +352,9 @@ export function QuestionBank({ school, write, navigate }: Actions) {
           </button>
         </div>
       </Heading>
+      {generating && selected.subjectId && (
+        <DraftBuilder school={school} subjectId={selected.subjectId} review={(draft) => open({ draft })} />
+      )}
       <section className="panel">
         <div className="fac-filters">
           <Scope school={school} selected={selected} change={change} bank />
@@ -413,7 +430,12 @@ export function QuestionBank({ school, write, navigate }: Actions) {
             hint="Previously generated papers will keep their copy."
           />
         ) : (
-          <QuestionEditor {...controls} question={dialog.edit} subjectId={selected.subjectId} />
+          <QuestionEditor
+            {...controls}
+            question={dialog.edit}
+            draft={dialog.draft}
+            subjectId={selected.subjectId}
+          />
         ))}
     </div>
   )

@@ -1,8 +1,19 @@
 # Classwell
 
-**Under development** · All four roles require sign-in.
+All four roles require sign-in.
 
 [Open Classwell](https://classwell-school-manager.vercel.app/)
+
+## New tools by role
+
+| Role | Where to start |
+| --- | --- |
+| Admin | **Branches** for scoped staff accounts, **Admissions** for applicant tracking and files, **Financial budgets**, **Payroll transfers**, **Student wallet**, **Online payments** for reconciliation and refunds, and **Notification center** for scheduled delivery. |
+| Teacher | **Homework** for reusable rubrics, file comparison and internet source checks, **Question bank** for question drafts, **Online quizzes** for shuffling, **Online classes** for recording and private uploads, and **Notification center** for deadlines. |
+| Student | **Study assistant** for explanations and goals, **Career guidance** for private counseling, **Offline library** for saved lessons, **Student wallet** for fee payments, **Student life** for shareable portfolios and **Notification center** for due dates. |
+| Parent | **Bus tracking** and **Notification center** for arrival, pickup and drop-off alerts, email and push preferences, weekly and monthly summaries, and **Online payments** for recurring installments. |
+
+Every role can use **Sign-in security** and **Mobile app**. The shared demo simulates external delivery, recurring payments and payroll and a local study guide. The [feature and service guide](server/INTEGRATIONS.md) covers account recovery, privacy, schedules, upload limits and optional providers.
 
 ## Sign in
 
@@ -30,13 +41,13 @@ Teachers, students and parents can open **Notice board** and review the notifica
 
 ## Admissions and school operations
 
-The [school website](https://classwell-school-manager.vercel.app/#website) and [application form](https://classwell-school-manager.vercel.app/#apply) are public. Sign-in is required for all school records. Use only fictional details on the shared demo.
+The [school website](https://classwell-school-manager.vercel.app/#website) and [application form](https://classwell-school-manager.vercel.app/#apply) are public. Sign-in is required for account access. Only the applicant reference and contact number can unlock public application tracking. Use only fictional details on the shared demo.
 
 | Tool | How to use it |
 | --- | --- |
 | School website | Save a private draft and preview the public page. Publish the introduction, sections, contact details, application instructions and chosen class labels together. Pause applications separately. |
 | Admissions | Review public applications along with office applications. A submission gives the applicant a receipt. Staff decide whether to accept and enroll the student. |
-| Branches | Group classes and staff by location within the shared school. Students follow their class. Administrative permissions apply across branches. |
+| Branches | Group classes and staff by location within the shared school. Students follow their class. Scope delegated operational roles to one branch or keep school-wide access. |
 | Transfers & withdrawals, Alumni | Change a class, record a departure, return a former student or graduate a class member into the alumni directory. Departures end student sessions and preserve academic history. |
 | Timetable generator, Substitutes | Preview proposed periods before adding them. The generator accounts for rooms, existing lessons and teachers linked through subjects. A substitute covers a specific dated period after accepting the offer. |
 | Roles & permissions | Create a custom role with selected tools, then an account with its own email and password. Changes end affected sessions. Only a full administrator can allocate roles or change the expense policy. |
@@ -54,10 +65,10 @@ The [school website](https://classwell-school-manager.vercel.app/#website) and [
 
 ### Learning and student life
 
-- In **Online classes**, teachers schedule a live period or publish an HTTPS recording. Leave the meeting URL blank to generate a Jitsi room or supply a school meeting link. The host may need to sign in. Student join links open ten minutes before the scheduled start. Video meetings with parents also use external meeting rooms. Hosts manage access to video and recordings.
-- **Discussion forum** supports class discussions, replies and teacher moderation. In **Homework & assignments → Submissions**, compare typed answers from the same assignment for similarities. Review the matches yourself. The checker excludes attachments and external sources.
+- In **Online classes**, teachers schedule a live period or publish a private video or HTTPS recording. Leave the meeting URL blank to generate a Jitsi room or supply a school meeting link. The host may need to sign in. Student join links open ten minutes before the scheduled start. Video meetings with parents also use external meeting rooms. Hosts manage access to video and recordings.
+- **Discussion forum** supports class discussions, replies and teacher moderation. In **Homework & assignments → Submissions**, compare typed answers from the same assignment for similarities. Review the matches yourself. Choose file comparison or authorize a selected search phrase for internet matches.
 - Teachers maintain their **Question bank**, generate printable **Question papers** and answer keys, and sign or revoke a paper. The school stores a per-teacher signing key. Verification covers the saved paper, answer key and approval details. The signature is for internal verification. **Syllabus tracker**, **Learning recommendations** and **Teaching workload** cover topic completion, individual guidance and estimated scheduled hours.
-- Students use **Student life** to plan study tasks, build a private printable portfolio, request scholarships, register for activities, see badges and reward points, and reserve library books. Administrators manage applications, activities and awards. Scholarship approval adjusts the relevant session's fee. Librarians can fulfill reservations from **Library**. Teachers can award badges to eligible students.
+- Students use **Student life** to plan study tasks, build a printable portfolio with optional expiring links, request scholarships, register for activities, see badges and reward points, and reserve library books. Administrators manage applications, activities and awards. Scholarship approval adjusts the relevant session's fee. Librarians can fulfill reservations from **Library**. Teachers can award badges to eligible students.
 
 ## Teacher guide
 
@@ -121,7 +132,7 @@ Scroll the sidebar to see all pages, or press **Ctrl K** (**⌘ K** on Mac) and 
 | Fee reminders | Set the advance notice period, overdue behavior, session scope, message and student or parent audience. |
 | Attendance | Choose a class and date. Mark students present, absent, late or excused, then save. Use **History** to review or correct earlier registers. |
 | Teacher attendance | Select a date and mark each teacher. Review saved registers in **History**. |
-| Payroll | Create one payslip per teacher and month. Review attendance, enter base salary, allowances and deductions, then check net pay. Pay the teacher separately and choose **Mark paid** to lock the amounts and attendance counts. Print or save the payslip. |
+| Payroll | Create one payslip per teacher and month. Review attendance, enter base salary, allowances and deductions, then check net pay. Schedule an authorized transfer, or pay the teacher separately and choose **Mark paid** to lock the amounts and attendance counts. Print or save the payslip. |
 | Fees | Add a student charge with a due date. Record full or partial payments, track outstanding balances and void incorrect entries. Use one currency consistently. Online payments appear here after verification. |
 | Income & expenses | Review session totals and net balance. Record other income and expenses, filter transactions and export a CSV. The ledger includes fee receipts and paid payslips automatically. |
 | Timetable | Choose a class and add weekly periods with a day, start and end times, subject and optional room. The app checks for overlap within the class. |
@@ -155,9 +166,9 @@ To print a receipt, open **View details** and choose **Print receipt** beside a 
 
 **Finance → Online payments → Payment settings** is the place to choose one supported currency for the school. Configure transfer instructions to accept bank or mobile transfer references. Independently check that the transfer arrived before approving it. An accepted reference creates a receipt for the original session. A declined request leaves the balance outstanding.
 
-Card payments use Stripe-hosted Checkout for the full balance. Set the server-only `STRIPE_SECRET_KEY` and an HTTPS `SCHOOL_URL` or Vercel’s `VERCEL_PROJECT_PRODUCTION_URL`, redeploy, then enable cards. The shared demo accepts only test keys. A live school requires a separate live database and a live key. The server checks payment status, identity, currency and amount on return. If the browser closes before returning, use **Check status** to reconcile the checkout. No background webhook is configured. Receipt voids do not issue refunds.
+Card payments use Stripe-hosted Checkout for the full balance. Set the server-only `STRIPE_SECRET_KEY` and an HTTPS `SCHOOL_URL` or Vercel’s `VERCEL_PROJECT_PRODUCTION_URL`, redeploy, then enable cards. The shared demo accepts only test keys. A live school requires a separate live database and a live key. The server checks payment status, identity, currency and amount on return. If the browser closes before returning, use **Check status** to reconcile the checkout. The daily reconciliation job and an optional signed Stripe webhook also check payments. Receipt voids do not issue refunds.
 
-**Fee reminders** are in-app alerts. By default, students and linked parents see unpaid fees beginning seven days before the due date, including overdue fees in all sessions. The server refreshes reminders on reads using UTC dates. A pending payment pauses that fee’s alert. Payments, scholarships and other adjustments update the balance. No email or text messages are sent.
+**Fee reminders** are in-app alerts. By default, students and linked parents see unpaid fees beginning seven days before the due date, including overdue fees in all sessions. The server refreshes reminders on reads using UTC dates. A pending payment pauses that fee’s alert. Payments, scholarships and other adjustments update the balance. Students and parents can opt in to email or push delivery in **Notification center** when enabled by the school.
 
 ### Income and expenses
 
@@ -183,7 +194,7 @@ The server keeps all sample accounts in the same local SQLite database. A fresh 
 
 ## Hosting
 
-The current Vercel project is `classwell-school-manager`. It uses a private Vercel Blob store for a shared sample school. **Use fictional information only.** All four roles require credentials. Earlier anonymous per-browser schools are separate and are never merged into this school. A six-character password is weak for real student records. For a production school, allow longer passwords, add multifactor authentication and review privacy, retention and backup requirements.
+The current Vercel project is `classwell-school-manager`. It uses a private Vercel Blob store for a shared sample school. **Use fictional information only.** All four roles require credentials. Earlier anonymous per-browser schools are separate and are never merged into this school. A six-character password is weak for real student records. For a production school, allow longer passwords, require two-step verification and review privacy, retention and backup requirements.
 
 The app builds with Vite and runs its API in Node.js 24. A fresh deployment with sample data requires private Blob storage and a sensitive server variable named `CLASSWELL_BOOTSTRAP` containing the JSON from a fresh local `.data/bootstrap.json`. This file contains salted scrypt hashes for the four sample accounts. It is read only when provisioning them. Protect it as a secret. The data directory, tests and generated credential sheet are excluded from deployment.
 

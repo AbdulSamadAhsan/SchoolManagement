@@ -1,3 +1,4 @@
+import { saveDocument } from './intake.mjs'
 import { createHash, randomBytes } from 'node:crypto'
 import { schoolDate, schoolSession } from './academics.mjs'
 import { nextId, transaction } from './database.mjs'
@@ -119,7 +120,7 @@ function limit(db, req, phone) {
   db.prepare('INSERT INTO application_limits VALUES (?,?,?)').run(origin, contact, now)
 }
 
-export function applyPublic(db, input, req) {
+export function applyPublic(db, input, req, files) {
   const allowed = [
     'name',
     'guardian',
@@ -129,6 +130,7 @@ export function applyPublic(db, input, req) {
     'notes',
     'classId',
     'consent',
+    'document',
     'website',
     'revision',
   ]
@@ -166,6 +168,7 @@ export function applyPublic(db, input, req) {
       throw error
     }
     db.prepare('INSERT INTO web_applications VALUES (?,?,?)').run(record.id, receipt, guardianEmail)
+    if (input.document != null) saveDocument(db, record.id, input.document, files)
     db.prepare("INSERT INTO activity(kind,name,action,time) VALUES ('student',?,?,?)").run(
       record.name,
       'applied for admission online',
@@ -249,6 +252,8 @@ function branch(db, method, id, input) {
         .get(id, id)
     )
       conflict('Release assigned classes and teachers before removing a branch.')
+    if (db.prepare('SELECT 1 FROM office_scopes WHERE branchId=?').get(id))
+      conflict('Reassign branch staff accounts before removing this branch.')
     db.prepare('DELETE FROM branches WHERE id=?').run(id)
     return
   }

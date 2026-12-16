@@ -1,3 +1,4 @@
+import { Rubrics, RubricManager, RubricResult, RubricScore, rubricInput, type Assessment } from './studio'
 import { SimilarityCheck } from './faculty-similarity'
 import { createContext, useContext, useRef, useState } from 'react'
 import {
@@ -40,7 +41,7 @@ export interface Coursework {
 
 const ChildContext = createContext('')
 export interface Submission {
-  feedback?: { score: number; comment: string; reviewedAt: string }
+  feedback?: { rubric?: Assessment; score: number; comment: string; reviewedAt: string }
   id: string
   courseworkId: string
   studentId: string
@@ -427,17 +428,19 @@ function Feedback({ entry, write }: { entry: Submission; write: Write }) {
       onSave={async (data) => {
         await write(
           'feedback/' + entry.id,
-          { revision: entry.revision, score: Number(data.get('score')), comment: data.get('comment') },
+          {
+            revision: entry.revision,
+            score: Number(data.get('score')),
+            rubric: rubricInput(data),
+            comment: data.get('comment'),
+          },
           'PATCH',
           'Feedback saved',
         )
         edit(false)
       }}
     >
-      <label>
-        Score out of 100
-        <input name="score" type="number" min="0" max="100" required defaultValue={feedback?.score} />
-      </label>
+      <RubricScore feedback={feedback} />
       <label>
         Feedback
         <textarea name="comment" defaultValue={feedback?.comment} maxLength={1000} rows={3} />
@@ -471,6 +474,7 @@ function ResponseCard({
       {response.feedback && (
         <div className="feedback-box">
           <b>Grade · {response.feedback.score}/100</b>
+          {response.feedback.rubric && <RubricResult assessment={response.feedback.rubric} />}
           <p>{response.feedback.comment}</p>
         </div>
       )}
@@ -480,6 +484,7 @@ function ResponseCard({
 }
 
 function Review({
+  studio,
   entry,
   write,
   submissions,
@@ -487,6 +492,7 @@ function Review({
 }: {
   entry: Coursework
   submissions: Submission[]
+  studio: School['studio']
   write: Write
   close: () => void
 }) {
@@ -510,10 +516,14 @@ function Review({
             />
           </label>
         )}
-        {submissions.length > 0 && <SimilarityCheck submissions={submissions} instructions={entry.details} />}
-        {results.map((s) => (
-          <ResponseCard response={s} teacher write={write} key={s.id + ':' + s.revision} />
-        ))}
+        {submissions.length > 0 && (
+          <SimilarityCheck web={studio?.web} submissions={submissions} instructions={entry.details} />
+        )}
+        <Rubrics.Provider value={studio?.rubrics || []}>
+          {results.map((s) => (
+            <ResponseCard response={s} teacher write={write} key={s.id + ':' + s.revision} />
+          ))}
+        </Rubrics.Provider>
         {!results.length && (
           <p className="muted">{submissions.length ? 'No matching students.' : 'No submissions yet.'}</p>
         )}
@@ -715,6 +725,14 @@ function Feed({ school, write, materials }: Actions & { materials: boolean }) {
             ))}
           </select>
         )}
+        {teacher && !materials && school.studio && (
+          <RubricManager rubrics={school.studio.rubrics} write={write} />
+        )}
+        {student && materials && (
+          <a href="#offline" className="secondary">
+            Offline library
+          </a>
+        )}
         {teacher && (
           <div className="cw-actions">
             {newTypes.map((type, i) => (
@@ -844,7 +862,13 @@ function Feed({ school, write, materials }: Actions & { materials: boolean }) {
         <SubmitWork entry={dialog.entry} response={dialog.response} write={write} close={close} />
       )}
       {dialog?.view === 'submissions' && teacher && (
-        <Review write={write} entry={dialog.entry} submissions={submissions(dialog.entry)} close={close} />
+        <Review
+          studio={school.studio}
+          write={write}
+          entry={dialog.entry}
+          submissions={submissions(dialog.entry)}
+          close={close}
+        />
       )}
       {dialog?.view === 'read' && (
         <Modal title={kinds[dialog.entry.type].label} close={close}>

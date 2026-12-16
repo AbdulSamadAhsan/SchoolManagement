@@ -1,3 +1,5 @@
+import * as settlement from './settlement.mjs'
+import { settlementSchema, reservation } from './settlement-schema.mjs'
 import { randomUUID } from 'node:crypto'
 import { nextId, transaction } from './database.mjs'
 import { edit as editFee } from './fees.mjs'
@@ -33,6 +35,7 @@ export const schema = `
   CREATE UNIQUE INDEX IF NOT EXISTS online_pending ON online_requests(feeId) WHERE status='Pending';
   CREATE UNIQUE INDEX IF NOT EXISTS online_reference ON online_requests(reference)
     WHERE method='transfer' AND status IN ('Pending','Approved');
+  ${settlementSchema}
 `
 
 // A card checkout reserves the balance until Stripe confirms payment or expiry.
@@ -46,6 +49,29 @@ export function checkFeeChange(db, method, collection, id, input) {
   if (typeof feeId !== 'string') return
   // Match the canonical identifier used by both fee ledger insertion paths.
   feeId = field(feeId, 'Fee ID', true)
+  if (
+    collection === 'fees' &&
+    Array.isArray(input.voidPaymentIds) &&
+    db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='wallet_entries'").get()
+  ) {
+    const wallet = db.prepare("SELECT 1 FROM wallet_entries WHERE paymentId=? AND kind='payment'")
+    if (input.voidPaymentIds.some((receipt) => typeof receipt === 'string' && wallet.get(receipt)))
+      throw new RequestError(
+        "Void the wallet receipt individually to restore the student's balance before editing this status.",
+        409,
+      )
+  }
+  if (db.prepare(`SELECT 1 FROM (${reservation}) WHERE feeId=?`).get(feeId))
+    throw new RequestError(
+      'Cancel the installment plan or finish the pending refund before changing this fee.',
+      409,
+    )
+  if (
+    collection === 'fees' &&
+    method === 'DELETE' &&
+    db.prepare('SELECT 1 FROM installment_plans WHERE feeId=?').get(feeId)
+  )
+    throw new RequestError('Keep fees with installment history.', 409)
   if (
     collection === 'fees' &&
     method === 'DELETE' &&
@@ -87,7 +113,7 @@ export function balances(db, user, feeId = null) {
         coalesce((SELECT SUM(CASE type WHEN 'fine' THEN amountMinor ELSE -amountMinor END)
           FROM fee_adjustments WHERE feeId=f.id AND voided=0),0) -
         coalesce((SELECT SUM(amountMinor) FROM payments WHERE feeId=f.id AND voided=0),0) AS balanceMinor,
-      EXISTS(SELECT 1 FROM online_requests WHERE feeId=f.id AND status='Pending') AS pending
+      (EXISTS(SELECT 1 FROM online_requests WHERE feeId=f.id AND status='Pending') OR f.id IN (${reservation})) AS pending
     FROM fees f JOIN academic_sessions s ON s.id=f.sessionId
     WHERE ${clause} AND (? IS NULL OR f.id=?) AND balanceMinor>0 ORDER BY f.dueDate, f.id
   `,
@@ -96,7 +122,7 @@ export function balances(db, user, feeId = null) {
     .map((b) => ({ ...b, pending: Boolean(b.pending) }))
 }
 
-function stripeConfig(db) {
+export function stripeConfig(db) {
   // Only a server-configured origin may receive checkout returns.
   const key = process.env.STRIPE_SECRET_KEY || ''
   const demo = db.prepare('SELECT mode FROM school').get()?.mode === 'demo'
@@ -112,7 +138,7 @@ function stripeConfig(db) {
   return null
 }
 
-function settings(db) {
+export function settings(db) {
   const row = db.prepare('SELECT * FROM online_settings WHERE id=1').get()
   return {
     currency: row?.currency || '',
@@ -137,25 +163,33 @@ export function read(db, user) {
     .prepare(
       `
     SELECT o.id,o.feeId,o.method,o.currency,o.amountMinor,o.reference,o.createdAt,o.resolvedAt,o.note,
-      o.paymentId,CASE WHEN p.voided=1 THEN 'Voided' ELSE o.status END AS status,
+      o.paymentId,CASE WHEN r.status='Refunded' THEN 'Refunded' WHEN p.voided=1 THEN 'Voided' ELSE o.status END AS status,
+      r.status AS refundStatus,r.reason AS refundReason,i.cycle,coalesce(plan.simulated,0) AS simulated,
       f.studentId,f.name,f.sessionId,s.name AS sessionName,
       CASE WHEN o.payerId=? AND o.status='Pending' THEN o.checkoutUrl END AS checkoutUrl,
       CASE WHEN o.payerId=? AND o.status='Pending' THEN o.returnToken END AS returnToken,
-      CASE WHEN ? THEN u.name END AS payer
+      CASE WHEN ? THEN u.name END AS payer,CASE WHEN ? THEN r.remoteId END AS refundReference
     FROM online_requests o
     JOIN fees f ON f.id=o.feeId
     JOIN academic_sessions s ON s.id=f.sessionId
     LEFT JOIN payments p ON p.id=o.paymentId
+    LEFT JOIN online_refunds r ON r.requestId=o.id
+    LEFT JOIN installments i ON i.requestId=o.id
+    LEFT JOIN installment_plans plan ON plan.id=i.planId
     LEFT JOIN users u ON u.id=o.payerId
     WHERE ${clause} AND (? OR o.payerId=?)
     ORDER BY o.status='Pending' DESC, o.rowid DESC
   `,
     )
-    .all(user.id, user.id, Number(admin), ...args, Number(admin), user.id)
+    .all(user.id, user.id, Number(admin), Number(admin), ...args, Number(admin), user.id)
   return {
     online: {
       ...config,
-      ...(admin && { cardAvailable: Boolean(stripeConfig(db)) }),
+      ...settlement.read(db, user),
+      ...(admin && {
+        cardAvailable: Boolean(stripeConfig(db)),
+        currencyLocked: Boolean(config.currency && currencyLocked(db)),
+      }),
       balances: balances(db, user),
       requests,
     },
@@ -170,6 +204,16 @@ function log(db, name, action) {
   )
 }
 
+function currencyLocked(db) {
+  return (
+    db.prepare("SELECT 1 FROM online_requests WHERE status IN ('Pending','Approved')").get() ||
+    db.prepare("SELECT 1 FROM installment_plans WHERE status IN ('Setup','Active','Paused')").get() ||
+    (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='payroll_payouts'").get() &&
+      db.prepare("SELECT 1 FROM payroll_payouts WHERE status IN ('Scheduled','Review')").get()) ||
+    (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='wallet_entries'").get() &&
+      db.prepare('SELECT 1 FROM wallet_entries LIMIT 1').get())
+  )
+}
 function configure(db, input) {
   const before = settings(db)
   if (input.revision !== before.revision)
@@ -200,13 +244,11 @@ function configure(db, input) {
   ) {
     throw new RequestError('Choose a currency for all school fees.')
   }
-  if (
-    currency !== before.currency &&
-    db.prepare("SELECT 1 FROM online_requests WHERE status IN ('Pending','Approved')").get()
-  ) {
+  if (before.currency && currency !== before.currency && currencyLocked(db)) {
     throw new RequestError('Currency cannot change after payments have started.', 409)
   }
   if (card && !stripeConfig(db)) throw new RequestError('Stripe Checkout is unavailable.', 409)
+  settlement.configure(db, input)
   const instructions = field(input.instructions, 'Transfer instructions', transfer, 500)
   db.prepare('INSERT OR REPLACE INTO online_settings VALUES (1,?,?,?,?,?)').run(
     currency,
@@ -357,7 +399,7 @@ function find(db, user, id) {
   return row
 }
 
-async function reconcile(db, user, id, input) {
+export async function reconcile(db, user, id, input) {
   const row = find(db, user, id)
   const card = row.method === 'card'
   if (!card && user.role !== 'admin') throw new RequestError('Administrator access required.', 403)
@@ -425,6 +467,7 @@ export async function edit(db, user, method, collection, id, input) {
       return transaction(db, () => configure(db, input))
     }
     if (input.action === 'submit') return initiate(db, user, input)
+    return settlement.edit(db, user, input)
   }
   if (method === 'PATCH' && id) return reconcile(db, user, id, input)
   throw new RequestError('Unsupported online payment action.', 405)

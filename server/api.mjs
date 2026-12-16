@@ -1,3 +1,11 @@
+import * as showcase from './showcase.mjs'
+import * as mentor from './mentor.mjs'
+import * as studio from './studio.mjs'
+import * as dispatch from './dispatch.mjs'
+import * as treasury from './treasury.mjs'
+import * as security from './security.mjs'
+import * as intake from './intake.mjs'
+import * as settlement from './settlement.mjs'
 import * as registry from './registry.mjs'
 import * as studentlife from './studentlife.mjs'
 import * as connect from './connect.mjs'
@@ -29,6 +37,13 @@ import { downloadFile, editCoursework, editSubmission } from './coursework.mjs'
 import { RequestError, checkCredentials, field } from './validation.mjs'
 
 const officeEditors = {
+  goals: mentor.edit,
+  counseling: mentor.edit,
+  rubrics: studio.edit,
+  dispatch: dispatch.edit,
+  budgets: treasury.edit,
+  transferspay: treasury.edit,
+  wallets: treasury.edit,
   site: registry.edit,
   transfers: registry.edit,
   alumni: registry.edit,
@@ -88,7 +103,7 @@ async function readBody(req, path) {
   }
   if (
     req.method === 'DELETE' &&
-    !/^\/api\/(fees|payments|adjustments|payroll|events|coursework|admissions|site|transfers|alumni|branches|studyplans|portfolios|scholarships|clubs|reservations|badges|lessons|discussions|replies|tracking|questions|papers|syllabus|recommendations|checkin|generate|substitutes|concerns|consents|safety|alerts|accessroles|officers|expenses|expensepolicy|notices|certificates|rooms|stays|visitors|applicants|vacancies|quizzes|updates|feedback)\//.test(
+    !/^\/api\/(goals|counseling|rubrics|intakefile|budgets|transferspay|wallets|fees|payments|adjustments|payroll|events|coursework|admissions|site|transfers|alumni|branches|studyplans|portfolios|scholarships|clubs|reservations|badges|lessons|discussions|replies|tracking|questions|papers|syllabus|recommendations|checkin|generate|substitutes|concerns|consents|safety|alerts|accessroles|officers|expenses|expensepolicy|notices|certificates|rooms|stays|visitors|applicants|vacancies|quizzes|updates|feedback)\//.test(
       path,
     )
   )
@@ -102,7 +117,8 @@ async function readBody(req, path) {
   const limit =
     path === '/api/workbooks'
       ? 1024 * 1024
-      : 128 * 1024 + (/^\/api\/(?:coursework|submissions)(?:\/|$)/.test(path) ? 4 * 1024 * 1024 : 0)
+      : 128 * 1024 +
+        (/^\/api\/(?:coursework|submissions|lectures|apply|intake)(?:\/|$)/.test(path) ? 4 * 1024 * 1024 : 0)
   let text = ''
   if (req.body !== undefined) {
     text = typeof req.body === 'string' ? req.body : JSON.stringify(req.body)
@@ -177,16 +193,57 @@ function login(db, failures, input) {
       !db.prepare('SELECT 1 FROM office_members WHERE userId=? AND enabled=1').get(user.id))
   )
     throw new RequestError('The sign-in details are incorrect.', 401)
+  security.verifyLogin(db, user.id, input.code)
   return user.id
+}
+
+async function notify(db, files) {
+  const jobs = dispatch.claim(db)
+  if (!jobs.length) return
+  if (files?.afterDispatch) files.afterDispatch(jobs)
+  else await dispatch.deliver(db, jobs)
 }
 
 export function createApi(db, demo, failures = new Map(), files) {
   return async function api(req, res, path) {
     const method = req.method
     if (path === '/api/demo') throw new RequestError('Demo access is disabled.', 403)
+    if (method === 'POST' && path === '/api/stripehook') return settlement.webhook(db, req)
+    if (method === 'GET' && path === '/api/daily') {
+      const token = process.env.CRON_SECRET
+      if (!token || req.headers.authorization !== 'Bearer ' + token)
+        throw new RequestError('Scheduled job authorization required.', 403)
+      db.prepare('DELETE FROM portfolio_links WHERE expires<=?').run(Date.now())
+      db.prepare('DELETE FROM auth_email WHERE expires<=?').run(Date.now())
+      db.prepare('DELETE FROM auth_pending WHERE expires<=?').run(Date.now())
+      const jobs = [
+        ['payments', () => settlement.runDue(db)],
+        ['payroll', () => treasury.runDue(db)],
+        [
+          'notifications',
+          async () => {
+            dispatch.schedule(db)
+            await notify(db, files)
+          },
+        ],
+      ]
+      const failed = []
+      for (const [label, execute] of jobs) {
+        try {
+          await execute()
+        } catch {
+          console.warn('Scheduled task failed', label)
+          failed.push(label)
+        }
+      }
+      return { completed: jobs.length - failed.length, failed }
+    }
     const input = method === 'GET' ? {} : await readBody(req, path)
     const auth = session(db, req, res)
     if (method === 'GET' && path === '/api/website') return registry.publicSite(db)
+    if (method === 'POST' && path === '/api/exhibit') return showcase.exhibit(db, input)
+    if (method === 'POST' && path === '/api/intake') return intake.track(db, input, req, files)
+    if (method === 'POST' && path === '/api/recovery') return security.recover(db, input, demo, files)
     const actor =
       path === '/api/login'
         ? typeof input.email === 'string'
@@ -200,7 +257,7 @@ export function createApi(db, demo, failures = new Map(), files) {
         .prepare('SELECT r.name FROM office_members m JOIN access_roles r ON r.id=m.roleId WHERE m.userId=?')
         .get(actor.id)?.name
     return trace(db, actor, path, method, input, async () => {
-      if (method === 'POST' && path === '/api/apply') return registry.applyPublic(db, input, req)
+      if (method === 'POST' && path === '/api/apply') return registry.applyPublic(db, input, req, files)
       let userId = auth.current?.id
       if (method === 'GET' && path === '/api/state') return auth.state(demo, userId)
       if (method === 'POST' && path === '/api/logout') {
@@ -209,6 +266,8 @@ export function createApi(db, demo, failures = new Map(), files) {
         userId = auth.change(login(db, failures, input))
       } else {
         if (!userId) throw new RequestError('Please sign in to continue.', 401)
+        if (method === 'POST' && path === '/api/security')
+          return security.manage(db, auth.current, auth.tokenHash, input)
         if (method === 'POST' && path === '/api/account') {
           editOwnAccount(db, userId, auth.tokenHash, input)
         } else {
@@ -221,10 +280,19 @@ export function createApi(db, demo, failures = new Map(), files) {
           if (!route) throw new RequestError('Unknown endpoint.', 404)
           const [, collection, id] = route
           const { role } = auth.current
-          control.authorize(db, auth.current, collection, method, input)
+          control.authorize(db, auth.current, collection, method, input, id)
           const portalRoles = {
+            goals: ['student'],
+            counseling: ['student', 'teacher'],
+            coach: ['student', 'teacher'],
+            webcheck: ['teacher'],
+            rubrics: ['teacher'],
+            lectures: ['student', 'teacher'],
+            wallets: ['admin', 'student'],
+            dispatch: ['admin', 'teacher', 'parent', 'student'],
             studyplans: ['student'],
             portfolios: ['student'],
+            showcase: ['student'],
             scholarships: ['admin', 'student'],
             clubs: ['admin', 'student'],
             reservations: ['admin', 'student'],
@@ -265,6 +333,15 @@ export function createApi(db, demo, failures = new Map(), files) {
           if (Object.hasOwn(portalRoles, collection)) {
             if (!portalRoles[collection].includes(role)) throw new RequestError('Access denied.', 403)
           } else if (role !== 'admin') throw new RequestError('Administrator access required.', 403)
+          if (collection === 'intakefile' && id) {
+            const data = await intake.manage(db, auth.current, method, id, input, files)
+            return method === 'GET' ? data : auth.state(demo, userId)
+          }
+          if (method === 'POST' && path === '/api/showcase') return showcase.manage(db, auth.current, input)
+          if (method === 'POST' && path === '/api/coach') return mentor.coach(db, auth.current, input)
+          if (method === 'POST' && path === '/api/lectures')
+            return studio.lectures(db, auth.current, input, files)
+          if (method === 'POST' && path === '/api/webcheck') return studio.webcheck(db, auth.current, input)
           if (method === 'POST' && path === '/api/audit') return listAudit(db, input)
           if (method === 'GET' && id) {
             if (['tracking', 'discussions', 'replies'].includes(collection))
@@ -287,8 +364,13 @@ export function createApi(db, demo, failures = new Map(), files) {
           else if (collection === 'feedback') editFeedback(db, auth.current, method, id, input)
           else if (collection === 'leave') editLeave(db, auth.current, method, collection, id, input)
           else if (Object.hasOwn(officeEditors, collection)) {
-            await officeEditors[collection](db, auth.current, method, collection, id, input, req)
+            await officeEditors[collection](db, auth.current, method, collection, id, input, req, files)
           } else editRecord(db, method, collection, id, input)
+          if (['tracking', 'dispatch', 'coursework', 'notices'].includes(collection)) {
+            if (collection === 'tracking' && input.action !== 'stop') dispatch.arrivals(db, id)
+            if (['coursework', 'notices'].includes(collection)) dispatch.schedule(db)
+            await notify(db, files)
+          }
           if (['attendance', 'register'].includes(collection)) {
             const jobs = care.claimAlerts(db)
             if (jobs.length) {

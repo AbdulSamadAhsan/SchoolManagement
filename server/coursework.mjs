@@ -1,3 +1,4 @@
+import { assess } from './studio.mjs'
 import { randomUUID } from 'node:crypto'
 import { isUtf8 } from 'node:buffer'
 import { schoolDate, schoolSession } from './academics.mjs'
@@ -223,8 +224,9 @@ function visibleSubmissions(db, user, id = null) {
   return db
     .prepare(
       `
-    SELECT s.*,u.name AS studentName,w.dueDate,g.score,g.comment,g.reviewedAt FROM submissions s
+    SELECT s.*,u.name AS studentName,w.dueDate,g.score,g.comment,g.reviewedAt,gr.assessment FROM submissions s
     LEFT JOIN submission_feedback g ON g.submissionId=s.id
+    LEFT JOIN graded_rubrics gr ON gr.submissionId=s.id
     JOIN coursework w ON w.id=s.courseworkId
     JOIN users u ON u.id=s.studentId AND u.classId=w.classId
     JOIN academic_sessions a ON a.id=w.sessionId AND a.active=1
@@ -239,9 +241,18 @@ function visibleSubmissions(db, user, id = null) {
 
 export function readSubmissions(db, user) {
   return visibleSubmissions(db, user).map(
-    ({ fileKey, fileName, fileSize, dueDate, score, comment, reviewedAt, ...row }) => ({
+    ({ fileKey, fileName, fileSize, dueDate, score, comment, reviewedAt, assessment, ...row }) => ({
       ...row,
-      ...(reviewedAt ? { feedback: { score, comment, reviewedAt } } : {}),
+      ...(reviewedAt
+        ? {
+            feedback: {
+              score,
+              comment,
+              reviewedAt,
+              ...(assessment ? { rubric: JSON.parse(assessment) } : {}),
+            },
+          }
+        : {}),
       late: row.submittedAt.slice(0, 10) > dueDate,
       file: fileKey ? { name: fileName, size: fileSize } : null,
     }),
@@ -319,6 +330,11 @@ export function editFeedback(db, user, method, id, input) {
     } else {
       if (!Number.isInteger(input.score) || input.score < 0 || input.score > 100)
         throw new RequestError('Enter a whole number from 0 to 100.')
+      const rubric = input.rubric
+        ? assess(db, user, input.rubric, entry.assessment && JSON.parse(entry.assessment))
+        : null
+      if (rubric && rubric.scores.reduce((sum, n) => sum + n, 0) !== input.score)
+        throw new RequestError('The score must match the rubric total.')
       const comment = plainText(input.comment ?? '')
       if (comment.length > 1000) throw new RequestError('Use up to 1,000 characters for feedback.')
       db.prepare('INSERT OR REPLACE INTO submission_feedback VALUES(?,?,?,?)').run(
@@ -327,6 +343,7 @@ export function editFeedback(db, user, method, id, input) {
         comment,
         new Date().toISOString(),
       )
+      if (rubric) db.prepare('INSERT INTO graded_rubrics VALUES (?,?)').run(id, JSON.stringify(rubric))
     }
     db.prepare('UPDATE submissions SET revision=revision+1 WHERE id=?').run(id)
   })

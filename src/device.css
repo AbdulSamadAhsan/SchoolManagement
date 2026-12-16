@@ -1,0 +1,130 @@
+.forgot-link {
+  display: block;
+  margin: 14px auto 0;
+  color: #05634f;
+  font-size: 0.87rem;
+  font-weight: 650;
+}
+.device-stack {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+.device-card {
+  padding: clamp(18px, 3.5vw, 32px);
+  min-width: 0;
+  display: grid;
+  justify-items: start;
+  gap: 16px;
+  overflow-wrap: anywhere;
+}
+.device-card p,
+.device-note,
+.device-entry p,
+.device-entry small {
+  color: #536575;
+  line-height: 1.6;
+  margin: 0;
+  max-width: 78ch;
+  font-size: 14px;
+}
+.device-card h2,
+.device-entry h3 {
+  margin: 0;
+  line-height: 1.4;
+}
+.device-card h2 {
+  font-size: 19px;
+}
+.device-entry h3 {
+  font-size: 16px;
+}
+.device-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.device-row > svg {
+  color: #08745f;
+}
+.device-tag,
+.device-note {
+  background: #eaf6f1;
+  color: #065e4d;
+  padding: 6px 12px;
+  border-radius: 20px;
+  font-size: 13px;
+  font-weight: 650;
+}
+.device-note {
+  border-radius: 12px;
+  padding: 14px 20px;
+  max-width: 100%;
+  font-weight: 500;
+}
+.device-entry {
+  padding: 18px 0;
+  border-top: 1px solid #e1e8eb;
+  min-width: 0;
+  width: 100%;
+  display: grid;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.device-entry p {
+  white-space: pre-wrap;
+}
+.device-entry:last-child {
+  padding-bottom: 0;
+}
+.device-codes,
+.device-pair {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  background: #f5f8fa;
+  justify-items: center;
+  border-radius: 10px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.device-pair code,
+.device-codes code {
+  max-width: 100%;
+}
+.device-wrap {
+  width: min(760px, 92%);
+  margin: clamp(22px, 6vw, 64px) auto;
+}
+.device-card form {
+  width: min(100%, 460px);
+}
+.device-card .form-body,
+.device-card .modal-actions {
+  padding: 12px 0;
+  border: 0;
+}
+.device-select {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.device-select input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: #08745f;
+}
+.device-entry .secondary {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.device-entry,
+.device-entry .device-row {
+  min-width: 0;
+  max-width: 100%;
+}

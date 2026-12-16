@@ -1,3 +1,4 @@
+import { RecoveryDialog } from './recovery'
 import { useBranding } from './school-brand'
 import { useState, useRef, type FormEvent, type ReactNode } from 'react'
 import { ArrowRight, CircleAlert, CircleHelp, Eye, EyeOff, LockKeyhole, Mail, Trash2 } from 'lucide-react'
@@ -316,7 +317,11 @@ export function AccountDialog({ school, open, write }: Actions) {
     </Modal>
   )
 }
-export function Login({ write }: { write: Write }) {
+export function Login({ write, demo }: { write: Write; demo: boolean }) {
+  const [recover, recovering] = useState(false)
+  const [challenge, setChallenge] = useState(false)
+  const [email, setEmail] = useState('')
+
   const { name: schoolName, tagline } = useBranding()
   const [visible, setVisible] = useState(false)
   return (
@@ -333,13 +338,31 @@ export function Login({ write }: { write: Write }) {
         <section className="login-details" aria-labelledby="login-title">
           <h1 id="login-title">Welcome back</h1>
           <p className="muted">Sign in to your school account.</p>
-          <SubmitForm submit="Sign in" onSave={(data) => write('login', Object.fromEntries(data))}>
+          <SubmitForm
+            submit="Sign in"
+            onSave={async (data) => {
+              try {
+                await write('login', Object.fromEntries(data))
+              } catch (e) {
+                if ((e as Error).message === 'Two-step verification required.') {
+                  setChallenge(true)
+                  requestAnimationFrame(() => document.getElementById('login-otp')?.focus())
+                }
+                throw e
+              }
+            }}
+          >
             <div>
               <label htmlFor="login-email">Email address</label>
               <div className="input-wrap">
                 <Mail aria-hidden="true" size={19} />
                 <input
                   id="login-email"
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value)
+                    setChallenge(false)
+                  }}
                   name="email"
                   type="email"
                   autoComplete="username"
@@ -374,7 +397,33 @@ export function Login({ write }: { write: Write }) {
                 </button>
               </div>
             </div>
+            {challenge && (
+              <label>
+                Verification code
+                <input
+                  name="code"
+                  id="login-otp"
+                  autoComplete="one-time-code"
+                  placeholder="Authenticator or recovery code"
+                  maxLength={50}
+                  required
+                />
+              </label>
+            )}
           </SubmitForm>
+          <button type="button" className="text-btn forgot-link" onClick={() => recovering(true)}>
+            Forgot password?
+          </button>
+          {recover && (
+            <RecoveryDialog
+              email={email}
+              demo={demo}
+              close={() => {
+                recovering(false)
+                setChallenge(false)
+              }}
+            />
+          )}
           <div className="school-public-links">
             <a href="#website">School website</a>
             <span aria-hidden>·</span>

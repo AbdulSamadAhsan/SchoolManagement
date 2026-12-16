@@ -20,6 +20,7 @@ interface Officer {
   enabled: boolean
   revision: number
   roleId: string
+  branchId: string | null
 }
 interface Expense {
   id: string
@@ -40,17 +41,31 @@ interface Expense {
   voided: number
 }
 export interface GovernanceState {
-  accessControl?: { roles: Role[]; accounts: Officer[]; options: { key: string; label: string }[] }
+  accessControl?: {
+    roles: Role[]
+    accounts: Officer[]
+    options: { key: string; label: string; branchAllowed: boolean }[]
+  }
   spending?: { submit: boolean; review: boolean; configure: boolean; required: boolean; requests: Expense[] }
 }
 type AccessDialog =
   { view: 'role'; role?: Role } | { view: 'officer'; officer?: Officer } | { view: 'remove'; role: Role }
 export function Access({ school, write }: Actions) {
   const { roles, accounts, options } = school.accessControl!
+  const branches = school.registry?.branches || []
+  const branchGrants = options.filter((o) => o.branchAllowed).map((o) => o.key)
+  const [selectedRole, selectRole] = useState('')
   const [dialog, show] = useState<AccessDialog>()
-  const close = () => show(undefined)
+  const close = () => {
+    show(undefined)
+    selectRole('')
+  }
   const who = dialog?.view === 'officer' ? dialog.officer : undefined
   const current = dialog?.view === 'role' ? dialog.role : undefined
+  const scopedRole = roles
+    .find((r) => r.id === (selectedRole || who?.roleId))
+    ?.grants.every((key) => branchGrants.includes(key))
+  const restricted = !!current && accounts.some((a) => a.roleId === current.id && a.branchId)
   return (
     <>
       <div className="page-head">
@@ -120,7 +135,9 @@ export function Access({ school, write }: Actions) {
             <div>
               <b>{a.name}</b>
               <small>
-                {a.email} · {roles.find((r) => r.id === a.roleId)?.name} · {a.enabled ? 'Active' : 'Paused'}
+                {a.email} · {roles.find((r) => r.id === a.roleId)?.name} ·{' '}
+                {a.branchId ? branches.find((b) => b.id === a.branchId)?.name : 'All branches'} ·{' '}
+                {a.enabled ? 'Active' : 'Paused'}
               </small>
             </div>
             <button
@@ -171,14 +188,18 @@ export function Access({ school, write }: Actions) {
                     name="grant"
                     value={o.key}
                     defaultChecked={current?.grants.includes(o.key)}
+                    disabled={restricted && !o.branchAllowed}
                   />
                   {o.label}
                 </label>
               ))}
             </div>
             <p className="muted">
-              Permissions apply across school branches. Directory access includes resetting student, teacher
-              and parent passwords.{current && ' Saving signs affected staff out immediately.'}
+              {restricted
+                ? 'This role has branch accounts. Only branch permissions are available. '
+                : 'For a branch role, select only student or staff attendance, timetable and exams, or fees. '}
+              Directory access includes resetting student, teacher and parent passwords.
+              {current && ' Saving signs affected staff out immediately.'}
             </p>
           </SubmitForm>
         </Modal>
@@ -247,7 +268,12 @@ export function Access({ school, write }: Actions) {
             </label>
             <label>
               Role
-              <select name="roleId" required defaultValue={who?.roleId || ''}>
+              <select
+                name="roleId"
+                required
+                defaultValue={who?.roleId || ''}
+                onChange={(e) => selectRole(e.target.value)}
+              >
                 <option value="" disabled>
                   Select role
                 </option>
@@ -257,6 +283,24 @@ export function Access({ school, write }: Actions) {
                   </option>
                 ))}
               </select>
+            </label>
+            <label>
+              Branch access
+              <select name="branchId" defaultValue={who?.branchId || ''}>
+                <option value="">All branches</option>
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+              <small>
+                {!branches.length
+                  ? 'Create a branch to limit access to one campus.'
+                  : scopedRole === false
+                    ? 'This role includes school-wide permissions. Choose a role limited to attendance, fees or academics to limit access.'
+                    : 'Branch access follows the current class and teacher rosters, including fee and staff attendance history.'}
+              </small>
             </label>
             <label>
               Account status

@@ -1,3 +1,4 @@
+import type { Source } from './studio-text'
 import { useMemo, useState } from 'react'
 import { ScanSearch } from 'lucide-react'
 import type { Submission } from './coursework'
@@ -44,16 +45,245 @@ function compare(submissions: Submission[], instructions: string) {
   return { eligible: docs.length, pairs: pairs.sort((a, b) => b.score - a.score || b.count - a.count) }
 }
 
-function OverlapResults({ submissions, instructions }: { submissions: Submission[]; instructions: string }) {
+function Sources({ web, submissions, instructions }: CheckProps) {
+  const [selected, setSelected] = useState(submissions[0]?.id)
+  const [query, setQuery] = useState('')
+  const [approved, approve] = useState(false)
+  const [provider, choose] = useState('wikipedia')
+  const [pending, setPending] = useState(false)
+  const [error, fail] = useState('')
+  const [results, setResults] = useState<Source[]>()
+  const submission = submissions.find((s) => s.id === selected)
+  const input = phrases(submission?.details || '').phrases
+  for (const gram of phrases(instructions).phrases) input.delete(gram)
+  function reset() {
+    setResults(undefined)
+    fail('')
+    approve(false)
+  }
+  async function check() {
+    if (!approved || !query.trim() || pending) return
+    setPending(true)
+    reset()
+    try {
+      const { lookup } = await import('./studio-text')
+      setResults(await lookup(query.trim(), provider))
+    } catch {
+      fail('Search unavailable. Check your connection or try again later.')
+    } finally {
+      setPending(false)
+    }
+  }
+  const matches = results
+    ?.map((source) => {
+      const sourcePhrases = phrases(source.text).phrases
+      const common = [...sourcePhrases].filter((gram) => input.has(gram))
+      return { source, common }
+    })
+    .sort((a, b) => b.common.length - a.common.length)
+  return (
+    <details>
+      <summary>Check internet sources</summary>
+      <fieldset className="studio-sources" disabled={pending}>
+        <label>
+          Compare submission
+          <select
+            value={selected}
+            onChange={(e) => {
+              setSelected(e.target.value)
+              setQuery('')
+              reset()
+            }}
+          >
+            {submissions.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.studentName} · {s.studentId}
+              </option>
+            ))}
+          </select>
+        </label>
+        {web && (
+          <label>
+            Source
+            <select
+              value={provider}
+              onChange={(e) => {
+                choose(e.target.value)
+                reset()
+              }}
+            >
+              <option value="wikipedia">English Wikipedia</option>
+              <option value="web">Web via Brave Search</option>
+            </select>
+          </label>
+        )}
+        {!input.size ? (
+          <small>Include files or choose a submission with four or more words beyond the instructions.</small>
+        ) : (
+          <>
+            <label>
+              Public search phrase
+              <input
+                value={query}
+                minLength={8}
+                maxLength={180}
+                placeholder="8–180 characters"
+                onChange={(e) => {
+                  setQuery(e.target.value)
+                  reset()
+                }}
+              />
+            </label>
+            <button
+              className="text-btn"
+              type="button"
+              onClick={() => {
+                setQuery(
+                  (submission?.details || '')
+                    .trim()
+                    .replace(/\s+/g, ' ')
+                    .split(' ')
+                    .slice(0, 10)
+                    .join(' ')
+                    .slice(0, 180),
+                )
+                reset()
+              }}
+            >
+              Preview first ten words
+            </button>
+            <small>
+              Remove names and personal details. Only this phrase goes to{' '}
+              {provider === 'web' ? 'Brave Search' : 'Wikipedia'}. Matching runs in your browser.
+            </small>
+            <label className="studio-check">
+              <input type="checkbox" checked={approved} onChange={(e) => approve(e.target.checked)} />I have
+              permission to share this non-identifying search phrase.
+            </label>
+            <button
+              type="button"
+              className="secondary"
+              disabled={!approved || query.trim().length < 8}
+              onClick={check}
+            >
+              {pending ? 'Checking…' : 'Search and compare'}
+            </button>
+          </>
+        )}
+      </fieldset>
+      {error && <small role="alert">{error}</small>}
+      {matches && (
+        <p>
+          {matches.length
+            ? 'Compared ' + matches.length + ' source excerpts. Review each match in context.'
+            : 'No excerpts found. Try a shorter phrase.'}
+        </p>
+      )}
+      {matches?.map(({ source, common }, index) => (
+        <article className="studio-source" key={index}>
+          <a target="_blank" rel="noopener noreferrer" href={source.url}>
+            {source.title}
+          </a>
+          <strong>{common.length} shared four-word phrases</strong>
+          {common.length > 0 && (
+            <small>
+              {common
+                .slice(0, 3)
+                .map((phrase) => '“' + phrase + '”')
+                .join(', ')}
+            </small>
+          )}
+          <details>
+            <summary>Source excerpt</summary>
+            <p>{source.text}</p>
+          </details>
+        </article>
+      ))}
+    </details>
+  )
+}
+
+type CheckProps = { submissions: Submission[]; instructions: string; web?: boolean }
+function OverlapResults({ submissions: responses, instructions, web }: CheckProps) {
   const [minimum, setMinimum] = useState(40)
+  const [files, setFiles] = useState<Map<string, string>>()
+  const [busy, setBusy] = useState(false)
+  const [skipped, setSkipped] = useState<string[]>([])
+  const filesCount = responses.filter((s) => s.file).length
+  const submissions = useMemo(
+    () =>
+      files
+        ? responses.map((s) => {
+            const text = files.get(s.id + ':' + s.revision)
+            return text ? { ...s, details: (s.details + '\n' + text).trim() } : s
+          })
+        : responses,
+    [responses, files],
+  )
   const { pairs, eligible } = useMemo(() => compare(submissions, instructions), [submissions, instructions])
   const matches = pairs.filter((pair) => pair.score >= minimum)
+  async function scan() {
+    setBusy(true)
+    const map = new Map<string, string>()
+    const missing = []
+    let budget = 1000000
+    for (const s of responses) {
+      if (!s.file) continue
+      const label = s.studentName + ' · ' + s.file.name
+      if (budget <= 0) {
+        missing.push(label + ' (batch limit)')
+        continue
+      }
+      if (!/\.(txt|csv|docx|xlsx|pptx|pdf)$/i.test(s.file.name)) {
+        missing.push(label + ' (image)')
+        continue
+      }
+      try {
+        const { extract } = await import('./studio-text')
+        const text = (await extract(s.id)).slice(0, budget)
+        if (!text) throw new Error()
+        map.set(s.id + ':' + s.revision, text)
+        budget -= text.length
+      } catch {
+        missing.push(label + ' (unavailable or no readable text)')
+      }
+    }
+    setFiles(map)
+    setSkipped(missing)
+    setBusy(false)
+  }
   return (
     <div className="similarity-report">
       <p>
-        Compares typed text within this assignment only. Files and external sources are excluded. A match
-        requires human review and does not prove plagiarism.
+        Compare typed work and optional attachments. A match requires human review and does not prove
+        plagiarism.
       </p>
+      {!!filesCount && (
+        <>
+          <button type="button" className="secondary" onClick={scan} disabled={busy}>
+            {busy ? 'Reading files…' : files ? 'Recheck files' : 'Include files'}
+          </button>
+          <small>
+            Reads text locally from TXT, CSV, DOCX, PPTX, XLSX and text PDFs. Up to 40 PDF pages, 40,000
+            characters per file and one million per batch. Images and scans need manual review.
+          </small>
+          {files && (
+            <small role="status">
+              {responses.filter((s) => files.has(s.id + ':' + s.revision)).length} of {filesCount} files
+              included.
+            </small>
+          )}
+          {!!skipped.length && (
+            <details>
+              <summary>Skipped files ({skipped.length})</summary>
+              {skipped.map((reason, i) => (
+                <p key={i}>{reason}</p>
+              ))}
+            </details>
+          )}
+        </>
+      )}
+      <Sources web={web} instructions={instructions} submissions={submissions} />
       <small>
         {eligible} of {submissions.length} submissions qualify. Each needs eight words and three distinct
         four-word phrases beyond the instructions. Scores measure shared phrases as a percentage of the
@@ -107,7 +337,7 @@ function OverlapResults({ submissions, instructions }: { submissions: Submission
   )
 }
 
-export function SimilarityCheck(props: { submissions: Submission[]; instructions: string }) {
+export function SimilarityCheck(props: CheckProps) {
   const [active, show] = useState(false)
   return (
     <div>

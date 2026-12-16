@@ -44,7 +44,7 @@
     "test:workbooks": "node tests/workbooks.mjs",
     "test:settings": "node tests/settings.mjs",
     "test:office": "npm run test:analytics && npm run test:campus && npm run test:contact && npm run test:enrollment && npm run test:family && npm run test:online && npm run test:planner && npm run test:progress && npm run test:publications && npm run test:quizzes && npm run test:services && npm run test:workbooks && npm run test:settings",
-    "test:browser": "npm run test:flows && npm run test:transport && npm run test:admin && npm run test:portal && npm run test:office && npm run test:extended",
+    "test:browser": "npm run test:flows && npm run test:transport && npm run test:admin && npm run test:portal && npm run test:office && npm run test:extended && npm run test:integrations",
     "test:care": "node tests/care.mjs",
     "test:checkin": "node tests/checkin.mjs",
     "test:comparison": "node tests/comparison.mjs",
@@ -53,7 +53,17 @@
     "test:governance": "node tests/governance.mjs",
     "test:registry": "node tests/registry.mjs",
     "test:studentlife": "node tests/studentlife.mjs",
-    "test:extended": "npm run test:care && npm run test:checkin && npm run test:comparison && npm run test:connect && npm run test:faculty && npm run test:governance && npm run test:registry && npm run test:studentlife"
+    "test:extended": "npm run test:care && npm run test:checkin && npm run test:comparison && npm run test:connect && npm run test:faculty && npm run test:governance && npm run test:registry && npm run test:studentlife",
+    "test:dispatch": "node tests/dispatch.mjs",
+    "test:intake": "node tests/intake.mjs",
+    "test:mentor": "node tests/mentor.mjs",
+    "test:mobile": "node tests/mobile.mjs",
+    "test:security": "node tests/security.mjs",
+    "test:settlement": "node tests/settlement.mjs",
+    "test:showcase": "node tests/showcase.mjs",
+    "test:studio": "node tests/studio.mjs",
+    "test:treasury": "node tests/treasury.mjs",
+    "test:integrations": "npm run test:dispatch && npm run test:intake && npm run test:mentor && npm run test:mobile && npm run test:security && npm run test:settlement && npm run test:showcase && npm run test:studio && npm run test:treasury"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5.3.1",
@@ -64,10 +74,12 @@
     "fflate": "0.8.4",
     "jsqr": "1.4.0",
     "lucide-react": "^1.91.0",
+    "pdfjs-dist": "5.7.284",
     "qrcode.react": "4.2.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "read-excel-file": "9.3.28",
+    "web-push": "3.6.7",
     "write-excel-file": "4.1.17"
   },
   "devDependencies": {

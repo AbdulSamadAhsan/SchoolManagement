@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUpRight, BusFront, MapPin, RefreshCw, Radio, Square } from 'lucide-react'
 import { request, serverTime, type Actions } from './model'
+import { StopAlerts } from './dispatch-stop'
 import { Empty, Modal } from './ui'
 
 export interface Bus {
@@ -38,9 +39,20 @@ function release(url: string, lease: string) {
     body: JSON.stringify({ action: 'stop', lease }),
   })
 }
-function LiveBus({ bus, admin, lock }: { bus: Bus; admin: boolean; lock: (active: boolean) => void }) {
+function LiveBus({
+  bus,
+  admin,
+  lock,
+  actions,
+}: {
+  actions: Actions
+  bus: Bus
+  admin: boolean
+  lock: (active: boolean) => void
+}) {
   const url = 'tracking/' + bus.id
   const [snapshot, setSnapshot] = useState<Snapshot>()
+  const [events, setEvents] = useState<NonNullable<Actions['school']['dispatch']>['events']>()
   const [error, setError] = useState('')
   const [fetchError, setFetchError] = useState('')
   const [confirmed, prompt] = useState(false)
@@ -111,7 +123,7 @@ function LiveBus({ bus, admin, lock }: { bus: Bus; admin: boolean; lock: (active
         const action = active.sent ? 'update' : 'start'
         active.sent = true
         try {
-          await request(
+          const response = await request<Actions['school']>(
             url,
             {
               action,
@@ -129,6 +141,7 @@ function LiveBus({ bus, admin, lock }: { bus: Bus; admin: boolean; lock: (active
             void release(url, active.lease).catch(() => {})
             return
           }
+          setEvents(response.dispatch?.events)
           void refresh()
           active.timer = window.setTimeout(() => capture(active), interval)
         } catch (e) {
@@ -293,6 +306,9 @@ function LiveBus({ bus, admin, lock }: { bus: Bus; admin: boolean; lock: (active
           Updates about every 15 seconds. Locations expire after 75 seconds without a new reading.
         </small>
       </div>
+      {admin && actions.school.dispatch && (
+        <StopAlerts {...actions} routeId={bus.id} fix={fix} latest={events} />
+      )}
       {confirmed && (
         <Modal title="Share bus location" close={() => prompt(false)}>
           <div className="form-body">
@@ -319,7 +335,8 @@ function LiveBus({ bus, admin, lock }: { bus: Bus; admin: boolean; lock: (active
   )
 }
 
-export function Tracking({ school }: Actions) {
+export function Tracking(actions: Actions) {
+  const { school } = actions
   const admin = school.user.role === 'admin'
   const buses = school.connect?.buses || []
   const [selected, select] = useState('')
@@ -329,6 +346,11 @@ export function Tracking({ school }: Actions) {
     <>
       <div className="page-head">
         <h1>Bus tracking</h1>
+        {!admin && school.dispatch && (
+          <a href="#dispatch" className="secondary">
+            Manage bus alerts
+          </a>
+        )}
       </div>
       <section className="panel connect-panel">
         <div className="connect-toolbar">
@@ -349,7 +371,7 @@ export function Tracking({ school }: Actions) {
           )}
         </div>
         {bus ? (
-          <LiveBus key={bus.id} bus={bus} admin={admin} lock={lock} />
+          <LiveBus actions={actions} key={bus.id} bus={bus} admin={admin} lock={lock} />
         ) : (
           <Empty
             title="No bus routes"

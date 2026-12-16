@@ -32,6 +32,7 @@ interface Quiz {
   revision: number
   status: 'draft' | 'open' | 'closed' | 'released'
   closed: boolean
+  shuffle?: boolean
   count: number
   total: number
   attempts: Attempt[]
@@ -64,6 +65,7 @@ function QuizEditor({ school, write, close, quiz }: Controls & { quiz?: Quiz }) 
         subjectId,
         sessionId: session.id,
         questions,
+        shuffle: form.get('order') === 'random',
         revision: quiz?.revision,
       },
       quiz ? 'PATCH' : 'POST',
@@ -119,6 +121,14 @@ function QuizEditor({ school, write, close, quiz }: Controls & { quiz?: Quiz }) 
             defaultValue={quiz?.dueDate ?? ''}
           />
           <small>Submissions close at the end of this day in UTC. Leave blank to close manually.</small>
+        </label>
+        <label>
+          Question order
+          <select name="order" defaultValue={quiz?.shuffle ? 'random' : 'fixed'}>
+            <option value="fixed">As written</option>
+            <option value="random">Shuffle automatically for each student</option>
+          </select>
+          <small>Each student keeps the same order when reopening the quiz.</small>
         </label>
         {questions.map((question, i) => {
           const { choices, correct, points } = question
@@ -283,6 +293,7 @@ function Review({ quiz, close, teacher }: { quiz: Quiz; close: () => void; teach
           <h3>{quiz.title}</h3>
           <small>
             {quiz.subjectName} · {quiz.className}
+            {quiz.shuffle ? ' · Shuffled' : ''}
           </small>
         </div>
         {teacher && quiz.attempts.length > 0 && (

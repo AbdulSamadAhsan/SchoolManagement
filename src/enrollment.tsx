@@ -1,3 +1,4 @@
+import { DocumentReview, type AdmissionDocument } from './intake'
 import { useState, type ReactNode } from 'react'
 import { ArrowRight, ArrowUpRight, Ellipsis, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { compare, serverTime, type Actions, type School } from './model'
@@ -10,6 +11,7 @@ const statuses = { pending: 'Pending', enrolled: 'Enrolled', declined: 'Declined
 interface Applicant {
   id: string
   receipt: string | null
+  documents?: AdmissionDocument[]
   guardianEmail: string | null
   sessionId: string
   classId: string | null
@@ -221,9 +223,11 @@ function ApplicationReview({
   write,
   close,
   open,
-  applicant: a,
+  applicant,
 }: DialogProps & { applicant: Applicant }) {
+  const a = school.admissions?.find((row) => row.id === applicant.id) || applicant
   const pending = a.status === 'pending'
+  const unverified = a.documents?.some((doc) => doc.status !== 'verified')
   const [decision, setDecision] = useState(a.status === 'declined' ? 'reopen' : '')
   const student = school.students.find((s) => s.id === a.studentId)
   const details = (
@@ -286,6 +290,7 @@ function ApplicationReview({
           </>
         )}
       </dl>
+      {!!a.documents?.length && <DocumentReview documents={a.documents} write={write} pending={pending} />}
     </div>
   )
   const submit =
@@ -317,7 +322,7 @@ function ApplicationReview({
         <SubmitForm
           close={close}
           submit={submit}
-          disabled={!decision}
+          disabled={!decision || (decision === 'enroll' && unverified)}
           danger={decision === 'decline'}
           onSave={async (data) => {
             await write(
@@ -339,7 +344,9 @@ function ApplicationReview({
               Decision
               <select required data-focus value={decision} onChange={(e) => setDecision(e.target.value)}>
                 <option value="">Choose a decision</option>
-                <option value="enroll">Accept and enroll</option>
+                <option value="enroll" disabled={unverified}>
+                  Accept and enroll
+                </option>
                 <option value="decline">Decline</option>
               </select>
             </label>
@@ -459,6 +466,12 @@ export function Admissions(actions: Actions) {
                 {a.id} · {displayTime(a.appliedAt)}
               </small>
               {a.receipt && <small>Online · {a.receipt}</small>}
+              {!!a.documents?.length && (
+                <small>
+                  Documents verified · {a.documents.filter((d) => d.status === 'verified').length}/
+                  {a.documents.length}
+                </small>
+              )}
             </div>
             <div>
               <span>{className(school, a.classId)}</span>
@@ -516,6 +529,7 @@ export function Admissions(actions: Actions) {
         <Modal title="Delete application" close={close}>
           <SubmitForm
             submit="Delete application"
+            disabled={!!dialog.applicant.documents?.length}
             danger
             close={close}
             onSave={async () => {
@@ -529,7 +543,13 @@ export function Admissions(actions: Actions) {
             }}
           >
             <p>
-              Delete the pending application for <b>{dialog.applicant.name}</b>? This cannot be undone.
+              {dialog.applicant.documents?.length ? (
+                'Open Review and remove all documents before deleting this application.'
+              ) : (
+                <>
+                  Delete the pending application for <b>{dialog.applicant.name}</b>? This cannot be undone.
+                </>
+              )}
             </p>
           </SubmitForm>
         </Modal>

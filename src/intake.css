@@ -1,0 +1,65 @@
+.intake-upload {
+  display: grid;
+  align-items: start;
+  gap: 12px;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px;
+}
+.intake-upload > small {
+  grid-column: 1 / -1;
+}
+.intake-upload label,
+.intake-upload input {
+  min-width: 0;
+  max-width: 100%;
+}
+.intake-upload input[type='file'] {
+  padding: 8px;
+  height: auto;
+}
+.intake-return {
+  margin-bottom: 12px;
+}
+.reg-hero .intake-track {
+  margin: 12px 0 0;
+  display: flex;
+}
+.reg-application .intake-track {
+  margin-top: 12px;
+}
+.intake-status,
+.intake-review,
+.intake-list {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.intake-review,
+.intake-status {
+  background: var(--faint);
+  padding: 14px;
+  border-radius: 12px;
+}
+.intake-row,
+.intake-status span {
+  display: flex;
+  align-items: center;
+  gap: 8px 14px;
+  flex-wrap: wrap;
+}
+.intake-row > small,
+.intake-row > span {
+  margin-left: auto;
+}
+.intake-row .text-btn.danger {
+  color: #a03536;
+}
+@media (max-width: 540px) {
+  .intake-upload {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

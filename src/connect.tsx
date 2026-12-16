@@ -1,3 +1,12 @@
+import {
+  VideoDrafts,
+  VideoInput,
+  VideoPlayer,
+  videoSize,
+  withVideo,
+  type Clip,
+  type PrivateVideo,
+} from './studio-video'
 import { useEffect, useState } from 'react'
 import {
   ArrowUpRight,
@@ -28,6 +37,7 @@ type Lesson = Audience & {
   endsAt: string
   room: string
   recording: string
+  video?: PrivateVideo
   teacher: string
   revision: number
 }
@@ -174,35 +184,44 @@ function LessonForm({
 }) {
   const { lesson, kind } = dialog
   const live = kind === 'live'
+  const [clip, setClip] = useState<Clip>(lesson?.video ? 'retain' : undefined)
+  const [progress, setProgress] = useState<number>()
   const duration = lesson && live ? (Date.parse(lesson.endsAt) - Date.parse(lesson.startsAt)) / 60000 : 45
   const heading = lesson ? 'Edit lesson' : live ? 'Schedule class' : 'Add recording'
   return (
-    <Modal close={close} title={heading}>
+    <Modal
+      close={progress === undefined ? close : (event?: { preventDefault(): void }) => event?.preventDefault()}
+      title={heading}
+    >
       <SubmitForm
-        close={close}
+        disabled={clip === 'empty'}
+        close={progress === undefined ? close : undefined}
         submit={lesson ? 'Save changes' : live ? 'Schedule class' : 'Publish recording'}
         onSave={async (data) => {
           const [classId, subjectId] = (lesson ? key(lesson) : String(data.get('group'))).split('/')
-          await write(
-            lesson ? 'lessons/' + lesson.id : 'lessons',
-            {
-              sessionId,
-              classId,
-              subjectId,
-              kind,
-              revision: lesson?.revision,
-              title: data.get('title'),
-              notes: data.get('notes'),
-              recording: String(data.get('recording') || '').trim(),
-              ...(live && {
-                startsAt: new Date(String(data.get('start'))).toISOString(),
-                minutes: Number(data.get('minutes')),
-                room: String(data.get('room') || '').trim(),
-              }),
-            },
-            lesson ? 'PATCH' : 'POST',
-            lesson ? 'Lesson updated' : live ? 'Class scheduled' : 'Recording published',
-          )
+          await withVideo(clip, lesson?.video, String(data.get('title')), setProgress, async (videoId) => {
+            await write(
+              lesson ? 'lessons/' + lesson.id : 'lessons',
+              {
+                sessionId,
+                classId,
+                subjectId,
+                kind,
+                revision: lesson?.revision,
+                title: data.get('title'),
+                notes: data.get('notes'),
+                videoId,
+                recording: String(data.get('recording') || '').trim(),
+                ...(live && {
+                  startsAt: new Date(String(data.get('start'))).toISOString(),
+                  minutes: Number(data.get('minutes')),
+                  room: String(data.get('room') || '').trim(),
+                }),
+              },
+              lesson ? 'PATCH' : 'POST',
+              lesson ? 'Lesson updated' : live ? 'Class scheduled' : 'Recording published',
+            )
+          })
           close()
         }}
       >
@@ -244,18 +263,14 @@ function LessonForm({
             </label>
           </>
         )}
-        <label>
-          Recording link{live ? ' (optional)' : ''}
-          <input
-            name="recording"
-            type="url"
-            maxLength={1800}
-            required={!live}
-            defaultValue={lesson?.recording}
-            placeholder="https://…"
-          />
-          <small>Use a school-approved HTTPS link. Direct MP4 and WebM links support playback here.</small>
-        </label>
+        <VideoInput
+          original={lesson?.video}
+          live={live}
+          recording={lesson?.recording}
+          clip={clip}
+          setClip={setClip}
+          progress={progress}
+        />
         <label>
           Description (optional)
           <input name="notes" defaultValue={lesson?.notes} maxLength={400} />
@@ -301,7 +316,7 @@ export function Classroom({ school, write, refresh }: Props) {
   const now = serverTime()
   const rows = lessons.filter(
     (l) =>
-      (recordings ? l.recording : l.startsAt) &&
+      (recordings ? l.recording || l.video : l.startsAt) &&
       (!selected || key(l) === selected) &&
       l.title.toLowerCase().includes(query.trim().toLowerCase()),
   )
@@ -312,7 +327,7 @@ export function Classroom({ school, write, refresh }: Props) {
       if (old !== other) return old ? 1 : -1
       return (old ? -1 : 1) * a.startsAt.localeCompare(b.startsAt)
     })
-  const current = lessons.find((l) => l.id === play && l.recording)
+  const current = lessons.find((l) => l.id === play && (l.recording || l.video))
   return (
     <>
       <div className="page-head connect-heading">
@@ -350,8 +365,9 @@ export function Classroom({ school, write, refresh }: Props) {
           <Filters groups={groups} selected={selected} onSelect={select} query={query} search={search} />
         </div>
         <small className="connect-hint">
-          {session?.name} · Times shown in {zone}. Meeting and video links open external services.
+          {session?.name} · Times shown in {zone}. External meeting and video links open their hosting sites.
         </small>
+        {teacher && !groups.length && <VideoDrafts />}
         {rows.map((l) => {
           const group = groups.find((g) => key(g) === key(l))
           const ended = Date.parse(l.endsAt) <= now
@@ -374,6 +390,7 @@ export function Classroom({ school, write, refresh }: Props) {
                     {ended ? 'Ended' : live ? 'Live now' : 'Upcoming'}
                   </small>
                 )}
+                {l.video && <small>Private class video · {videoSize(l.video.size)}</small>}
                 {l.recording && <small>Recording on {new URL(l.recording).hostname}</small>}
                 {!recordings && join && <small>Meeting on {new URL(l.room).hostname}</small>}
               </div>
@@ -383,7 +400,7 @@ export function Classroom({ school, write, refresh }: Props) {
                     Join class <ArrowUpRight size={16} />
                   </a>
                 )}
-                {l.recording && (
+                {(l.recording || l.video) && (
                   <button className="secondary" onClick={() => setPlay(l.id)}>
                     Watch
                   </button>
@@ -431,7 +448,16 @@ export function Classroom({ school, write, refresh }: Props) {
           close={() => open(undefined)}
         />
       )}
-      {current && <Player lesson={current} close={() => setPlay('')} />}
+      {current?.video ? (
+        <VideoPlayer
+          key={current.video.id}
+          video={current.video}
+          title={current.title}
+          close={() => setPlay('')}
+        />
+      ) : (
+        current && <Player lesson={current} close={() => setPlay('')} />
+      )}
       {remove && (
         <Modal title="Remove lesson" close={() => setRemove(undefined)}>
           <SubmitForm
@@ -443,7 +469,10 @@ export function Classroom({ school, write, refresh }: Props) {
               setRemove(undefined)
             }}
           >
-            <p>Remove {remove.title} and its links from the class?</p>
+            <p>
+              Remove {remove.title} and its links from the class?
+              {remove.video && ' Its private video will be deleted permanently.'}
+            </p>
           </SubmitForm>
         </Modal>
       )}

@@ -67,7 +67,19 @@ function log(db, actor, path, method, input, created, outcome) {
             : method === 'PATCH'
               ? 'update'
               : 'save'
-  const changes = ['login', 'logout', 'tracking', 'chat', 'messages', 'apply'].includes(resource)
+  const changes = [
+    'login',
+    'logout',
+    'tracking',
+    'chat',
+    'messages',
+    'apply',
+    'security',
+    'coach',
+    'webcheck',
+    'lectures',
+    'dispatch',
+  ].includes(resource)
     ? ''
     : Object.keys(input)
         .filter((k) => keys.has(k))
@@ -90,7 +102,14 @@ function log(db, actor, path, method, input, created, outcome) {
 }
 
 export async function trace(db, actor, path, method, input, run) {
-  if (method === 'GET' || path === '/api/audit') return run()
+  if (
+    method === 'GET' ||
+    path === '/api/audit' ||
+    (path === '/api/security' && input.action === 'status') ||
+    (path === '/api/showcase' && input.action === 'list') ||
+    (path === '/api/lectures' && ['read', 'part', 'list'].includes(input.action))
+  )
+    return run()
   const created = []
   return scope.run(created, async () => {
     let result

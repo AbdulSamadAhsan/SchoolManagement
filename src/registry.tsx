@@ -652,6 +652,9 @@ export function Branches(props: Actions) {
                 </small>
               </div>
               <div className="reg-buttons">
+                <button className="text-btn" onClick={() => props.navigate('access')}>
+                  Staff access
+                </button>
                 <button className="text-btn" onClick={() => setDialog({ mode: 'edit', branch: active })}>
                   <Pencil size={16} />
                   Edit branch

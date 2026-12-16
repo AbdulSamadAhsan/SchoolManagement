@@ -1,3 +1,7 @@
+import type { StudioState } from './studio'
+import type { TreasuryState } from './treasury'
+import type { MentorState } from './mentor'
+import type { DispatchState } from './dispatch'
 import type { RegistryState } from './registry'
 import type { ConnectState } from './connect'
 import type { StudentlifeState } from './studentlife'
@@ -7,6 +11,13 @@ import type { CareState } from './care'
 import type { GovernanceState } from './governance'
 import {
   ArrowRightLeft,
+  WalletCards,
+  CalendarCheck,
+  FolderDown,
+  ChartPie,
+  Sparkles,
+  Compass,
+  Smartphone,
   Building2,
   CalendarCog,
   FileCheck2,
@@ -73,7 +84,7 @@ import type { Period } from './timetable'
 import type { TeacherAttendanceRecord, PayrollRecord } from './staff'
 import type { SchoolEvent } from './calendar'
 import type { LibraryBook, BookLoan, InventoryItem } from './resources'
-import { BadgeCheck, Banknote, Boxes, CalendarCheck, FileChartColumn, IdCard, LibraryBig } from 'lucide-react'
+import { BadgeCheck, Banknote, Boxes, FileChartColumn, IdCard, LibraryBig } from 'lucide-react'
 import {
   ArrowLeftRight,
   CalendarClock,
@@ -138,6 +149,62 @@ export const portalPages = {
 export type PortalPage = keyof typeof portalPages
 export const isPortalPage = (page: string): page is PortalPage => Object.hasOwn(portalPages, page)
 export const officePages = {
+  mentor: {
+    title: 'Study assistant',
+    icon: Sparkles,
+    roles: ['student'],
+    keywords: 'AI tutor personal academic goals study help',
+  },
+  careers: {
+    title: 'Career guidance',
+    icon: Compass,
+    roles: ['student', 'teacher'],
+    keywords: 'career counseling goals counselor guidance',
+  },
+  dispatch: {
+    title: 'Notification center',
+    icon: BellRing,
+    roles: ['admin', 'teacher', 'student', 'parent'],
+    keywords:
+      'preferences automatic assignments deadlines homework email push notifications bus pickup drop off weekly monthly summary reports',
+  },
+  budgets: {
+    title: 'Financial budgets',
+    icon: ChartPie,
+    roles: ['admin'],
+    keywords: 'budget planning estimated actual cost income expense allocation',
+  },
+  payouts: {
+    title: 'Payroll transfers',
+    icon: CalendarCheck,
+    roles: ['admin'],
+    keywords: 'automatic payroll payouts bank salary transfers schedule',
+  },
+  wallet: {
+    title: 'Student wallet',
+    icon: WalletCards,
+    roles: ['admin', 'student'],
+    keywords: 'student digital wallet funds balance fee payment',
+  },
+  security: {
+    title: 'Sign-in security',
+    icon: ShieldCheck,
+    roles: ['admin', 'teacher', 'student', 'parent'],
+    keywords: 'two factor authentication 2fa passcode OTP password recovery codes',
+  },
+  offline: {
+    title: 'Offline library',
+    icon: FolderDown,
+    roles: ['student'],
+    keywords: 'offline learning study materials download offline library device',
+  },
+  mobile: {
+    title: 'Mobile app',
+    icon: Smartphone,
+    roles: ['admin', 'teacher', 'student', 'parent'],
+    keywords: 'install parent app mobile phone Android iPhone iOS PWA',
+  },
+
   site: {
     title: 'School website',
     icon: Globe2,
@@ -167,13 +234,13 @@ export const officePages = {
     icon: Medal,
     roles: ['admin', 'student', 'teacher'],
     keywords:
-      'personal study planner digital portfolio scholarship application extracurricular activity registration clubs achievement badges rewards library book reservations',
+      'personal study planner digital portfolio share public link scholarship application extracurricular activity registration clubs achievement badges rewards library book reservations',
   },
   classroom: {
     title: 'Online classes',
     icon: Video,
     roles: ['teacher', 'student'],
-    keywords: 'live video virtual classes recorded lectures recording',
+    keywords: 'live video virtual classes recorded lectures recording upload',
   },
   forum: {
     title: 'Discussion forum',
@@ -191,7 +258,7 @@ export const officePages = {
     title: 'Question bank',
     icon: ListChecks,
     roles: ['teacher'],
-    keywords: 'exam questions management answers',
+    keywords: 'exam questions management answers AI generation',
   },
   papers: {
     title: 'Question papers',
@@ -288,7 +355,7 @@ export const officePages = {
     title: 'Admissions',
     icon: UserRoundPlus,
     roles: ['admin'],
-    keywords: 'admission applications enrollment students',
+    keywords: 'admission applications enrollment students document upload tracking status',
   },
   promotions: {
     title: 'Promotions',
@@ -331,7 +398,8 @@ export const officePages = {
     title: 'Online payments',
     icon: CreditCard,
     roles: ['admin', 'student', 'parent'],
-    keywords: 'pay fees stripe checkout bank transfer receipt',
+    keywords:
+      'pay fees stripe checkout bank transfer receipt reconciliation refunds recurring automatic autopay',
   },
   reminders: {
     title: 'Fee reminders',
@@ -379,7 +447,7 @@ export const officePages = {
     title: 'Online quizzes',
     icon: NotepadText,
     roles: ['teacher', 'student', 'parent'],
-    keywords: 'online exams tests marks results',
+    keywords: 'online exams tests marks results randomization shuffle',
   },
   updates: {
     title: 'Class updates',
@@ -403,7 +471,7 @@ export const officePages = {
     title: 'Parent meetings',
     icon: UsersRound,
     roles: ['teacher', 'parent'],
-    keywords: 'teacher appointment schedule conference',
+    keywords: 'teacher video call appointment schedule conference',
   },
 }
 export type OfficePage = keyof typeof officePages
@@ -441,8 +509,8 @@ export const adminGroups: { title: string; pages: Exclude<Page, 'activity'>[] }[
       'certificates',
     ],
   },
-  { title: 'Staff', pages: ['staffattendance', 'payroll', 'leave', 'recruitment', 'substitutes'] },
-  { title: 'Finance', pages: ['fees', 'online', 'reminders', 'finance', 'approvals'] },
+  { title: 'Staff', pages: ['staffattendance', 'payroll', 'payouts', 'leave', 'recruitment', 'substitutes'] },
+  { title: 'Finance', pages: ['fees', 'online', 'reminders', 'finance', 'approvals', 'budgets', 'wallet'] },
   {
     title: 'Campus',
     pages: ['branches', 'transport', 'tracking', 'library', 'inventory', 'hostel', 'visitors', 'studentlife'],
@@ -450,7 +518,18 @@ export const adminGroups: { title: string; pages: Exclude<Page, 'activity'>[] }[
   { title: 'Family support', pages: ['concerns', 'consents', 'alerts', 'safety'] },
   {
     title: 'Administration',
-    pages: ['notices', 'analytics', 'excel', 'branding', 'site', 'access', 'audit'],
+    pages: [
+      'notices',
+      'analytics',
+      'excel',
+      'branding',
+      'site',
+      'access',
+      'audit',
+      'dispatch',
+      'security',
+      'mobile',
+    ],
   },
 ]
 
@@ -559,6 +638,10 @@ export interface State
     CheckinState,
     FacultyState,
     CareState,
+    StudioState,
+    TreasuryState,
+    MentorState,
+    DispatchState,
     GovernanceState {
   branding?: Branding
   familyWork?: { studentId: string; coursework: Coursework[]; submissions: Submission[] }[]
@@ -664,7 +747,7 @@ export function schoolYear(school: School) {
   return school.academicSessions?.find((s) => s.active)?.name || school.activeSessionName || academicYear
 }
 export function accessible(user: User, kind: Page) {
-  if (user.pages) return kind === 'dashboard' || user.pages.includes(kind)
+  if (user.pages) return ['security', 'mobile', 'dashboard'].includes(kind) || user.pages.includes(kind)
   if (isOfficePage(kind)) return officePages[kind].roles.includes(user.role)
   if (isPortalPage(kind)) return portalPages[kind].roles.includes(user.role)
   if (isManagementPage(kind) || kind === 'activity' || kind === 'parents' || kind === 'teachers')

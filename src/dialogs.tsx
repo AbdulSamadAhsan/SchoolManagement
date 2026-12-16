@@ -189,7 +189,7 @@ function SearchDialog({ school, open, navigate }: Actions) {
           messages: 'parent teacher conversations chat messages',
           marks: 'exam grades scores marks',
           materials: 'study materials download upload files',
-          homework: 'homework and assignments submit upload work comparison plagiarism detection',
+          homework: 'homework and assignments submit upload work comparison plagiarism detection rubrics grading',
           myattendance: 'attendance history',
           register: 'mark student attendance register',
           schedule: 'class timetable schedule',

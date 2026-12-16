@@ -1,8 +1,20 @@
+import { Offline } from './offline'
+import { Mobile } from './mobile'
 import { lazy, Suspense } from 'react'
 import type { Actions, OfficePage } from './model'
 import { Leave } from './leave'
 import { Diary } from './coursework'
 const views = {
+  mentor: lazy(() => import('./mentor').then((m) => ({ default: m.Mentor }))),
+  careers: lazy(() => import('./mentor').then((m) => ({ default: m.Careers }))),
+  budgets: lazy(() => import('./treasury').then((m) => ({ default: m.Budgets }))),
+  payouts: lazy(() => import('./treasury').then((m) => ({ default: m.Payouts }))),
+  wallet: lazy(() => import('./treasury').then((m) => ({ default: m.Wallet }))),
+  dispatch: lazy(() => import('./dispatch').then((m) => ({ default: m.Dispatch }))),
+  security: lazy(() => import('./security').then((m) => ({ default: m.Security }))),
+  offline: Offline,
+  mobile: Mobile,
+
   site: lazy(() => import('./registry').then((m) => ({ default: m.SiteEditor }))),
   transfers: lazy(() => import('./registry').then((m) => ({ default: m.Transfers }))),
   alumni: lazy(() => import('./registry').then((m) => ({ default: m.Alumni }))),

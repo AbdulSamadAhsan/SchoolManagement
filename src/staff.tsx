@@ -370,7 +370,13 @@ export function Payroll(props: ManagementProps) {
   return <MonthlyPayroll key={props.session.id} {...props} />
 }
 
-function MonthlyPayroll({ school, session, write, open }: ManagementProps) {
+function MonthlyPayroll({ school, session, write, open, navigate }: ManagementProps) {
+  const transfers = school.treasury?.payouts
+  const reserved = new Set(
+    (transfers?.items || [])
+      .filter((s) => s.status === 'Scheduled' || s.status === 'Review')
+      .map((s) => s.slipId),
+  )
   const [month, setMonth] = useState(() => defaultDate(session).slice(0, 7))
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('')
@@ -422,6 +428,11 @@ function MonthlyPayroll({ school, session, write, open }: ManagementProps) {
           <span>
             {slips.length} of {teachers.length} payslips created
           </span>
+        )}
+        {transfers && (
+          <button className="secondary" onClick={() => navigate('payouts')}>
+            Payroll transfers
+          </button>
         )}
         <button className="primary" disabled={!validMonth || !available.length} onClick={create}>
           <Plus />
@@ -487,14 +498,14 @@ function MonthlyPayroll({ school, session, write, open }: ManagementProps) {
                     </div>
                     <b className="staff-pay-value">{display(slip.netMinor)}</b>
                     <span className={'staff-badge tone ' + (slip.paidOn ? 'mint' : 'yellow')}>
-                      {firstLetter(slip.status)}
+                      {reserved.has(slip.id) ? 'Reserved' : firstLetter(slip.status)}
                     </span>
                     <Popup label={'Actions for ' + slip.teacher.name} trigger={<Ellipsis size={20} />}>
                       <button onClick={() => setDialog({ view: 'view', slip })}>
                         <ReceiptText />
                         View payslip
                       </button>
-                      {!slip.paidOn && (
+                      {!slip.paidOn && !reserved.has(slip.id) && (
                         <>
                           <button onClick={() => setDialog({ view: 'pay', slip })}>
                             <Banknote />
@@ -530,7 +541,9 @@ function MonthlyPayroll({ school, session, write, open }: ManagementProps) {
             {...{ session, write, close, reset }}
             view={dialog.view}
             slip={dialog.slip}
-            pay={() => setDialog({ view: 'pay', slip: dialog.slip })}
+            pay={
+              reserved.has(dialog.slip.id) ? undefined : () => setDialog({ view: 'pay', slip: dialog.slip })
+            }
           />
         ))}
     </>
@@ -685,7 +698,7 @@ function PayDetails({
   slip,
   view,
   pay,
-}: DialogProps & { slip: Slip; view: 'view' | 'pay' | 'delete'; pay: () => void }) {
+}: DialogProps & { slip: Slip; view: 'view' | 'pay' | 'delete'; pay?: () => void }) {
   const data = { sessionId: session.id, revision: slip.revision }
   const path = 'payroll/' + slip.id
   const month = monthName(slip.month)

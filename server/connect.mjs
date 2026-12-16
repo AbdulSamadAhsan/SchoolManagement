@@ -1,3 +1,4 @@
+import { changeVideo, videoForLesson } from './studio-video.mjs'
 import { randomUUID } from 'node:crypto'
 import { nextId, transaction } from './database.mjs'
 import { field, RequestError } from './validation.mjs'
@@ -107,6 +108,7 @@ function readClasses(db, user) {
     .filter(can)
     .map(({ room, teacherId, ...lesson }) => ({
       ...lesson,
+      ...videoForLesson(db, lesson.id),
       room:
         teacher || (Date.parse(lesson.startsAt) - 600000 <= now && Date.parse(lesson.endsAt) > now)
           ? room
@@ -290,7 +292,7 @@ function changeGuard(row, input) {
     throw new RequestError('This item changed. Refresh before continuing.', 409)
 }
 
-function lesson(db, user, method, id, input) {
+function lesson(db, user, method, id, input, files) {
   if (user.role !== 'teacher') denied()
   const ctx = access(db, user)
   const existing = id && db.prepare('SELECT * FROM live_lessons WHERE id=? AND teacherId=?').get(id, user.id)
@@ -298,6 +300,7 @@ function lesson(db, user, method, id, input) {
     if (!existing || !ctx.can(existing)) unavailable()
     changeGuard(existing, input)
     if (method === 'DELETE') {
+      changeVideo(db, files, user, id, null)
       db.prepare('DELETE FROM live_lessons WHERE id=?').run(id)
       return
     }
@@ -309,6 +312,12 @@ function lesson(db, user, method, id, input) {
   const title = field(input.title, 'Title', true)
   const notes = field(input.notes, 'Description', false, 400)
   const recording = input.recording ? secureLink(input.recording) : ''
+  const videoId = Object.hasOwn(input, 'videoId')
+    ? field(input.videoId, 'Video')
+    : existing && !recording
+      ? videoForLesson(db, id).video?.id
+      : ''
+  if (recording && videoId) throw new RequestError('Choose a single recording or external link.')
   let startsAt = '',
     endsAt = '',
     room = ''
@@ -334,14 +343,16 @@ function lesson(db, user, method, id, input) {
         .get(sessionId, user.id, id || '', endsAt, startsAt)
     )
       throw new RequestError('You already have a class at this time.', 409)
-  } else if (input.kind !== 'recording' || !recording) throw new RequestError('Add a recording link.')
+  } else if (input.kind !== 'recording' || (!recording && !videoId))
+    throw new RequestError('Add a recording or a link.')
   if (existing) {
     db.prepare(
       `UPDATE live_lessons SET title=?,notes=?,startsAt=?,endsAt=?,room=?,recording=?,revision=revision+1 WHERE id=?`,
     ).run(title, notes, startsAt, endsAt, room, recording, id)
   } else {
+    id = nextId(db, 'lesson')
     db.prepare('INSERT INTO live_lessons VALUES (?,?,?,?,?,?,?,?,?,?,?,1)').run(
-      nextId(db, 'lesson'),
+      id,
       sessionId,
       user.id,
       classId,
@@ -354,6 +365,7 @@ function lesson(db, user, method, id, input) {
       recording,
     )
   }
+  changeVideo(db, files, user, id, videoId)
 }
 
 function body(input) {
@@ -418,9 +430,9 @@ function discuss(db, user, method, collection, id, input) {
   } else denied()
 }
 
-export function edit(db, user, method, collection, id, input) {
+export function edit(db, user, method, collection, id, input, req, files) {
   return transaction(db, () => {
-    if (collection === 'lessons') return lesson(db, user, method, id, input)
+    if (collection === 'lessons') return lesson(db, user, method, id, input, files)
     if (collection === 'discussions' || collection === 'replies')
       return discuss(db, user, method, collection, id, input)
     if (collection === 'tracking') return track(db, user, method, id, input)

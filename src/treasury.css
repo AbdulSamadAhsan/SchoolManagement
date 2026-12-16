@@ -1,0 +1,122 @@
+.treasury .page-head,
+.treasury .panel-head,
+.treasury-actions,
+.treasury-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  min-width: 0;
+}
+.treasury select,
+.treasury .page-head select {
+  width: auto;
+  max-width: 100%;
+}
+.treasury .panel-head {
+  padding: 20px 24px;
+}
+.treasury-actions {
+  gap: 9px;
+}
+.treasury > .panel + .panel,
+.treasury-metrics + .panel {
+  margin-top: 20px;
+}
+.treasury-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+.treasury-metrics .panel {
+  padding: 20px 24px;
+}
+.treasury {
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.treasury small,
+.treasury-detail {
+  color: var(--sub);
+  display: block;
+  font-size: 13px;
+  font-weight: 430;
+}
+.treasury strong {
+  display: block;
+  font-size: clamp(21px, 2vw, 26px);
+  font-family: var(--display);
+  margin: 3px 0 4px;
+}
+.treasury-row {
+  padding: 18px 24px;
+}
+.treasury-row:not(.panel),
+.treasury-detail {
+  border-top: 1px solid var(--line);
+}
+.treasury-description,
+.treasury-progress {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.treasury-progress progress {
+  width: 100%;
+  display: block;
+  height: 10px;
+  margin: 6px 0;
+  accent-color: var(--green);
+}
+.treasury .credit {
+  color: var(--green);
+}
+.treasury .warning {
+  color: #a44326;
+  accent-color: #c5552c;
+}
+.treasury-status {
+  font-weight: 600;
+  padding: 5px 11px;
+  border-radius: 16px;
+  font-size: 13px;
+}
+.treasury-detail {
+  padding: 16px 24px;
+}
+.form-body label.treasury-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  cursor: pointer;
+}
+.form-body label.treasury-check > input,
+.treasury-row input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  margin: 1px 0 0;
+  flex-shrink: 0;
+  accent-color: var(--green);
+}
+.treasury-row input[type='checkbox']:focus-visible,
+.form-body label.treasury-check > input:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 3px;
+}
+@media (max-width: 740px) {
+  .treasury-metrics {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .treasury-row,
+  .treasury .panel-head,
+  .treasury-detail,
+  .treasury-metrics .panel {
+    padding: 16px;
+  }
+  .treasury-description {
+    flex-basis: 155px;
+  }
+  .treasury .page-head {
+    align-items: flex-start;
+  }
+}

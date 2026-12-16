@@ -1,0 +1,82 @@
+.studio-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.studio-strip b {
+  white-space: nowrap;
+}
+.studio-template,
+.studio-result {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.studio-template {
+  background: var(--faint);
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.studio-result {
+  margin-block: 8px;
+  font-size: 14px;
+}
+.studio-criterion {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 78px 40px;
+  align-items: end;
+  gap: 8px;
+}
+.studio-criterion input {
+  min-width: 0;
+}
+.studio-video {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.studio-video video {
+  width: 100%;
+  max-height: 260px;
+  object-fit: contain;
+  background: #101b20;
+  border-radius: 10px;
+}
+.studio-video summary {
+  cursor: pointer;
+  color: var(--green);
+}
+.studio-video details {
+  overflow-wrap: anywhere;
+}
+.form-body .studio-check {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 9px;
+  line-height: 1.5;
+}
+.form-body .studio-check input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  margin-top: 2px;
+  accent-color: var(--green);
+}
+.studio-drafts {
+  overflow-wrap: anywhere;
+}
+.studio-drafts summary {
+  color: var(--green);
+  cursor: pointer;
+}
+.connect-panel > .studio-drafts {
+  margin: 16px;
+}

@@ -173,6 +173,11 @@ function changeSlip(db, session, method, id, input) {
     .get(id, session.id)
   if (!current) throw new RequestError('Payslip not found in this academic session.', 404)
   if (current.paidOn) throw new RequestError('Paid payslips cannot be changed or deleted.', 409)
+  if (db.prepare("SELECT 1 FROM payroll_payouts WHERE slipId=? AND status IN ('Scheduled','Review')").get(id))
+    throw new RequestError(
+      'This payslip is reserved for an authorized transfer. Check Payroll transfers.',
+      409,
+    )
   if (input.revision !== current.revision) {
     throw new RequestError('This payslip has changed. Reload before making changes.', 409)
   }

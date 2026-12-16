@@ -23,3 +23,26 @@
   white-space: pre-wrap;
   margin: 8px 0 12px;
 }
+.studio-sources,
+.studio-source {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  border: 0;
+  margin: 0;
+  padding: 12px 0 0;
+}
+.studio-sources .text-btn {
+  justify-self: start;
+}
+.studio-source {
+  border-top: 1px solid var(--line);
+}
+.studio-source a {
+  color: var(--green);
+  text-decoration: underline;
+}
+.studio-source details {
+  padding: 0;
+}

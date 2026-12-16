@@ -1359,3 +1359,110 @@ test('audit filters are admin-only, ordered, and omit secrets and request bodies
   assert.deepEqual(last.events, [log.events[2]])
   await admin('audit', { from: '2028-10-01', to: '2027-10-01' }, 400)
 })
+
+test('two-step sign-in, code replay prevention and password recovery work across cold starts', async () => {
+  const { visitor } = snapshotStore()
+  const first = visitor(),
+    second = visitor(),
+    anonymous = visitor()
+  const account = accounts.admin
+  const post = (action, fields = {}, expected) => first('security', { action, ...fields }, expected)
+  await anonymous('security', { action: 'status' }, 401)
+  await first('login', account)
+  await second('login', account)
+  assert.deepEqual(await post('status'), { enabled: false, codes: 0 })
+  await post('begin', { password: 'Wrong1' }, 403)
+  const { uri, key } = await post('begin', account)
+  assert.equal(new URL(uri).searchParams.get('secret'), key)
+  const bits = [...key]
+    .map((c) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0'))
+    .join('')
+  const { otp } = await import('./security.mjs')
+  const code = otp(
+    Buffer.from(bits.match(/.{8}/g).map((x) => parseInt(x, 2))),
+    Math.floor(Date.now() / 30000),
+  )
+  await second('security', { action: 'enable', code }, 409)
+  const { issued } = await post('enable', { code })
+  assert.equal(issued.length, 8)
+  assert.equal((await second()).user, null)
+  assert.deepEqual(await post('status'), { enabled: true, codes: 8 })
+  await second('login', account, 428)
+  await second('login', { ...account, code }, 403)
+  assert.equal((await second('login', { ...account, code: issued[0] })).user.role, 'admin')
+  await anonymous('login', { ...account, code: issued[0] }, 403)
+  const reset = { action: 'reset', email: account.email, password: 'Edited', code: issued[1] }
+  await anonymous('recovery', { ...reset, password: 'too-long' }, 400)
+  await anonymous('recovery', { ...reset, email: accounts.student.email }, 403)
+  assert.deepEqual(await anonymous('recovery', reset), { reset: true, enabled: true })
+  await anonymous('recovery', reset, 403)
+  assert.equal((await first()).user, null)
+  assert.equal((await second()).user, null)
+  await first('login', account, 401)
+  const next = { email: reset.email, password: reset.password }
+  await first('login', next, 428)
+  await first('login', { ...next, code: issued[2] })
+  assert.deepEqual(await post('disable', { ...next, code: issued[3] }), { enabled: false, codes: 0 })
+  await second('login', next)
+  const events = JSON.stringify(await first('audit', {}))
+  for (const privateValue of [...issued, key, account.password, reset.password])
+    assert.ok(!events.includes(privateValue))
+})
+
+test('recovery codes work independently for every role and are invalidated on admin credential changes', async () => {
+  const { visitor } = snapshotStore()
+  const admin = visitor()
+  await admin('login', accounts.admin)
+  for (const role of ['teacher', 'parent', 'student']) {
+    const person = visitor()
+    const { user } = await person('login', accounts[role])
+    const { issued } = await person('security', { action: 'codes', password: accounts[role].password })
+    assert.equal(issued.length, 8)
+    await admin(
+      role + 's/' + user.id,
+      { name: user.name, email: user.email, password: 'NewPwd' },
+      200,
+      'PATCH',
+    )
+    await visitor()(
+      'recovery',
+      { action: 'reset', email: user.email, code: issued[0], password: 'BadPwd' },
+      403,
+    )
+  }
+})
+
+test('daily automation requires a configured job secret and can safely repeat on the same date', async () => {
+  const old = process.env.CRON_SECRET
+  const { visitor, storage } = snapshotStore()
+  const admin = visitor()
+  await admin('login', accounts.admin)
+  try {
+    delete process.env.CRON_SECRET
+    await visitor()('daily', undefined, 403)
+    process.env.CRON_SECRET = 'local-job'
+    await admin('daily', undefined, 403)
+    for (let i = 0; i < 2; i++) {
+      let data, status
+      const response = {
+        setHeader() {},
+        removeHeader() {},
+        writeHead(n) {
+          status = n
+        },
+        end(body) {
+          data = JSON.parse(body)
+        },
+      }
+      await handler(storage)(
+        { url: '/api/school?route=daily', method: 'GET', headers: { authorization: 'Bearer local-job' } },
+        response,
+      )
+      assert.equal(status, 200)
+      assert.deepEqual(data, { completed: 3, failed: [] })
+    }
+  } finally {
+    if (old === undefined) delete process.env.CRON_SECRET
+    else process.env.CRON_SECRET = old
+  }
+})

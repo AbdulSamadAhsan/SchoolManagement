@@ -1,3 +1,9 @@
+import * as showcase from './showcase.mjs'
+import * as mentor from './mentor.mjs'
+import * as studio from './studio.mjs'
+import * as dispatch from './dispatch.mjs'
+import * as treasury from './treasury.mjs'
+import * as security from './security.mjs'
 import { transaction } from './sqlite.mjs'
 export { transaction }
 import * as care from './care.mjs'
@@ -194,6 +200,14 @@ const prefixes = {
   accessrole: 'ACL',
   officer: 'OFC',
   expense: 'EXP',
+  goal: 'GOL',
+  counseling: 'CGD',
+  rubric: 'RUB',
+  recording: 'REC',
+  intakefile: 'ADF',
+  budget: 'BGT',
+  payout: 'PYO',
+  wallet: 'WLT',
 }
 
 export function nextId(db, kind) {
@@ -279,6 +293,12 @@ export function openDatabase({ dbPath, demo, admin, onMigrate, bootstrap }) {
         faculty,
         studentlife,
         registry,
+        mentor,
+        studio,
+        dispatch,
+        treasury,
+        security,
+        showcase,
       ])
         db.exec(module.schema)
       academics.initialize(db)

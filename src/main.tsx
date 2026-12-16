@@ -8,6 +8,8 @@ import {
   CircleCheck,
   CircleHelp,
   Command,
+  ShieldCheck,
+  Smartphone,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -53,13 +55,16 @@ import { Management } from './management'
 import '@fontsource-variable/dm-sans'
 import '@fontsource-variable/manrope'
 import './styles.css'
+import './device.css'
 import './transport.css'
 import './management.css'
 import './office.css'
 
+const SharedPortfolio = lazy(() => import('./showcase').then((m) => ({ default: m.SharedPortfolio })))
 const PublicSite = lazy(() => import('./registry').then((m) => ({ default: m.PublicSite })))
-function currentRoute(): { page: Page; feeSessionId?: string; external?: 'website' | 'apply' } {
+function currentRoute(): { page: Page; feeSessionId?: string; external?: 'website' | 'apply' | 'showcase' } {
   const hash = window.location.hash.slice(1)
+  if (hash.startsWith('showcase/')) return { page: 'dashboard', external: 'showcase' }
   if (hash === 'website' || hash === 'apply') return { page: 'dashboard', external: hash }
   const financial = hash.match(/^(fees|finance|analytics|myfees)\/(.*)$/)
   if (financial)
@@ -190,6 +195,9 @@ function Sidebar({
               {link('myattendance')}
               {link('homework')}
               {link('materials')}
+              {link('offline')}
+              {link('mentor')}
+              {link('careers')}
               {link('marks')}
               {link('results')}
               {link('schedule')}
@@ -205,6 +213,7 @@ function Sidebar({
               <h3>School</h3>
               {link('myfees')}
               {link('online')}
+              {link('wallet')}
               {link('mytransport')}
               {link('mystaff')}
               {link('services')}
@@ -222,6 +231,9 @@ function Sidebar({
               {link('chat')}
               {link('meetings')}
               {link('concerns')}
+              {link('dispatch')}
+              {link('mobile')}
+              {link('security')}
             </>
           )}
         </nav>
@@ -318,6 +330,14 @@ function Header({
           <Settings />
           Account settings
         </button>
+        <button onClick={() => navigate('security')}>
+          <ShieldCheck />
+          Sign-in security
+        </button>
+        <button onClick={() => navigate('mobile')}>
+          <Smartphone />
+          Mobile app
+        </button>
         <hr />
         <button onClick={logout}>
           <LogOut />
@@ -327,6 +347,10 @@ function Header({
     </header>
   )
 }
+
+import { OfflineReader } from './offline'
+import { registerApp } from './mobile'
+registerApp()
 
 function App() {
   const [state, setState] = useState<State>()
@@ -461,6 +485,12 @@ function App() {
         'materials',
         'diary',
         'approvals',
+        'dispatch',
+        'wallet',
+        'payouts',
+        'budgets',
+        'careers',
+        'mentor',
         'recommendations',
         'consents',
         'concerns',
@@ -527,18 +557,11 @@ function App() {
       icon.href = brand.logo || '/classwell.svg'
     }
   }, [state?.branding?.revision])
+  if (!state && loadError) return <OfflineReader failure={loadError} />
   if (!state)
     return (
       <div className="loading">
         <Brand />
-        {loadError && (
-          <>
-            <p>{loadError}</p>
-            <button className="primary" onClick={() => window.location.reload()}>
-              Retry
-            </button>
-          </>
-        )}
       </div>
     )
   const branding = state.branding || defaultBranding
@@ -554,10 +577,14 @@ function App() {
             </div>
           }
         >
-          <PublicSite page={external} school={state} />
+          {external === 'showcase' ? (
+            <SharedPortfolio key={location.hash} />
+          ) : (
+            <PublicSite page={external} school={state} />
+          )}
         </Suspense>
       ) : !state.user ? (
-        <Login write={write} />
+        <Login write={write} demo={state.demo} />
       ) : (
         <>
           <Sidebar {...actions} page={active} expanded={sidebar} hide={() => setSidebar(false)} />
