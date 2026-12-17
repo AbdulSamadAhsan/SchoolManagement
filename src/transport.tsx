@@ -92,6 +92,17 @@ function ListRow({
           </td>
           <td className="tr-driver">
             <DriverSummary route={route} vehicle={vehicle} />
+            <button
+              className="text-btn tr-driver-shortcut"
+              aria-label={'Driver details for ' + name}
+              aria-haspopup="dialog"
+              onClick={(event) => {
+                event.stopPropagation()
+                open({ type: 'transport', kind, mode: 'details', id, driverOnly: true })
+              }}
+            >
+              Driver details
+            </button>
           </td>
           <td className="tr-extra">
             <Seats row={row} />

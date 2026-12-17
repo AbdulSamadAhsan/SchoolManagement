@@ -1,3 +1,4 @@
+import { Brand } from './ui'
 import { TeacherDrafts } from './teacher-drafts'
 import { schoolCode } from './school-code'
 import { useEffect, useState } from 'react'
@@ -357,7 +358,31 @@ export function Offline({ school }: Actions) {
     </>
   )
 }
-export function OfflineReader({ failure }: { failure: string }) {
+export function OfflineReader({ failure, unavailable }: { failure: string; unavailable?: boolean }) {
+  if (unavailable)
+    return (
+      <main className="device-wrap device-stack service-notice">
+        <Brand />
+        <section className="panel" aria-labelledby="service-title">
+          <img src="/art/classes.svg" alt="" width="106" height="94" />
+          <h1 id="service-title">School portal temporarily unavailable</h1>
+          <p role="alert">
+            Classwell can’t reach your school’s database. Try again later or contact your school administrator.
+          </p>
+          <button className="primary" onClick={() => location.reload()}>
+            <RefreshCw size={17} /> Retry
+          </button>
+        </section>
+        <details>
+          <summary>Access work saved on this device</summary>
+          <div className="device-stack">
+            <TeacherDrafts />
+            <Library />
+          </div>
+        </details>
+      </main>
+    )
+
   return (
     <main className="device-wrap device-stack">
       <div className="device-row">

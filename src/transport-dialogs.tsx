@@ -651,7 +651,28 @@ export function TransportDialog(props: Actions & { overlay: TransportOverlay }) 
         <p className="form-body">Close this window and refresh the page.</p>
       </Modal>
     )
-  if (mode === 'details' && row) return <TransportDetails {...props} row={row} />
+  if (mode === 'details' && row) {
+    if (kind === 'routes' && overlay.driverOnly) {
+      const { route, vehicle } = row
+      return (
+        <Modal title="Driver details" close={close}>
+          <div className="form-body">
+            <div className="identity">
+              <span className="entry-icon tone mint">
+                <BusFront size={20} />
+              </span>
+              <div>
+                <b>{row.name}</b>
+                <small>{vehicle ? vehicle.name + ' · ' + vehicle.plate : 'No vehicle assigned'}</small>
+              </div>
+            </div>
+            <DriverDetails vehicle={vehicle} route={route} showHeading={false} />
+          </div>
+        </Modal>
+      )
+    }
+    return <TransportDetails {...props} row={row} />
+  }
   if (mode === 'remove' && row) {
     const action = sections[kind].remove
     const blocked =

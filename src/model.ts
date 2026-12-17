@@ -883,6 +883,7 @@ export type TransportOverlay = {
   type: 'transport'
   kind: TransportKind
   mode: 'details' | 'edit' | 'remove'
+  driverOnly?: boolean
   id?: string
   routeId?: string
   studentId?: string

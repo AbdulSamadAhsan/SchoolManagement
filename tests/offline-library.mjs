@@ -78,7 +78,19 @@ try {
     const legacy = await caches.open('classwell-static-v1')
     await legacy.put('/manifest.webmanifest', new Response('{}'))
   })
+  // A service outage should not be presented as a bad password or a lost connection.
+  await page.route(
+    '**/api/state',
+    (route) => route.fulfill({ status: 503, json: { error: 'School storage is temporarily unavailable.' } }),
+    { times: 1 },
+  )
   await page.goto('/#mobile')
+  await heading('School portal temporarily unavailable').waitFor()
+  await fits('Storage unavailable')
+  assert.equal(await page.locator('#login-password').count(), 0)
+  await page.getByText('Access work saved on this device').click()
+  await heading('Private offline library').waitFor()
+  await button('Retry').click()
   await page.locator('[data-module="dashboard"] [aria-current="page"]').waitFor({ state: 'attached' })
   await fits('Dashboard from retired link')
   assert.equal(await page.locator('link[rel="manifest"],link[rel="apple-touch-icon"]').count(), 0)

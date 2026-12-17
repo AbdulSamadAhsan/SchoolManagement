@@ -46,11 +46,11 @@ export function DriverSummary(props: Contacts) {
   )
 }
 
-export function DriverDetails(props: Contacts) {
+export function DriverDetails({ showHeading = true, ...props }: Contacts & { showHeading?: boolean }) {
   const people = contacts(props)
   return (
     <section className="tr-driver-details" aria-label="Driver details">
-      <h3>Driver details</h3>
+      {showHeading && <h3>Driver details</h3>}
       {people.length ? (
         <dl>
           {people.map((person) => (

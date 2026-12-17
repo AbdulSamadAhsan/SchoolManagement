@@ -8,7 +8,7 @@ import test from 'node:test'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { accountFields } from './validation.mjs'
 import { handler } from '../api/school.js'
-import { BlobPreconditionFailedError } from '@vercel/blob'
+import { BlobError, BlobPreconditionFailedError } from '@vercel/blob'
 
 const roles = ['admin', 'teacher', 'student', 'parent']
 const accounts = Object.fromEntries(
@@ -48,7 +48,7 @@ function snapshotStore() {
       files.set(key, { data, etag: String(++storage.writes) })
     },
   }
-  function visitor() {
+  function visitor(warmHandler) {
     const cookies = new Map()
     return async (
       path = 'state',
@@ -82,7 +82,7 @@ function snapshotStore() {
           res.data = JSON.parse(value)
         },
       }
-      await handler(storage)(req, res)
+      await (warmHandler ?? handler(storage))(req, res)
       assert.equal(res.status, expected)
       if (expected !== 200) assert.ok(!headers.has('Set-Cookie'))
       if (path === 'login' && expected === 200) {
@@ -206,6 +206,62 @@ test('Vercel sessions share one protected school, enforce roles and handle write
   await first('logout', {})
   assert.equal((await first()).user, null)
   assert.equal((await second()).user.role, 'teacher')
+})
+
+test('warm functions revalidate private snapshots and fail closed during a Blob suspension', async () => {
+  const { visitor, storage } = snapshotStore()
+  const writer = visitor()
+  await writer('login', accounts.admin)
+  let suspended = false
+  let hits = 0
+  const warm = handler({
+    ...storage,
+    async load(key, options) {
+      if (suspended) throw new BlobError('Failed to fetch blob: 403 Forbidden')
+      const file = await storage.load(key, options)
+      if (file && file.blob.etag === options.ifNoneMatch) {
+        hits++
+        return { statusCode: 304, stream: null, blob: file.blob }
+      }
+      return file && { ...file, statusCode: 200 }
+    },
+  })
+  const admin = visitor(warm)
+  const guest = visitor(warm)
+  await admin('login', accounts.admin)
+  const state = await admin()
+  assert.equal(state.user.role, 'admin')
+  assert.ok(state.students.length > 0)
+  const before = hits
+  const anonymous = await guest()
+  assert.equal(anonymous.user, null)
+  assert.deepEqual(anonymous.students, [])
+  assert.equal((await admin()).user.role, 'admin')
+  assert.equal(hits, before + 2)
+
+  const writes = storage.writes
+  suspended = true
+  for (const failed of [
+    await admin('state', undefined, 503),
+    await guest('state', undefined, 503),
+    await guest('login', accounts.teacher, 503),
+    await admin('classes', { name: 'Blocked class' }, 503),
+  ]) {
+    assert.ok(failed.error)
+    assert.equal(failed.user, undefined)
+    assert.equal(failed.students, undefined)
+    assert.doesNotMatch(JSON.stringify(failed), /403 Forbidden|Failed to fetch blob/)
+  }
+  assert.equal(storage.writes, writes)
+
+  // A different instance commits a change before this one regains access.
+  await writer('classes', { name: 'Recovered class' })
+  suspended = false
+  const recovered = await admin()
+  assert.equal(recovered.user.id, state.user.id)
+  assert.equal(recovered.classes.at(-1).name, 'Recovered class')
+  assert.equal(recovered.classes.length, state.classes.length + 1)
+  assert.equal(storage.writes, writes + 1)
 })
 
 test('the failed sign-in limit persists through separate function calls and browser sessions', async () => {
@@ -1751,6 +1807,10 @@ async function transporterSchool() {
   return { visitor, storage, admin, north, south, driver, login, sessionId: created.feeSessionId }
 }
 
+function assignedRoute(route, driver) {
+  return { ...route, transporter: { name: driver.name, phone: driver.phone, onShift: false } }
+}
+
 test('transporters see only their assigned bus and riders across cold starts', async () => {
   const { visitor, storage, north, south, driver, login, sessionId } = await transporterSchool()
   const device = visitor()
@@ -1759,7 +1819,7 @@ test('transporters see only their assigned bus and riders across cold starts', a
   const state = await device('login', login)
   assert.equal(state.user.id, driver.id)
   assert.equal(state.user.role, 'transporter')
-  assert.deepEqual(state.routes, [north.route])
+  assert.deepEqual(state.routes, [assignedRoute(north.route, driver)])
   assert.deepEqual(state.vehicles, [north.vehicle])
   assert.deepEqual(state.riders, [north.rider])
   assert.deepEqual(state.students, [
@@ -1870,7 +1930,10 @@ test('transporter access follows committed route changes and disabling revokes e
 
   const [updated] = (await admin(path, both, 200, 'PATCH')).transporters
   assert.deepEqual(updated, { ...driver, routeIds: both.routeIds, revision: driver.revision + 1 })
-  assert.deepEqual((await second()).routes, [north.route, south.route])
+  assert.deepEqual((await second()).routes, [
+    assignedRoute(north.route, updated),
+    assignedRoute(south.route, updated),
+  ])
   await admin(path, { revision: driver.revision, enabled: false }, 409, 'PATCH')
   const change = { revision: updated.revision, routeIds: [] }
   const [removed] = (await admin(path, change, 200, 'PATCH')).transporters

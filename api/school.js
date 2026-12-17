@@ -6,7 +6,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { gzipSync, gunzipSync } from 'node:zlib'
-import { get, put, del, BlobPreconditionFailedError } from '@vercel/blob'
+import { get, put, del, BlobError, BlobPreconditionFailedError } from '@vercel/blob'
 import { createApi } from '../server/api.mjs'
 import { openDatabase } from '../server/database.mjs'
 import { readState } from '../server/state.mjs'
@@ -76,6 +76,39 @@ export function handler({
   demo = process.env.DEMO_MODE !== 'false',
   bootstrap,
 } = {}) {
+  const key = demo ? 'school/seeded.sqlite.gz' : 'school/live.sqlite.gz'
+  // Revalidate with private storage before every use. Only compressed bytes
+  // are shared. Each request opens its own database and checks its own session.
+  let cached
+  let guestRead
+  async function fetchSnapshot() {
+    const previous = cached
+    const file = await load(key, {
+      access: 'private',
+      useCache: false,
+      ...(previous && { ifNoneMatch: previous.etag }),
+    })
+    if (!file) {
+      cached = undefined
+      return null
+    }
+    if (file.statusCode === 304) {
+      if (!previous) throw new BlobError('No matching school snapshot')
+      return previous
+    }
+    const bytes = new Uint8Array(await new Response(file.stream).arrayBuffer())
+    const snapshot = { bytes, etag: file.blob.etag }
+    cached = snapshot.etag && bytes.length <= 8 * 1024 * 1024 ? snapshot : undefined
+    return snapshot
+  }
+  function readForSignIn() {
+    // Share overlapping sign-in page reads only. Authenticated requests
+    // must always revalidate after any concurrent sign-out or access change.
+    guestRead ??= fetchSnapshot().finally(() => {
+      guestRead = undefined
+    })
+    return guestRead
+  }
   return async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff')
     const url = new URL(req.url, 'https://app.local')
@@ -102,19 +135,16 @@ export function handler({
             '/api/terminal',
           ].includes(path))
       const viewLogin = req.method === 'GET' && path === '/api/state'
-      if (!sessionToken(req)) {
+      const anonymous = !sessionToken(req)
+      if (anonymous) {
         if (!viewLogin && !publicSite && path !== '/api/login' && path !== '/api/logout')
           throw new RequestError('Please sign in to continue.', 401)
       }
-      const key = demo ? 'school/seeded.sqlite.gz' : 'school/live.sqlite.gz'
-      const file = await load(key, { access: 'private', useCache: false })
+      const file = await (viewLogin && anonymous ? readForSignIn() : fetchSnapshot())
       if (!file && viewLogin) return sendJson(res, 200, readState(null, demo, null))
       folder = await mkdtemp(join(tmpdir(), 'classwell-'))
       const dbPath = join(folder, 'data.sqlite')
-      if (file) {
-        const body = await new Response(file.stream).arrayBuffer()
-        await writeFile(dbPath, gunzipSync(new Uint8Array(body)))
-      }
+      if (file) await writeFile(dbPath, gunzipSync(file.bytes))
       let migrated = false
       const db = openDatabase({
         demo,
@@ -174,7 +204,7 @@ export function handler({
           save(key, gzipSync(await readFile(dbPath)), {
             access: 'private',
             addRandomSuffix: false,
-            ...(file ? { ifMatch: file.blob.etag } : { allowOverwrite: false }),
+            ...(file ? { ifMatch: file.etag } : { allowOverwrite: false }),
           }),
         )
       }
@@ -186,6 +216,13 @@ export function handler({
       res.removeHeader('Set-Cookie')
       if (err instanceof BlobPreconditionFailedError) {
         return sendJson(res, 409, { error: 'A record changed while you were saving. Reload and try again.' })
+      }
+      if (err instanceof BlobError) {
+        console.error('School storage unavailable', err.name, err.message.match(/\b[45]\d\d\b/)?.[0] ?? '')
+        res.setHeader('Retry-After', '120')
+        return sendJson(res, 503, {
+          error: 'School storage is temporarily unavailable. Try again later or contact your school administrator.',
+        })
       }
       sendError(res, err)
     } finally {

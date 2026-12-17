@@ -241,7 +241,7 @@ function App() {
   useEffect(() => {
     setActingRole(state?.officeAccess?.roleId)
   }, [state?.officeAccess?.roleId])
-  const [loadError, setLoadError] = useState('')
+  const [loadError, setLoadError] = useState<Error & { status?: number }>()
   const [{ page, feeSessionId, external }, setRoute] = useState(currentRoute)
   const pendingAttendance = useRef<Page | null>(null)
   const trackPending = useCallback(
@@ -269,7 +269,7 @@ function App() {
   useEffect(() => {
     request('state')
       .then(setState)
-      .catch((error) => setLoadError(error.message))
+      .catch(setLoadError)
     function handleHash() {
       const route = currentRoute()
       if (route.page !== pendingAttendance.current && !canLeave()) {
@@ -527,7 +527,8 @@ function App() {
       icon.href = brand.logo || '/classwell.svg'
     }
   }, [state?.branding?.revision])
-  if (!state && loadError) return <OfflineReader failure={loadError} />
+  if (!state && loadError)
+    return <OfflineReader failure={loadError.message} unavailable={loadError.status === 503} />
   if (!state)
     return (
       <div className="loading">
