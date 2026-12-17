@@ -206,7 +206,8 @@ test('Substitute access, handover, leg checks, vehicle defect clearance and auto
     driver = { id: 'DRV-001', role: 'transporter' },
     cover = { id: 'DRV-002', role: 'transporter' }
   db.prepare("INSERT INTO users(id,name,role,password) VALUES(?,'Cover','transporter',?)").run(cover.id, hash)
-  db.prepare('INSERT INTO transporter_accounts(userId) VALUES(?)').run(cover.id)
+  db.prepare('INSERT INTO transporter_accounts(userId,phone) VALUES(?,?)').run(cover.id, '2025550121')
+  db.prepare('UPDATE transporter_accounts SET phone=? WHERE userId=?').run('2025550188', driver.id)
   const vehicleId = 'VEH-001',
     routeId = 'RTE-001'
   editRecord(db, 'POST', 'vehicles', null, { name: 'Shuttle', plate: 'ABC', capacity: 5 })
@@ -222,7 +223,17 @@ test('Substitute access, handover, leg checks, vehicle defect clearance and auto
     leg: 'pickup',
     handover: 'Keys at office',
   }
+  const assigned = (person) => readState(db, true, person.id).routes[0]?.transporter
+  const regular = assigned(admin)
+  assert.equal(regular.phone, '2025550188')
+  assert.equal(regular.onShift, false)
+  assert.deepEqual(assigned(driver), regular)
+  assert.equal(assigned(officer('transport')), undefined)
   await change(manager, 'shift', shift)
+  const replacement = { name: 'Cover', phone: '2025550121', onShift: true }
+  assert.deepEqual(assigned(admin), replacement)
+  assert.deepEqual(assigned(cover), replacement)
+  assert.equal(assigned(driver), undefined)
   await assert.rejects(change(manager, 'shift', shift), { status: 409 })
   assert.equal(routes(db, driver).connect.buses.length, 0)
   assert.equal(state(driver).shifts.routes.length, 0)
@@ -251,6 +262,9 @@ test('Substitute access, handover, leg checks, vehicle defect clearance and auto
   assert.throws(() => start('dropoff'), { status: 409 })
   start('pickup')
   db.prepare('UPDATE driver_shifts SET ends=?').run(when(-1))
+  assert.deepEqual(assigned(admin), regular)
+  assert.deepEqual(assigned(driver), regular)
+  assert.equal(assigned(cover), undefined)
   assert.equal(routes(db, driver).connect.buses.length, 1)
   assert.equal(readDetail(db, driver, 'tracking', routeId).position, null)
   assert.equal(readState(db, true, cover.id).students.length, 0)

@@ -7,7 +7,10 @@ const riderQuery = `
   FROM riders r JOIN stops s ON s.id = r.stopId
 `
 
-export function readTransport(db, transporterId) {
+export function readTransport(db, user) {
+  if (!user?.id || !['admin', 'transporter'].includes(user.role))
+    throw new RequestError('Access denied.', 403)
+  const transporterId = user.role === 'transporter' ? user.id : undefined
   // Scope routes, stops, vehicles and riders before returning any passenger data.
   const query = (sql, column, order) =>
     transporterId
@@ -22,6 +25,25 @@ export function readTransport(db, transporterId) {
           .all(transporterId)
       : db.prepare(sql + ' ORDER BY ' + order).all()
   const routes = query('SELECT id,name,vehicleId FROM routes', 'id', 'rowid')
+  // The person on duty can differ from the driver's name saved on the vehicle.
+  // Use the live assignment, including temporary cover, without sharing account profiles.
+  if (routes.length && !user.id.startsWith('OFC-')) {
+    const contacts = db
+      .prepare(
+        `
+      SELECT t.routeId,u.name,a.phone,s.id IS NOT NULL AS onShift
+      FROM active_transporters t JOIN users u ON u.id=t.userId
+      JOIN transporter_accounts a ON a.userId=t.userId
+      LEFT JOIN active_shifts s ON s.routeId=t.routeId AND s.driverId=t.userId
+      WHERE ? IS NULL OR t.userId=?`,
+      )
+      .all(transporterId ?? null, transporterId ?? null)
+    const byRoute = new Map(routes.map((route) => [route.id, route]))
+    for (const { routeId, name, phone, onShift } of contacts) {
+      const route = byRoute.get(routeId)
+      if (route) route.transporter = { name, phone, onShift: !!onShift }
+    }
+  }
   const vehicles = transporterId
     ? db
         .prepare(

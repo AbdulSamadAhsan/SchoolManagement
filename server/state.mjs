@@ -209,7 +209,7 @@ export function readState(db, demo, userId, feeSessionId, staffRoleId) {
       result,
       campus.read(db, user),
       enrollment.read(db, user),
-      readTransport(db),
+      readTransport(db, user),
       transporters.read(db, user),
       transportReports.read(db, user),
       readAcademics(db),

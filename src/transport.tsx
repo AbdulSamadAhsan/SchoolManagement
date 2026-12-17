@@ -11,6 +11,7 @@ import {
   UserRoundPlus,
 } from 'lucide-react'
 import type { Actions, TransportKind } from './model'
+import { DriverSummary } from './route-driver'
 import { Avatar, Empty, Popup } from './ui'
 import {
   matchTransport,
@@ -34,11 +35,26 @@ function Seats({ row }: { row: TransportRow }) {
   )
 }
 
-function ListRow({ row, kind, open }: { row: TransportRow; kind: TransportKind; open: Actions['open'] }) {
+function ListRow({
+  row,
+  kind,
+  open,
+  readOnly,
+}: {
+  row: TransportRow
+  kind: TransportKind
+  open: Actions['open']
+  readOnly: boolean
+}) {
   const { id, name, vehicle, route, student, riders, stop } = row
   const { icon: Icon, tone, edit, remove } = sections[kind]
   const show = () => open({ type: 'transport', kind, mode: 'details', id })
   const state = route && routeReadiness(vehicle, route.stops, riders.length)
+  const status = kind === 'routes' && (
+    <span className={'route-status ' + (state === 'Ready' ? 'mint' : state === 'Full' ? 'lilac' : 'yellow')}>
+      {state}
+    </span>
+  )
   const secondary = student
     ? [id, row.className].filter(Boolean).join(' · ')
     : kind === 'routes'
@@ -66,6 +82,7 @@ function ListRow({ row, kind, open }: { row: TransportRow; kind: TransportKind; 
             <small>{secondary}</small>
           </span>
         </button>
+        {status && <div className="tr-mobile-status">{status}</div>}
       </td>
       {kind === 'routes' ? (
         <>
@@ -73,18 +90,13 @@ function ListRow({ row, kind, open }: { row: TransportRow; kind: TransportKind; 
             {vehicle?.name || 'Unassigned'}
             {vehicle && <small>{vehicle.plate}</small>}
           </td>
+          <td className="tr-driver">
+            <DriverSummary route={route} vehicle={vehicle} />
+          </td>
           <td className="tr-extra">
             <Seats row={row} />
           </td>
-          <td>
-            <span
-              className={
-                'route-status ' + (state === 'Ready' ? 'mint' : state === 'Full' ? 'lilac' : 'yellow')
-              }
-            >
-              {state}
-            </span>
-          </td>
+          <td className="tr-extra">{status}</td>
         </>
       ) : kind === 'vehicles' ? (
         <>
@@ -114,38 +126,45 @@ function ListRow({ row, kind, open }: { row: TransportRow; kind: TransportKind; 
         </>
       )}
       <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
-        <Popup label={'Actions for ' + name} trigger={<Ellipsis size={20} />}>
-          <button onClick={show}>
-            <ArrowRight />
-            View details
+        {readOnly ? (
+          <button className="icon-btn" aria-label={'View details for ' + name} onClick={show}>
+            <ChevronRight size={19} />
           </button>
-          <button onClick={() => open({ type: 'transport', kind, id, mode: 'edit' })}>
-            <Pencil />
-            {edit}
-          </button>
-          {kind === 'routes' && state === 'Ready' && (
-            <button onClick={() => open({ type: 'transport', kind: 'riders', mode: 'edit', routeId: id })}>
-              <UserRoundPlus />
-              Assign student
+        ) : (
+          <Popup label={'Actions for ' + name} trigger={<Ellipsis size={20} />}>
+            <button onClick={show}>
+              <ArrowRight />
+              View details
             </button>
-          )}
-          <button className="danger" onClick={() => open({ type: 'transport', kind, id, mode: 'remove' })}>
-            <Trash2 />
-            {remove}
-          </button>
-        </Popup>
+            <button onClick={() => open({ type: 'transport', kind, id, mode: 'edit' })}>
+              <Pencil />
+              {edit}
+            </button>
+            {kind === 'routes' && state === 'Ready' && (
+              <button onClick={() => open({ type: 'transport', kind: 'riders', mode: 'edit', routeId: id })}>
+                <UserRoundPlus />
+                Assign student
+              </button>
+            )}
+            <button className="danger" onClick={() => open({ type: 'transport', kind, id, mode: 'remove' })}>
+              <Trash2 />
+              {remove}
+            </button>
+          </Popup>
+        )}
       </td>
     </tr>
   )
 }
 
 const columns = {
-  routes: ['Route', 'Vehicle', 'Seats taken', 'Status'],
+  routes: ['Route', 'Vehicle', 'Driver', 'Seats taken', 'Status'],
   vehicles: ['Vehicle', 'Driver', 'Route', 'Seats taken'],
   riders: ['Student', 'Route & stop', 'Vehicle', 'Pickup / drop-off'],
 }
 const pageSize = 10
 export function Transport({ school, open, navigate }: Actions) {
+  const readOnly = school.user.role === 'transporter'
   const [kind, setKind] = useState<TransportKind>('routes')
   const [query, setQuery] = useState('')
   const [route, setRoute] = useState('')
@@ -180,13 +199,24 @@ export function Transport({ school, open, navigate }: Actions) {
   return (
     <>
       <div className="page-head transport-heading">
-        <h1>Transport</h1>
-        <button className="primary" onClick={() => add(kind)}>
-          <Plus size={18} />
-          {sections[kind].add}
-        </button>
+        {readOnly ? (
+          <div>
+            <h1>
+              Routes <span className="counter">{routes.length}</span>
+            </h1>
+            <p className="date">View driver details and stops for your assigned routes.</p>
+          </div>
+        ) : (
+          <>
+            <h1>Transport</h1>
+            <button className="primary" onClick={() => add(kind)}>
+              <Plus size={18} />
+              {sections[kind].add}
+            </button>
+          </>
+        )}
       </div>
-      {school.transporters && (
+      {!readOnly && school.transporters && (
         <div className="transport-team-links">
           <button className="text-btn" onClick={() => navigate('transporters')}>
             Transporters <ArrowRight size={15} />
@@ -196,23 +226,25 @@ export function Transport({ school, open, navigate }: Actions) {
           </button>
         </div>
       )}
-      <div className="transport-tabs" role="group" aria-label="Transport sections">
-        {(Object.keys(sections) as TransportKind[]).map((tab) => {
-          const { label, tone, icon: Icon } = sections[tab]
-          return (
-            <button key={tab} aria-label={label} aria-pressed={kind === tab} onClick={() => visit(tab)}>
-              <span className={'entry-icon tone ' + tone}>
-                <Icon size={22} />
-              </span>
-              <span>
-                {label}
-                <strong>{school[tab]?.length || 0}</strong>
-              </span>
-              <ChevronRight size={17} />
-            </button>
-          )
-        })}
-      </div>
+      {!readOnly && (
+        <div className="transport-tabs" role="group" aria-label="Transport sections">
+          {(Object.keys(sections) as TransportKind[]).map((tab) => {
+            const { label, tone, icon: Icon } = sections[tab]
+            return (
+              <button key={tab} aria-label={label} aria-pressed={kind === tab} onClick={() => visit(tab)}>
+                <span className={'entry-icon tone ' + tone}>
+                  <Icon size={22} />
+                </span>
+                <span>
+                  {label}
+                  <strong>{school[tab]?.length || 0}</strong>
+                </span>
+                <ChevronRight size={17} />
+              </button>
+            )
+          })}
+        </div>
+      )}
       <section className="panel transport-list" aria-label={sections[kind].label}>
         {all.length > 0 ? (
           <>
@@ -223,7 +255,7 @@ export function Transport({ school, open, navigate }: Actions) {
                   type="search"
                   value={query}
                   aria-label={'Search ' + kind}
-                  placeholder={'Search ' + kind + '…'}
+                  placeholder={kind === 'routes' ? 'Search routes or drivers…' : 'Search ' + kind + '…'}
                   onChange={(e) => {
                     setQuery(e.target.value)
                     setPage(0)
@@ -261,7 +293,15 @@ export function Transport({ school, open, navigate }: Actions) {
                       {columns[kind].map((column, i) => (
                         <th
                           key={column}
-                          className={i === 0 || i === (kind === 'riders' ? 1 : 3) ? '' : 'tr-extra'}
+                          className={
+                            i === 0 ||
+                            column === 'Route & stop' ||
+                            (kind === 'vehicles' && column === 'Seats taken')
+                              ? ''
+                              : kind === 'routes' && column === 'Driver'
+                                ? 'tr-driver'
+                                : 'tr-extra'
+                          }
                         >
                           {column}
                         </th>
@@ -273,7 +313,7 @@ export function Transport({ school, open, navigate }: Actions) {
                   </thead>
                   <tbody>
                     {filtered.slice(start, start + pageSize).map((row) => (
-                      <ListRow key={row.id} row={row} kind={kind} open={open} />
+                      <ListRow key={row.id} row={row} kind={kind} open={open} readOnly={readOnly} />
                     ))}
                   </tbody>
                 </table>
@@ -312,6 +352,11 @@ export function Transport({ school, open, navigate }: Actions) {
               </Empty>
             )}
           </>
+        ) : readOnly ? (
+          <Empty
+            title="No route assigned"
+            hint="Your routes and driver details will appear here when the school assigns a route to you."
+          />
         ) : (
           <div className="transport-empty">
             <img src="/art/transport.svg" alt="" width="240" height="128" />

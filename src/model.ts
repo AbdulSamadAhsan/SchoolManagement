@@ -871,6 +871,7 @@ export interface Stop extends Entry {
 export interface BusRoute extends Entry {
   vehicleId: string | null
   stops: Stop[]
+  transporter?: { name: string; phone: string; onShift: boolean }
 }
 export interface Rider {
   studentId: string
@@ -1068,7 +1069,7 @@ export function schoolYear(school: School) {
 export function accessible(user: User, kind: Page) {
   if (kind === 'network' && schoolCode) return false
   if (user.role === 'transporter')
-    return kind === 'dashboard' || (isOfficePage(kind) && officePages[kind].roles.includes(user.role))
+    return kind === 'dashboard' || kind === 'transport' || (isOfficePage(kind) && officePages[kind].roles.includes(user.role))
   if (user.pages) return ['security', 'dashboard'].includes(kind) || user.pages.includes(kind)
   if (kind === 'paytools') return false
   if (isOfficePage(kind)) return officePages[kind].roles.includes(user.role)

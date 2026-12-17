@@ -51,15 +51,65 @@ try {
       assert.ok(excess <= 1, page.url() + ' exceeds ' + width + ' by ' + excess)
     }
   }
+  const driver = { driver: 'Morgan Lake', phone: '2025550147' }
+  const otherDriver = { driver: 'Drew Fields', phone: '2025550193' }
+  async function checkRouteDrivers(page, readOnly) {
+    await page.goto('/#transport')
+    const rows = page.locator('table.transport-table.routes tbody tr')
+    const north = rows.filter({ hasText: 'North loop' })
+    await north.waitFor()
+    assert.equal(await rows.count(), readOnly ? 1 : 2)
+    if (readOnly) {
+      assert.equal(await button(page, 'Add route').count(), 0)
+      assert.equal(await button(page, 'Actions for North loop').count(), 0)
+    } else {
+      const other = await rows.filter({ hasText: 'Private route' }).innerText()
+      assert.ok(other.includes(otherDriver.driver) && other.includes(otherDriver.phone))
+    }
+    const search = page.getByRole('searchbox', { name: 'Search routes' })
+    for (const term of [driver.driver, driver.phone, 'Riley North']) {
+      await search.fill(term)
+      assert.equal(await rows.count(), 1)
+      await north.waitFor()
+    }
+    await search.fill('')
+    for (const width of [320, 1440]) {
+      await page.setViewportSize({ width, height: 880 })
+      await page.evaluate(() => document.fonts.ready)
+      const text = await north.innerText()
+      assert.ok(text.includes(driver.driver) && text.includes(driver.phone), 'Driver contact at ' + width)
+      assert.ok(!text.includes(otherDriver.driver) && !text.includes(otherDriver.phone))
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      await north.getByRole('button', { name: /^North loop/ }).click()
+      const details = page.getByRole('dialog', { name: 'Route details', exact: true })
+      await details.getByRole('heading', { name: 'Driver details', exact: true }).waitFor()
+      const info = await details.innerText()
+      assert.ok(info.includes('Riley North') && info.includes('+1 (202) 555-0130'))
+      assert.equal(await details.locator('a[href="tel:+12025550130"]').count(), 1)
+      assert.equal(await details.locator('a[href="tel:2025550147"]').count(), 1)
+      assert.ok(info.includes(driver.driver) && info.includes(driver.phone))
+      if (readOnly) {
+        assert.equal(await button(details, 'Edit route').count(), 0)
+        assert.equal(await button(details, 'Assign student').count(), 0)
+      }
+      await page.keyboard.press('Escape')
+      await details.waitFor({ state: 'hidden' })
+    }
+  }
   const admin = await open()
   await post(admin, 'login', accounts.admin)
-  await post(admin, 'vehicles', { name: 'Shuttle', plate: 'ABC-02', capacity: 14 })
+  await post(admin, 'vehicles', { name: 'Shuttle', plate: 'ABC-02', capacity: 14, ...driver })
+  await post(admin, 'vehicles', { name: 'Van', plate: 'ABC-03', capacity: 12, ...otherDriver })
   await post(admin, 'routes', {
     name: 'North loop',
     vehicleId: 'VEH-001',
     stops: [{ name: 'Oak Park', pickup: '07:35', dropoff: '15:20' }],
   })
-  await post(admin, 'routes', { name: 'Private route', stops: [{ name: 'Birch Lane' }] })
+  await post(admin, 'routes', {
+    name: 'Private route',
+    vehicleId: 'VEH-002',
+    stops: [{ name: 'Birch Lane' }],
+  })
   await post(admin, 'riders', { studentId: 'STU-001', routeId: 'RTE-001', stopId: 'STP-001' })
   // The dashboard counts accounts, independently of the two routes above.
   await admin.goto('/#dashboard')
@@ -75,6 +125,7 @@ try {
   const email = 'riley@example.test'
   const password = randomBytes(3).toString('hex')
   await modal(admin).getByLabel('Full name').fill('Riley North')
+  await modal(admin).getByLabel('Phone').fill('+1 (202) 555-0130')
   await modal(admin).getByLabel('Email address').fill(email)
   await modal(admin).locator('[name=password]').fill(password)
   await modal(admin).locator('label').filter({ hasText: 'North loop' }).click()
@@ -84,8 +135,8 @@ try {
   await admin.waitForURL('**/#transporters')
   await button(admin, 'Edit Riley North').waitFor()
   await widths(admin)
+  await checkRouteDrivers(admin, false)
   // The original Transport entry point still opens the account editor.
-  await admin.goto('/#transport')
   await button(admin.locator('main'), 'Transporters').click()
   await button(admin, 'Add transporter').click()
   await button(modal(admin), 'Cancel').click()
@@ -107,6 +158,13 @@ try {
     ['STU-001'],
   )
   assert.equal(data.routes.length, 1)
+  assert.equal(data.vehicles.length, 1)
+  assert.equal(data.vehicles[0].driver, driver.driver)
+  assert.equal(data.vehicles[0].phone, driver.phone)
+  const serialized = JSON.stringify(data)
+  assert.ok(!serialized.includes(otherDriver.driver) && !serialized.includes(otherDriver.phone))
+  const dashboard = await operator.getByRole('main').innerText()
+  assert.ok(dashboard.includes(driver.driver) && dashboard.includes(driver.phone))
   assert.equal(data.students[0].email, '')
   assert.equal(await operator.getByText('Birch Lane').count(), 0)
   assert.equal(await button(operator, 'Classwell AI').count(), 0)
@@ -114,6 +172,14 @@ try {
   assert.equal(await operator.getByRole('button', { name: /^Total transporters\b/ }).count(), 0)
   assert.equal((await operator.request.post('/api/vehicles', { data: {} })).status(), 403)
   await widths(operator)
+  await button(operator, 'Driver details').click()
+  await modal(operator).getByRole('heading', { name: 'Driver details', exact: true }).waitFor()
+  assert.ok((await modal(operator).innerText()).includes(driver.driver))
+  await button(modal(operator), 'Close').click()
+  await button(operator.getByRole('navigation', { name: 'Main navigation' }), 'Routes').click()
+  await operator.waitForURL('**/#transport')
+  await checkRouteDrivers(operator, true)
+  await operator.goto('/#dashboard')
   await button(operator, 'GPS & stop alerts').click()
   await button(operator, 'Start trip').click()
   await save(operator, 'Share location')
@@ -174,7 +240,7 @@ try {
   assert.equal(await total.locator('strong').innerText(), '1', 'Disabled accounts remain in the total')
   assert.deepEqual(errors, [])
   console.log(
-    'Passed dashboard quick add and totals, route scoping, synthetic GPS, parent tracking, stop alerts, reports, mobile layouts and account revocation.',
+    'Passed dashboard quick add and totals, route driver details and scoping, synthetic GPS, parent tracking, stop alerts, reports, mobile layouts and account revocation.',
   )
 } finally {
   await browser?.close()

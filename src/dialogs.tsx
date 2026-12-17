@@ -158,7 +158,7 @@ function SearchDialog({ school, open, navigate }: Actions) {
     })
   const first = sections.find((s) => s.hits.length)
   const management =
-    school.user.role === 'admin' && query.trim()
+    (school.user.role === 'admin' || school.user.role === 'transporter') && query.trim()
       ? (Object.keys(managementPages) as ManagementPage[]).filter((key) => {
           const keywords = {
             analytics: 'school trends performance advanced reports attendance data summary charts',
@@ -593,7 +593,12 @@ export function Dialogs({
         )
       )
     case 'transport':
-      return school.user.role === 'admin' && <TransportDialog {...actions} overlay={overlay} />
+      return (
+        accessible(school.user, 'transport') &&
+        (school.user.role === 'admin' ||
+          (school.user.role === 'transporter' && overlay.kind === 'routes' && overlay.mode === 'details')) &&
+        <TransportDialog {...actions} overlay={overlay} />
+      )
     case 'details':
       return <Details {...actions} {...overlay} />
     case 'remove':

@@ -55,7 +55,7 @@ export function read(db, user) {
   }
   if (user.role !== 'transporter') return {}
   if (!enabled(db, user.id)) throw new RequestError('This transporter account is disabled.', 403)
-  const { routes, riders, vehicles } = readTransport(db, user.id)
+  const { routes, riders, vehicles } = readTransport(db, user)
   const students = db
     .prepare(
       `SELECT u.id,u.name,'' email,NULL classId FROM users u

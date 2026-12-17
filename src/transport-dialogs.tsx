@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { compare, matches, type Actions, type Stop, type TransportOverlay } from './model'
 import { Avatar, Modal } from './ui'
+import { DriverDetails } from './route-driver'
 import { SubmitForm } from './forms'
 import { routeReadiness, sections, timeLabel, transportRows, type TransportRow } from './transport-data'
 
@@ -99,6 +100,7 @@ type DraftStop = Omit<Stop, 'id'> & { id?: string; key: string }
 
 function RouteForm({ school, open, write, overlay, row }: EditorProps) {
   const route = row?.route
+  const [vehicleId, selectVehicle] = useState(route?.vehicleId || overlay.vehicleId || '')
   const close = () => open(null)
   const [stops, setStops] = useState<DraftStop[]>(() =>
     (route?.stops || []).map((s) => ({ ...s, key: s.id })),
@@ -156,7 +158,8 @@ function RouteForm({ school, open, write, overlay, row }: EditorProps) {
           <select
             name="vehicleId"
             aria-label="Vehicle"
-            defaultValue={route?.vehicleId || overlay.vehicleId || ''}
+            value={vehicleId}
+            onChange={(e) => selectVehicle(e.target.value)}
           >
             <option value="" disabled={riderCount > 0}>
               Unassigned
@@ -171,6 +174,9 @@ function RouteForm({ school, open, write, overlay, row }: EditorProps) {
             <small>No available vehicles. Save the route and add a vehicle under Vehicles.</small>
           )}
         </label>
+        {(vehicleId || route?.transporter) && (
+          <DriverDetails vehicle={vehicleOptions.find((v) => v.id === vehicleId)} route={route} />
+        )}
         <div className="tr-stops">
           <div className="tr-between">
             <h3>Stops ({stops.length})</h3>
@@ -483,6 +489,7 @@ function TransportDetails({
   row,
 }: { row: TransportRow } & Pick<EditorProps, 'school' | 'overlay' | 'open'>) {
   const { kind } = overlay
+  const readOnly = school.user.role === 'transporter'
   const { name, vehicle, route, student, stop, riders } = row
   const { icon: Icon, tone, edit } = sections[kind]
   const close = () => open(null)
@@ -513,18 +520,25 @@ function TransportDetails({
             <h3>
               {vehicle.name} · {vehicle.plate}
             </h3>
-            <small>
-              {vehicle.driver || 'No driver listed'}
-              {vehicle.phone && ' · ' + vehicle.phone}
-            </small>
+            {kind !== 'routes' && (
+              <small>
+                {vehicle.driver || 'No driver listed'}
+                {vehicle.phone && ' · ' + vehicle.phone}
+              </small>
+            )}
             <span>
               {riders.length} of {vehicle.capacity} seats taken
             </span>
           </div>
         )}
         {kind === 'routes' && !vehicle && (
-          <div className="hint">Edit this route to select a vehicle before assigning students.</div>
+          <div className="hint">
+            {readOnly
+              ? 'No vehicle assigned to this route.'
+              : 'Edit this route to select a vehicle before assigning students.'}
+          </div>
         )}
+        {kind === 'routes' && <DriverDetails route={route} vehicle={vehicle} />}
         {kind !== 'routes' && route && (
           <button
             className="class-link tr-link"
@@ -539,7 +553,9 @@ function TransportDetails({
         {route && (
           <div className="detail-group">
             <h3>{student ? 'Assigned stop' : 'Stops in pickup order'}</h3>
-            {!route.stops.length && <p className="muted">Edit this route to add stops.</p>}
+            {!route.stops.length && (
+              <p className="muted">{readOnly ? 'No stops scheduled.' : 'Edit this route to add stops.'}</p>
+            )}
             {route.stops.map((s, i) =>
               student && stop?.id !== s.id ? null : (
                 <div className="tr-time" key={s.id}>
@@ -559,55 +575,67 @@ function TransportDetails({
           <div className="detail-group">
             <h3>Riders ({riders.length})</h3>
             {!roster.length && <p className="muted">No riders assigned.</p>}
-            {roster.map((r) => (
-              <button
-                className="class-link"
-                key={r.id}
-                onClick={() => open({ type: 'transport', kind: 'riders', mode: 'details', id: r.id })}
-              >
-                <Avatar person={r.student!} size={31} />
-                <span>
-                  {r.name}
-                  <small>{r.stop?.name}</small>
-                </span>
-                <ChevronRight size={15} />
-              </button>
-            ))}
+            {roster.map((r) =>
+              readOnly ? (
+                <div key={r.id} className="tr-time">
+                  <Avatar person={r.student!} size={31} />
+                  <div>
+                    {r.name}
+                    <small>{r.stop?.name}</small>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  className="class-link"
+                  key={r.id}
+                  onClick={() => open({ type: 'transport', kind: 'riders', mode: 'details', id: r.id })}
+                >
+                  <Avatar person={r.student!} size={31} />
+                  <span>
+                    {r.name}
+                    <small>{r.stop?.name}</small>
+                  </span>
+                  <ChevronRight size={15} />
+                </button>
+              ),
+            )}
           </div>
         )}
       </div>
-      <div className="modal-actions">
-        {student && (
-          <button className="secondary" onClick={() => open({ ...overlay, mode: 'remove' })}>
-            Remove rider
-          </button>
-        )}
-        <button
-          className={student ? 'primary' : 'secondary'}
-          onClick={() => open({ ...overlay, mode: 'edit' })}
-        >
-          <Pencil />
-          {edit}
-        </button>
-        {!student && available && (
+      {!readOnly && (
+        <div className="modal-actions">
+          {student && (
+            <button className="secondary" onClick={() => open({ ...overlay, mode: 'remove' })}>
+              Remove rider
+            </button>
+          )}
           <button
-            className="primary"
-            onClick={() => open({ type: 'transport', kind: 'riders', mode: 'edit', routeId: route.id })}
+            className={student ? 'primary' : 'secondary'}
+            onClick={() => open({ ...overlay, mode: 'edit' })}
           >
-            <UserRoundPlus />
-            Assign student
+            <Pencil />
+            {edit}
           </button>
-        )}
-        {!route && vehicle && (
-          <button
-            className="primary"
-            onClick={() => open({ type: 'transport', kind: 'routes', mode: 'edit', vehicleId: vehicle.id })}
-          >
-            <Plus />
-            Add route
-          </button>
-        )}
-      </div>
+          {!student && available && (
+            <button
+              className="primary"
+              onClick={() => open({ type: 'transport', kind: 'riders', mode: 'edit', routeId: route.id })}
+            >
+              <UserRoundPlus />
+              Assign student
+            </button>
+          )}
+          {!route && vehicle && (
+            <button
+              className="primary"
+              onClick={() => open({ type: 'transport', kind: 'routes', mode: 'edit', vehicleId: vehicle.id })}
+            >
+              <Plus />
+              Add route
+            </button>
+          )}
+        </div>
+      )}
     </Modal>
   )
 }

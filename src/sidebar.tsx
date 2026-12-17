@@ -61,7 +61,7 @@ const icons: Record<string, LucideIcon> = {
   Account: ShieldCheck,
 }
 const driverGroups: Group[] = [
-  { title: 'Transport', pages: ['tracking', 'fleet', 'transportReports', 'shifts', 'insights'] },
+  { title: 'Transport', pages: ['transport', 'tracking', 'fleet', 'transportReports', 'shifts', 'insights'] },
   { title: 'Account', pages: ['security'] },
 ]
 function groupsFor(user: User): Group[] {
@@ -149,6 +149,7 @@ function groupsFor(user: User): Group[] {
   ]
 }
 function moduleInfo(user: User, key: Key) {
+  if (key === 'transport' && user.role === 'transporter') return { title: 'Routes', icon: BusFront }
   if (key === 'dashboard')
     return { title: user.role === 'transporter' ? 'My routes' : 'Dashboard', icon: LayoutDashboard }
   if (isOfficePage(key)) return { title: officeLabel(key, user), icon: officePages[key].icon }

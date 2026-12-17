@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { ArrowRight, CalendarRange, Check, CircleAlert, Ellipsis, Pencil, Plus, Trash2 } from 'lucide-react'
 import {
+  accessible,
   managementPages,
   request,
   type ManagementProps,
@@ -347,8 +348,8 @@ export function Management({
     financial && feeSessionId !== undefined
       ? sessions.find((s) => s.id === feeSessionId)
       : sessions.find((s) => s.id === sessionId) || sessions.find((s) => s.active)
+  if (page === 'transport') return accessible(actions.school.user, page) ? <Transport {...actions} /> : null
   if (actions.school.user.role !== 'admin') return null
-  if (page === 'transport') return <Transport {...actions} />
   if (page === 'library') return <Library {...actions} />
   if (page === 'inventory') return <Inventory {...actions} />
   if (page === 'idcards') return <IdCards {...actions} />

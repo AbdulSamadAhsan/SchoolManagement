@@ -14,6 +14,7 @@ import {
   UsersRound,
 } from 'lucide-react'
 import type { Actions, BusRoute, Rider, Student, Vehicle } from './model'
+import { DriverSummary } from './route-driver'
 import { timeLabel } from './transport-data'
 import { Avatar, Empty } from './ui'
 import './transporter-dashboard.css'
@@ -36,7 +37,17 @@ function rememberRoute(id: string) {
   }
 }
 
-function VehicleDetails({ vehicle, seats }: { vehicle?: Vehicle; seats: number }) {
+function VehicleDetails({
+  route,
+  vehicle,
+  seats,
+  open,
+}: {
+  route: BusRoute
+  vehicle?: Vehicle
+  seats: number
+  open: Actions['open']
+}) {
   return (
     <section className="panel transporter-vehicle">
       <h2>
@@ -58,8 +69,7 @@ function VehicleDetails({ vehicle, seats }: { vehicle?: Vehicle; seats: number }
             <div>
               <dt>Driver</dt>
               <dd>
-                {vehicle.driver || 'Not assigned'}
-                {vehicle.phone && <small>{vehicle.phone}</small>}
+                <DriverSummary vehicle={vehicle} route={route} />
               </dd>
             </div>
           </dl>
@@ -74,6 +84,12 @@ function VehicleDetails({ vehicle, seats }: { vehicle?: Vehicle; seats: number }
       ) : (
         <p>Ask your school office to assign a vehicle to this route before starting GPS tracking.</p>
       )}
+      <button
+        className="text-btn tr-view-driver"
+        onClick={() => open({ type: 'transport', mode: 'details', kind: 'routes', id: route.id })}
+      >
+        Driver details
+      </button>
     </section>
   )
 }
@@ -267,7 +283,7 @@ export function TransporterDashboard({ school, navigate, open }: Actions) {
               </button>
             </div>
           </section>
-          <VehicleDetails vehicle={vehicle} seats={assigned.length} />
+          <VehicleDetails route={route} vehicle={vehicle} seats={assigned.length} open={open} />
           <StopSchedule key={route.id} route={route} riders={assigned} students={school.students} />
         </div>
       )}

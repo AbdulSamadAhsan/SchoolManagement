@@ -108,6 +108,8 @@ export function matchTransport(row: TransportRow, query: string) {
     vehicle?.driver,
     vehicle?.phone,
     route?.name,
+    route?.transporter?.name,
+    route?.transporter?.phone,
     className,
     ...(student ? [stop?.name] : (route?.stops || []).map((s) => s.name)),
   ]
