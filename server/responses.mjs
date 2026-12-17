@@ -1,8 +1,20 @@
+import { createHash } from 'node:crypto'
 import { RequestError } from './validation.mjs'
 
-export function sendJson(res, status, value) {
+export function sendJson(res, status, value, stateRequest) {
+  const body = JSON.stringify(value)
+  // Compare only the freshly authorized view. The storage ETag belongs to
+  // the entire database and cannot validate an individual user's response.
+  if (stateRequest && value.user) {
+    const tag = 'W/"' + createHash('sha256').update(body).digest('base64url') + '"'
+    res.setHeader('ETag', tag)
+    if (stateRequest.headers['if-none-match'] === tag) {
+      res.writeHead(304, { 'Cache-Control': 'no-store' })
+      return res.end()
+    }
+  }
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
-  res.end(JSON.stringify(value))
+  res.end(body)
 }
 
 const duplicates = {

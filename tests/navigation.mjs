@@ -43,6 +43,27 @@ try {
   const close = button('Close menu')
   const pin = button('Open favorite Classes')
   await login('admin')
+  // The account check and the dashboard both listen for a visible tab.
+  let stateReads = 0
+  page.on('request', (r) => {
+    if (r.url() === baseURL + '/api/state') stateReads++
+  })
+  async function resume() {
+    const result = page.waitForResponse((r) => r.url() === baseURL + '/api/state')
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    return result
+  }
+  const unchanged = await resume()
+  assert.equal(unchanged.status(), 304)
+  assert.equal(unchanged.headers()['cache-control'], 'no-store')
+  assert.equal(stateReads, 1, 'one authorized state check on tab resume')
+  const add = await page.request.post('/api/classes', { data: { name: 'Refresh check' } })
+  assert.equal(add.status(), 200)
+  const changed = await resume()
+  assert.equal(changed.status(), 200)
+  await page.getByText('Refresh check', { exact: true }).first().waitFor()
+  assert.equal((await resume()).status(), 304)
+  assert.equal(stateReads, 3)
   const count = await menu.locator('[data-module]').count()
   assert.ok(count > 70)
   assert.equal(await menu.locator('[aria-expanded=false]').count(), 7)
@@ -117,6 +138,10 @@ try {
   await page.reload()
   await menu.waitFor()
   assert.equal(await menu.locator('[data-shortcut]').count(), 0)
+  assert.equal((await page.request.post('/api/logout', { data: {} })).status(), 200)
+  assert.equal((await resume()).status(), 200)
+  await page.locator('#login-email').waitFor()
+  assert.equal(await menu.count(), 0)
   assert.deepEqual(errors, [])
   console.log(
     'Passed module visibility, favorites, filtering, role scoping, keyboard focus and mobile layout.',

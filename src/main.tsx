@@ -24,6 +24,7 @@ import {
   setActingRole,
   collections,
   request,
+  refreshState,
   roles,
   isOfficePage,
   serverTime,
@@ -238,9 +239,11 @@ if ('serviceWorker' in navigator && import.meta.env.PROD && window.isSecureConte
 
 function App() {
   const [state, setState] = useState<State>()
+  const latest = useRef<State | undefined>(undefined)
   useEffect(() => {
+    latest.current = state
     setActingRole(state?.officeAccess?.roleId)
-  }, [state?.officeAccess?.roleId])
+  }, [state])
   const [loadError, setLoadError] = useState<Error & { status?: number }>()
   const [{ page, feeSessionId, external }, setRoute] = useState(currentRoute)
   const pendingAttendance = useRef<Page | null>(null)
@@ -267,9 +270,7 @@ function App() {
   const [sidebar, setSidebar] = useState(false)
   const [notice, setNotice] = useState<{ message: string; error?: boolean; details?: Overlay }>()
   useEffect(() => {
-    request('state')
-      .then(setState)
-      .catch(setLoadError)
+    refreshState().then(setState).catch(setLoadError)
     function handleHash() {
       const route = currentRoute()
       if (route.page !== pendingAttendance.current && !canLeave()) {
@@ -317,7 +318,7 @@ function App() {
     let active = true
     function checkAccount() {
       if (document.hidden) return
-      request('state')
+      refreshState(latest.current)
         .then((current) => {
           if (
             active &&
@@ -363,7 +364,7 @@ function App() {
   const refreshVersion = useRef(0)
   const refresh = useCallback(async () => {
     const version = ++refreshVersion.current
-    const next = await request('state')
+    const next = await refreshState(latest.current)
     if (version !== refreshVersion.current) return
     if (
       next.sessionExpiresAt !== state?.sessionExpiresAt ||

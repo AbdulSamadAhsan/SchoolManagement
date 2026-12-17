@@ -535,6 +535,16 @@ export function createApi(db, demo, failures = new Map(), files, code = '', hook
               if (collection === 'studyplans') dispatch.studyReminders(db, auth.current)
               await notify(db, hooks, auth.current, collection === 'fleet')
             }
+            // The sharing client can use the same authorized, lease-free position as
+            // GET without reopening the school database after every GPS update.
+            if (collection === 'tracking' && input.action !== 'stop' && input.returnTracking === true) {
+              const state = auth.state(demo, userId)
+              return {
+                tracking: connect.readDetail(db, auth.current, collection, id),
+                dispatch: { events: state.dispatch?.events },
+                fleet: state.fleet,
+              }
+            }
             if (['attendance', 'register'].includes(collection)) {
               const jobs = care.claimAlerts(db)
               if (jobs.length) {

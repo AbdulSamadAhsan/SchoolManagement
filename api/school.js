@@ -81,6 +81,11 @@ export function handler({
   // are shared. Each request opens its own database and checks its own session.
   let cached
   let guestRead
+  function rememberSnapshot(bytes, etag) {
+    const snapshot = { bytes, etag }
+    cached = etag && bytes.length <= 8 * 1024 * 1024 ? snapshot : undefined
+    return snapshot
+  }
   async function fetchSnapshot() {
     const previous = cached
     const file = await load(key, {
@@ -97,9 +102,7 @@ export function handler({
       return previous
     }
     const bytes = new Uint8Array(await new Response(file.stream).arrayBuffer())
-    const snapshot = { bytes, etag: file.blob.etag }
-    cached = snapshot.etag && bytes.length <= 8 * 1024 * 1024 ? snapshot : undefined
-    return snapshot
+    return rememberSnapshot(bytes, file.blob.etag)
   }
   function readForSignIn() {
     // Share overlapping sign-in page reads only. Authenticated requests
@@ -200,18 +203,21 @@ export function handler({
         db.close()
       }
       if (changed || (migrated && (!viewLogin || state?.user)) || (!file && !rejection)) {
-        await files.commit(async () =>
-          save(key, gzipSync(await readFile(dbPath)), {
+        await files.commit(async () => {
+          const bytes = gzipSync(await readFile(dbPath))
+          const saved = await save(key, bytes, {
             access: 'private',
             addRandomSuffix: false,
             ...(file ? { ifMatch: file.etag } : { allowOverwrite: false }),
-          }),
-        )
+          })
+          // Only a confirmed save can pair these bytes with a new ETag.
+          rememberSnapshot(bytes, saved?.etag)
+        })
       }
       if (runAssistant) state = await runAssistant()
       if (!rejection) for (const deliver of pending) await deliver()
       if (rejection) throw rejection
-      sendJson(res, 200, state)
+      sendJson(res, 200, state, viewLogin ? req : undefined)
     } catch (err) {
       res.removeHeader('Set-Cookie')
       if (err instanceof BlobPreconditionFailedError) {
@@ -221,7 +227,8 @@ export function handler({
         console.error('School storage unavailable', err.name, err.message.match(/\b[45]\d\d\b/)?.[0] ?? '')
         res.setHeader('Retry-After', '120')
         return sendJson(res, 503, {
-          error: 'School storage is temporarily unavailable. Try again later or contact your school administrator.',
+          error:
+            'School storage is temporarily unavailable. Try again later or contact your school administrator.',
         })
       }
       sendError(res, err)

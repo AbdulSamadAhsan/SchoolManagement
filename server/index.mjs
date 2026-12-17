@@ -63,8 +63,10 @@ export function createSchoolServer({
     res.setHeader('X-Content-Type-Options', 'nosniff')
     try {
       const path = decodeURIComponent(req.url.split('?')[0])
-      if (path.startsWith('/api/')) sendJson(res, 200, await api(req, res, path))
-      else await serveFile(req, res, path)
+      if (path.startsWith('/api/')) {
+        const state = await api(req, res, path)
+        sendJson(res, 200, state, req.method === 'GET' && path === '/api/state' ? req : undefined)
+      } else await serveFile(req, res, path)
     } catch (error) {
       sendError(res, error)
     }

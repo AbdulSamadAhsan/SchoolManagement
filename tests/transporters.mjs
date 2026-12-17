@@ -233,8 +233,25 @@ try {
   await operator.goto('/#dashboard')
   await button(operator, 'GPS & stop alerts').click()
   await button(operator, 'Start trip').click()
+  const tracking = '/api/tracking/RTE-001'
+  let locationReads = 0
+  operator.on('request', (req) => {
+    if (req.method() === 'GET' && req.url().endsWith(tracking)) locationReads++
+  })
+  const firstFix = operator.waitForResponse(
+    (res) => res.request().method() === 'PATCH' && res.url().endsWith(tracking),
+  )
   await save(operator, 'Share location')
+  const update = await (await firstFix).json()
+  assert.equal(update.tracking.route.id, 'RTE-001')
+  assert.equal(update.tracking.position.leg, 'pickup')
+  assert.equal(update.tracking.position.lease, undefined)
+  assert.ok(update.tracking.position.expiresAt > update.tracking.position.updatedAt)
+  assert.equal(update.students, undefined)
+  assert.doesNotMatch(JSON.stringify(update), /Private route|ABC-03|Drew Fields/)
   await operator.getByText('Live location', { exact: true }).waitFor()
+  await operator.getByText('30.12345, 60.67891', { exact: true }).waitFor()
+  assert.equal(locationReads, 0, 'Saving GPS should not cause another location read')
   assert.equal(await button(operator, 'Set arrival zone').count(), 0)
   const parent = await open()
   await post(parent, 'login', accounts.parent)
@@ -251,8 +268,20 @@ try {
   await operator.getByText('No live trip', { exact: true }).waitFor()
   await button(operator, 'Start trip').click()
   await modal(operator).getByLabel('Trip direction').selectOption('dropoff')
+  // Exercise the legacy full-state response during a rolling deployment.
+  const readsBeforeDropoff = locationReads
+  await operator.route(
+    '**' + tracking,
+    (route) => {
+      const input = route.request().postDataJSON()
+      delete input.returnTracking
+      return route.continue({ postData: JSON.stringify(input) })
+    },
+    { times: 1 },
+  )
   await save(operator, 'Share location')
   await button(operator, 'Confirm drop-off').waitFor()
+  assert.equal(locationReads, readsBeforeDropoff + 1, 'A legacy response still needs a location read')
   assert.equal(await button(operator, 'Confirm pickup').count(), 0)
   assert.equal(await button(operator, 'Record pickup').count(), 0)
   await button(operator, 'Confirm drop-off').click()

@@ -45,7 +45,9 @@ function snapshotStore() {
       assert.equal(opts.access, 'private')
       assert.equal(opts.ifMatch, files.get(key)?.etag)
       if (storage.conflict) throw new BlobPreconditionFailedError()
-      files.set(key, { data, etag: String(++storage.writes) })
+      const etag = String(++storage.writes)
+      files.set(key, { data, etag })
+      return { etag }
     },
   }
   function visitor(warmHandler) {
@@ -79,7 +81,8 @@ function snapshotStore() {
           res.status = status
         },
         end: (value) => {
-          res.data = JSON.parse(value)
+          if (res.status === 304) assert.equal(value, undefined)
+          else res.data = JSON.parse(value)
         },
       }
       await (warmHandler ?? handler(storage))(req, res)
@@ -208,6 +211,37 @@ test('Vercel sessions share one protected school, enforce roles and handle write
   assert.equal((await second()).user.role, 'teacher')
 })
 
+test('conditional dashboard reads require an unchanged, authorized view on every request', async () => {
+  const { visitor, storage } = snapshotStore()
+  const serve = handler(storage)
+  let tag
+  const admin = visitor(async (req, res) => {
+    await serve(req, res)
+    tag = res.getHeader('ETag')
+  })
+  await admin('login', accounts.admin)
+  const original = await admin()
+  assert.match(tag, /^W\/"[\w-]{43}"$/)
+  const headers = { 'if-none-match': tag }
+  const writes = storage.writes
+  assert.equal(await admin('state', undefined, 304, 'GET', headers), undefined)
+  assert.equal(storage.writes, writes)
+  const teacher = visitor(serve)
+  await teacher('login', accounts.teacher)
+  const other = await teacher('state', undefined, 200, 'GET', headers)
+  assert.equal(other.user.role, 'teacher')
+  await admin('classes', { name: 'Updated dashboard' })
+  const updated = await admin('state', undefined, 200, 'GET', headers)
+  assert.equal(updated.classes.length, original.classes.length + 1)
+  assert.notEqual(tag, headers['if-none-match'])
+  const lastTag = tag
+  await admin('logout', {})
+  const guest = await admin('state', undefined, 200, 'GET', { 'if-none-match': lastTag })
+  assert.equal(guest.user, null)
+  assert.deepEqual(guest.students, [])
+  assert.equal(tag, undefined)
+})
+
 test('warm functions revalidate private snapshots and fail closed during a Blob suspension', async () => {
   const { visitor, storage } = snapshotStore()
   const writer = visitor()
@@ -230,6 +264,7 @@ test('warm functions revalidate private snapshots and fail closed during a Blob 
   const guest = visitor(warm)
   await admin('login', accounts.admin)
   const state = await admin()
+  assert.equal(hits, 1, 'the first read after login revalidates the uploaded bytes without downloading them')
   assert.equal(state.user.role, 'admin')
   assert.ok(state.students.length > 0)
   const before = hits
@@ -240,6 +275,12 @@ test('warm functions revalidate private snapshots and fail closed during a Blob 
   assert.equal(hits, before + 2)
 
   const writes = storage.writes
+  storage.conflict = true
+  await admin('classes', { name: 'Rejected class' }, 409)
+  storage.conflict = false
+  assert.deepEqual((await admin()).classes, state.classes)
+  assert.equal(hits, before + 4, 'a rejected save leaves the committed bytes and ETag paired')
+
   suspended = true
   for (const failed of [
     await admin('state', undefined, 503),
@@ -262,6 +303,26 @@ test('warm functions revalidate private snapshots and fail closed during a Blob 
   assert.equal(recovered.classes.at(-1).name, 'Recovered class')
   assert.equal(recovered.classes.length, state.classes.length + 1)
   assert.equal(storage.writes, writes + 1)
+})
+
+test('a save without an ETag forces a fresh snapshot download', async () => {
+  const { visitor, storage } = snapshotStore()
+  await visitor()('login', accounts.teacher)
+  const conditions = []
+  const warm = handler({
+    ...storage,
+    async load(key, options) {
+      conditions.push(options.ifNoneMatch)
+      return storage.load(key, options)
+    },
+    async save(...args) {
+      await storage.save(...args)
+    },
+  })
+  const admin = visitor(warm)
+  await admin('login', accounts.admin)
+  assert.equal((await admin()).user.role, 'admin')
+  assert.deepEqual(conditions, [undefined, undefined])
 })
 
 test('the failed sign-in limit persists through separate function calls and browser sessions', async () => {

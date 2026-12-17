@@ -25,6 +25,11 @@ interface Snapshot {
   route: Bus
   position: Fix | null
 }
+interface LocationUpdate {
+  tracking?: Snapshot
+  dispatch?: Pick<NonNullable<Actions['school']['dispatch']>, 'events'>
+  fleet?: FleetState['fleet']
+}
 interface Share {
   lease: string
   timer?: number
@@ -129,10 +134,11 @@ function LiveBus({
         const action = active.sent ? 'update' : 'start'
         active.sent = true
         try {
-          const response = await request<Actions['school']>(
+          const response = await request<LocationUpdate>(
             url,
             {
               action,
+              returnTracking: true,
               leg,
               lease: active.lease,
               vehicleId: bus.vehicleId,
@@ -150,7 +156,17 @@ function LiveBus({
           }
           setEvents(response.dispatch?.events)
           setFleet(response.fleet)
-          void refresh()
+          if (response.tracking?.route.id === bus.id) {
+            // A manual refresh started before this save must not replace the new fix.
+            version.current++
+            setBusy(false)
+            setFetchError('')
+            setSnapshot(response.tracking)
+            clock(serverTime())
+          } else {
+            // Older servers return only the school state.
+            void refresh()
+          }
           active.timer = window.setTimeout(() => capture(active), interval)
         } catch (e) {
           if (share.current === active) stop((e as Error).message)

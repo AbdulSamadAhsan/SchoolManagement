@@ -1070,7 +1070,11 @@ export function schoolYear(school: School) {
 export function accessible(user: User, kind: Page) {
   if (kind === 'network' && schoolCode) return false
   if (user.role === 'transporter')
-    return kind === 'dashboard' || kind === 'transport' || (isOfficePage(kind) && officePages[kind].roles.includes(user.role))
+    return (
+      kind === 'dashboard' ||
+      kind === 'transport' ||
+      (isOfficePage(kind) && officePages[kind].roles.includes(user.role))
+    )
   if (user.pages) return ['security', 'dashboard'].includes(kind) || user.pages.includes(kind)
   if (kind === 'paytools') return false
   if (isOfficePage(kind)) return officePages[kind].roles.includes(user.role)
@@ -1130,13 +1134,14 @@ export function serverTime() {
   return Date.now() + clockOffset
 }
 
-export async function request<T = State>(url: string, data?: object, method = 'GET'): Promise<T> {
+async function send(url: string, data?: object, method = 'GET', tag?: string) {
   let result: Response
   try {
     result = await fetch('/api/' + url, {
       method,
       headers: {
         ...schoolHeaders,
+        ...(tag ? { 'If-None-Match': tag } : {}),
         ...(data ? { 'Content-Type': 'application/json' } : {}),
         ...(actingRole ? { 'X-Classwell-Role': actingRole } : {}),
       },
@@ -1147,6 +1152,10 @@ export async function request<T = State>(url: string, data?: object, method = 'G
   }
   const date = result.headers.get('date')
   if (date) clockOffset = Date.parse(date) - Date.now()
+  return result
+}
+
+async function decode<T>(url: string, result: Response): Promise<T> {
   const body = await result.json().catch(() => null)
   if (!result.ok || !body) {
     if (result.status === 401 && url !== 'login') window.location.reload()
@@ -1155,4 +1164,38 @@ export async function request<T = State>(url: string, data?: object, method = 'G
     })
   }
   return body
+}
+
+export async function request<T = State>(url: string, data?: object, method = 'GET'): Promise<T> {
+  return decode<T>(url, await send(url, data, method))
+}
+
+// Validators live only as long as the corresponding view in this tab.
+const versions = new WeakMap<State, string>()
+const pending = new WeakMap<State, Promise<State>>()
+
+async function readState(previous?: State) {
+  const tag = previous && versions.get(previous)
+  const response = await send('state', undefined, 'GET', tag)
+  const current = response.headers.get('ETag')
+  if (previous && tag && response.status === 304 && current === tag) return previous
+  const state = await decode<State>('state', response)
+  if (state.user && current) versions.set(state, current)
+  return state
+}
+
+export function refreshState(previous?: State): Promise<State> {
+  if (!previous) return readState()
+  // Visibility, account, and page listeners can fire together. Only combine
+  // requests queued before the fetch starts, never reuse an in-flight read.
+  const queued = pending.get(previous)
+  if (queued) return queued
+  const next = new Promise<State>((resolve) => {
+    window.setTimeout(() => {
+      pending.delete(previous)
+      resolve(readState(previous))
+    }, 0)
+  })
+  pending.set(previous, next)
+  return next
 }
