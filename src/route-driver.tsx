@@ -64,7 +64,7 @@ export function DriverDetails(props: Contacts) {
           ))}
         </dl>
       ) : (
-        <p className="muted">No driver listed for this route.</p>
+        <p className="muted">No driver details on file.</p>
       )}
     </section>
   )

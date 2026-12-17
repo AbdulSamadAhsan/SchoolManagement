@@ -596,7 +596,9 @@ export function Dialogs({
       return (
         accessible(school.user, 'transport') &&
         (school.user.role === 'admin' ||
-          (school.user.role === 'transporter' && overlay.kind === 'routes' && overlay.mode === 'details')) &&
+          (school.user.role === 'transporter' &&
+            overlay.mode === 'details' &&
+            (overlay.kind === 'routes' || overlay.kind === 'vehicles'))) &&
         <TransportDialog {...actions} overlay={overlay} />
       )
     case 'details':

@@ -53,6 +53,50 @@ try {
   }
   const driver = { driver: 'Morgan Lake', phone: '2025550147' }
   const otherDriver = { driver: 'Drew Fields', phone: '2025550193' }
+  async function checkDriverDetails(details) {
+    await details.getByRole('heading', { name: 'Driver details', exact: true }).waitFor()
+    const info = await details.innerText()
+    assert.ok(info.includes('Riley North') && info.includes('+1 (202) 555-0130'))
+    assert.equal(await details.locator('a[href="tel:+12025550130"]').count(), 1)
+    assert.equal(await details.locator('a[href="tel:2025550147"]').count(), 1)
+    assert.ok(info.includes(driver.driver) && info.includes(driver.phone))
+    assert.ok(!info.includes(otherDriver.driver) && !info.includes(otherDriver.phone))
+  }
+  async function checkVehicleDrivers(page, readOnly) {
+    const main = page.getByRole('main')
+    await button(main, 'Vehicles').click()
+    const rows = main.locator('table.transport-table.vehicles tbody tr')
+    const shuttle = rows.filter({ hasText: 'Shuttle' })
+    await shuttle.waitFor()
+    assert.equal(await rows.count(), readOnly ? 1 : 2)
+    if (readOnly) {
+      assert.equal(await button(main, 'Add vehicle').count(), 0)
+      assert.equal(await button(main, 'Actions for Shuttle').count(), 0)
+      assert.equal(await rows.filter({ hasText: 'ABC-03' }).count(), 0)
+    }
+    for (const width of [320, 1440]) {
+      await page.setViewportSize({ width, height: 880 })
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      if (readOnly) {
+        await button(shuttle, 'View details for Shuttle').click()
+      } else {
+        await button(shuttle, 'Actions for Shuttle').click()
+        await button(shuttle, 'View details').click()
+      }
+      const details = page.getByRole('dialog', { name: 'Vehicle details', exact: true })
+      await checkDriverDetails(details)
+      assert.ok((await details.innerText()).includes('ABC-02'))
+      assert.ok(await details.evaluate((el) => el.getBoundingClientRect().right <= innerWidth))
+      assert.equal(await button(details, 'Edit vehicle').count(), readOnly ? 0 : 1)
+      if (readOnly) {
+        for (const action of ['Delete vehicle', 'Assign student', 'Add route']) {
+          assert.equal(await button(details, action).count(), 0)
+        }
+      }
+      await button(details, 'Close').click()
+      await details.waitFor({ state: 'hidden' })
+    }
+  }
   async function checkRouteDrivers(page, readOnly) {
     await page.goto('/#transport')
     const rows = page.locator('table.transport-table.routes tbody tr')
@@ -82,12 +126,7 @@ try {
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
       await north.getByRole('button', { name: /^North loop/ }).click()
       const details = page.getByRole('dialog', { name: 'Route details', exact: true })
-      await details.getByRole('heading', { name: 'Driver details', exact: true }).waitFor()
-      const info = await details.innerText()
-      assert.ok(info.includes('Riley North') && info.includes('+1 (202) 555-0130'))
-      assert.equal(await details.locator('a[href="tel:+12025550130"]').count(), 1)
-      assert.equal(await details.locator('a[href="tel:2025550147"]').count(), 1)
-      assert.ok(info.includes(driver.driver) && info.includes(driver.phone))
+      await checkDriverDetails(details)
       if (readOnly) {
         assert.equal(await button(details, 'Edit route').count(), 0)
         assert.equal(await button(details, 'Assign student').count(), 0)
@@ -136,6 +175,7 @@ try {
   await button(admin, 'Edit Riley North').waitFor()
   await widths(admin)
   await checkRouteDrivers(admin, false)
+  await checkVehicleDrivers(admin, false)
   // The original Transport entry point still opens the account editor.
   await button(admin.locator('main'), 'Transporters').click()
   await button(admin, 'Add transporter').click()
@@ -176,9 +216,10 @@ try {
   await modal(operator).getByRole('heading', { name: 'Driver details', exact: true }).waitFor()
   assert.ok((await modal(operator).innerText()).includes(driver.driver))
   await button(modal(operator), 'Close').click()
-  await button(operator.getByRole('navigation', { name: 'Main navigation' }), 'Routes').click()
+  await button(operator.getByRole('navigation', { name: 'Main navigation' }), 'Routes & vehicles').click()
   await operator.waitForURL('**/#transport')
   await checkRouteDrivers(operator, true)
+  await checkVehicleDrivers(operator, true)
   await operator.goto('/#dashboard')
   await button(operator, 'GPS & stop alerts').click()
   await button(operator, 'Start trip').click()
@@ -240,7 +281,7 @@ try {
   assert.equal(await total.locator('strong').innerText(), '1', 'Disabled accounts remain in the total')
   assert.deepEqual(errors, [])
   console.log(
-    'Passed dashboard quick add and totals, route driver details and scoping, synthetic GPS, parent tracking, stop alerts, reports, mobile layouts and account revocation.',
+    'Passed dashboard quick add and totals, vehicle and route driver details and scoping, synthetic GPS, parent tracking, stop alerts, reports, mobile layouts and account revocation.',
   )
 } finally {
   await browser?.close()

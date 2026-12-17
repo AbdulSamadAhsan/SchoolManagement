@@ -101,8 +101,7 @@ function ListRow({
       ) : kind === 'vehicles' ? (
         <>
           <td className="tr-extra">
-            {vehicle!.driver || 'No driver'}
-            <small>{vehicle!.phone}</small>
+            <DriverSummary vehicle={vehicle} route={route} />
           </td>
           <td className="tr-extra">{route?.name || 'Unassigned'}</td>
           <td>
@@ -125,10 +124,17 @@ function ListRow({
           </td>
         </>
       )}
-      <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
+      <td
+        className={readOnly && kind === 'vehicles' ? 'tr-view' : 'actions-cell'}
+        onClick={(e) => e.stopPropagation()}
+      >
         {readOnly ? (
-          <button className="icon-btn" aria-label={'View details for ' + name} onClick={show}>
-            <ChevronRight size={19} />
+          <button
+            className={kind === 'vehicles' ? 'text-btn' : 'icon-btn'}
+            aria-label={'View details for ' + name}
+            onClick={show}
+          >
+            {kind === 'vehicles' ? 'View details' : <ChevronRight size={19} />}
           </button>
         ) : (
           <Popup label={'Actions for ' + name} trigger={<Ellipsis size={20} />}>
@@ -165,6 +171,7 @@ const columns = {
 const pageSize = 10
 export function Transport({ school, open, navigate }: Actions) {
   const readOnly = school.user.role === 'transporter'
+  const tabs: TransportKind[] = readOnly ? ['routes', 'vehicles'] : ['routes', 'vehicles', 'riders']
   const [kind, setKind] = useState<TransportKind>('routes')
   const [query, setQuery] = useState('')
   const [route, setRoute] = useState('')
@@ -201,9 +208,7 @@ export function Transport({ school, open, navigate }: Actions) {
       <div className="page-head transport-heading">
         {readOnly ? (
           <div>
-            <h1>
-              Routes <span className="counter">{routes.length}</span>
-            </h1>
+            <h1>Routes &amp; vehicles</h1>
             <p className="date">View driver details and stops for your assigned routes.</p>
           </div>
         ) : (
@@ -226,25 +231,23 @@ export function Transport({ school, open, navigate }: Actions) {
           </button>
         </div>
       )}
-      {!readOnly && (
-        <div className="transport-tabs" role="group" aria-label="Transport sections">
-          {(Object.keys(sections) as TransportKind[]).map((tab) => {
-            const { label, tone, icon: Icon } = sections[tab]
-            return (
-              <button key={tab} aria-label={label} aria-pressed={kind === tab} onClick={() => visit(tab)}>
-                <span className={'entry-icon tone ' + tone}>
-                  <Icon size={22} />
-                </span>
-                <span>
-                  {label}
-                  <strong>{school[tab]?.length || 0}</strong>
-                </span>
-                <ChevronRight size={17} />
-              </button>
-            )
-          })}
-        </div>
-      )}
+      <div className="transport-tabs" role="group" aria-label="Transport sections">
+        {tabs.map((tab) => {
+          const { label, tone, icon: Icon } = sections[tab]
+          return (
+            <button key={tab} aria-label={label} aria-pressed={kind === tab} onClick={() => visit(tab)}>
+              <span className={'entry-icon tone ' + tone}>
+                <Icon size={22} />
+              </span>
+              <span>
+                {label}
+                <strong>{school[tab]?.length || 0}</strong>
+              </span>
+              <ChevronRight size={17} />
+            </button>
+          )
+        })}
+      </div>
       <section className="panel transport-list" aria-label={sections[kind].label}>
         {all.length > 0 ? (
           <>
@@ -255,7 +258,7 @@ export function Transport({ school, open, navigate }: Actions) {
                   type="search"
                   value={query}
                   aria-label={'Search ' + kind}
-                  placeholder={kind === 'routes' ? 'Search routes or drivers…' : 'Search ' + kind + '…'}
+                  placeholder={kind === 'riders' ? 'Search riders…' : 'Search ' + kind + ' or drivers…'}
                   onChange={(e) => {
                     setQuery(e.target.value)
                     setPage(0)
@@ -306,7 +309,7 @@ export function Transport({ school, open, navigate }: Actions) {
                           {column}
                         </th>
                       ))}
-                      <th className="actions-cell">
+                      <th className={readOnly && kind === 'vehicles' ? 'tr-view' : 'actions-cell'}>
                         <span className="sr-only">Actions</span>
                       </th>
                     </tr>
@@ -353,10 +356,17 @@ export function Transport({ school, open, navigate }: Actions) {
             )}
           </>
         ) : readOnly ? (
-          <Empty
-            title="No route assigned"
-            hint="Your routes and driver details will appear here when the school assigns a route to you."
-          />
+          kind === 'vehicles' ? (
+            <Empty
+              title="No vehicles assigned"
+              hint="Vehicles will appear here when the school links them to your routes."
+            />
+          ) : (
+            <Empty
+              title="No route assigned"
+              hint="Your routes and driver details will appear here when the school assigns a route to you."
+            />
+          )
         ) : (
           <div className="transport-empty">
             <img src="/art/transport.svg" alt="" width="240" height="128" />

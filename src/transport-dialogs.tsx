@@ -520,7 +520,7 @@ function TransportDetails({
             <h3>
               {vehicle.name} · {vehicle.plate}
             </h3>
-            {kind !== 'routes' && (
+            {kind === 'riders' && (
               <small>
                 {vehicle.driver || 'No driver listed'}
                 {vehicle.phone && ' · ' + vehicle.phone}
@@ -538,7 +538,7 @@ function TransportDetails({
               : 'Edit this route to select a vehicle before assigning students.'}
           </div>
         )}
-        {kind === 'routes' && <DriverDetails route={route} vehicle={vehicle} />}
+        {(kind === 'routes' || kind === 'vehicles') && <DriverDetails route={route} vehicle={vehicle} />}
         {kind !== 'routes' && route && (
           <button
             className="class-link tr-link"
